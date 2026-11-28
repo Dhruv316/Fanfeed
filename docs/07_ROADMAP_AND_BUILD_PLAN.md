@@ -1,0 +1,103 @@
+# Roadmap and Build Plan
+
+## Method [OWNER]
+The project has two parts, built one after the other:
+- **Part A: data source and pipeline.** Setup, first deployment, database, scrapers, matching, validation, scheduling, fallback.
+- **Part B: API infrastructure.** REST API, access rules, Realtime, load testing, app contract, hand-off.
+
+Part A is A01 to A20 plus the inserted steps A02a, A13a, A14a and A14b. Part B is B01 to B20 plus B06a. The count is a plan, not a cap. Inserted steps use letter suffixes and existing IDs never change.
+
+Why two parts and not "all parts growing together": the builder does one kind of work at a time, which keeps quality high. The owner decided this and it replaced the earlier vertical-slice idea.
+
+Rules for the planned prompts:
+- Every prompt is one small step at FINAL quality. Small means small in scope, never a degraded or throwaway version. No stubs, no TODO placeholders.
+- Part B starts only when Part A is finished and proven.
+- The foundation and the first deployment come at the very start of Part A (A01 to A04), so the biggest unknowns are tested before anything else is built: can Render reach Supabase, does the keep-alive work, is Render's small CPU enough.
+- Fix prompts (when a build comes back broken or incomplete) are EXTRA. They do not count in the 40. Name them like `A07-fix1`. Each fix gets its own new build number.
+- Build numbers (`build_N.zip`) count every build including fixes, so they will go past 40. Prompt IDs (A01 to A20, B01 to B20) are different from build numbers. Account 2 keeps a running table: build number, prompt ID, status.
+
+P0 is the owner saving real samples (06_SAMPLE_COLLECTION_GUIDE.md). It runs in parallel with A01 to A06. The helper tool built in A05 makes P0 small for the owner.
+
+## Part A: Data source and pipeline (A01 to A20 plus A02a, A13a, A14a, A14b)
+| ID | Step | Needs | Done when |
+|---|---|---|---|
+| A01 | Project skeleton and tooling: pyproject, lockfile, ruff, mypy, pytest, folder structure, settings loader, logging | none | Install, lint, typecheck and tests pass, with real output |
+| A02 | Domain models: enums (match status), Pydantic models for matches, events, ratings, error types | A01 | Schema tests and typecheck pass |
+| A02a | Sync foundation docs with the lineups and plan decisions | A02 | The checks in the A02a prompt's VERIFY pass |
+| A03 | Dockerfile, minimal service with `/health` only, Render deployment config. FIRST DEPLOYMENT | A02, owner accounts (guided by the setup chat) | Image builds. `/health` answers on Render. The pinger keeps it awake. RAM and CPU recorded |
+| A04 | Supabase connection, database access layer, first migration (leagues, teams, team_aliases, matches). `/health` reports database status. SECOND DEPLOYMENT | A03, Supabase project | Migration applies. Render reaches Supabase. Duplicates are rejected. Connection result recorded |
+| A05 | Sample helper tools: HAR exports to organized sample files (lineup samples included) plus `_notes.md` skeleton, and a sampler that polls a known request about once a minute | A01 | Tool tested on a small sample HAR. Owner can use it |
+| A06 | Adapter interface and shared fetch client: `curl_cffi` wrapper, timeouts, per-source rate limit, backoff with jitter, typed errors, block detection (403, 429, CAPTCHA page) | A02 | Tests pass for success, timeout, block and bad-format cases |
+| A07 | Flashscore fixtures adapter | A06, P0 (fixtures samples) | Offline tests pass on every saved fixtures sample |
+| A08 | Team alias matching, normalize and validate fixtures, save to `matches` | A04, A07 | Real fixtures of both leagues land in the database. Unknown teams are flagged. Repeat runs create no duplicates |
+| A09 | Scheduler core: fixture refresh, watch windows per match, no overlapping polls, restart-safe startup | A08 | Tests pass for windows, overlap prevention and a simulated restart |
+| A10 | Flashscore live adapter: score, status, minute | A06, P0 (live samples in every state) | Offline tests pass for not started, live, half time, finished, postponed |
+| A11 | Live normalize and validate: status and score rules, flags, confirm by second poll, change detection | A10 | Edge-case tests pass (score down, status backwards, impossible minute, empty result) |
+| A12 | Live save pipeline: write-only-on-change, idempotent, wired to the scheduler. THIRD DEPLOYMENT | A09, A11 | A real or replayed match updates the database correctly. Resource use recorded |
+| A13 | Flashscore match detail adapter: goals, assists, cards, substitutions (required; if the samples do not show them, the builder asks) | A06, P0 (match detail samples) | Offline tests pass on real samples |
+| A13a | Flashscore lineups adapter: starting 11 and bench per team, with shirt number and position if present | A06, P0 (lineup samples) | Offline tests pass on every saved lineup sample including the not-yet-published case |
+| A14 | Events pipeline: `match_events` (substitutions required), dedupe keys, voided goals and corrections | A12, A13 | Tests pass incl. a disallowed goal. Score and goal events stay consistent. Duplicates rejected |
+| A14a | Lineups storage: migration for `match_lineups`, dedupe, handling lineup changes before kickoff | A13a, A14 | Real samples land in the database, repeat runs create no duplicates and a changed lineup updates correctly |
+| A14b | Lineup polling window in the scheduler, wired to the pipeline | A12, A14a | Tests pass for the window, no overlapping polls and a simulated restart |
+| A15 | Rubiscore adapter: player ratings | A06, P0 (Rubiscore samples, live and full time) | Offline tests pass on real samples |
+| A16 | Player matching and ratings pipeline: `player_ratings`, save; uses lineup shirt numbers if the samples show them | A14, A14a, A15 | Real samples link to the right players. Unmatched players flagged, never guessed |
+| A17 | 365Scores adapter: fallback fields (lineups and substitutions only if the 365Scores samples show them) | A06, P0 (365Scores samples) | Offline tests pass on real samples |
+| A18 | Cross-source match linking, `source_mappings`, 365Scores normalized into the same format | A08, A17 | Real samples link the same match across sources. Unknowns flagged |
+| A19 | Source health and fallback: switching to 365Scores (assists empty) and back (lineups and substitutions only if the 365Scores samples show them) | A14, A18 | A simulated main-source failure switches and recovers |
+| A20 | Pipeline hardening: stale-data and zero-result detection, `scrape_runs`, structured logs, restart recovery, full pipeline run on a real match, lineups included in the real-match comparison | A16, A19 | Real match compared with reality. Restart recovery and stale-data alert proven |
+
+## Part B: API infrastructure (B01 to B20 plus B06a)
+Starts when A20 is done.
+
+| ID | Step | Done when |
+|---|---|---|
+| B01 | API foundation: app structure, versioned routes, response schemas, error handling, settings | Tests and typecheck pass |
+| B02 | `GET /fixtures` with league and date filters | API tests pass on real stored data |
+| B03 | `GET /matches/{id}` match snapshot | API tests pass |
+| B04 | `GET /matches/live` | API tests pass |
+| B05 | `GET /matches/{id}/events` | API tests pass |
+| B06 | `GET /matches/{id}/ratings` | API tests pass |
+| B06a | `GET /matches/{id}/lineups` | API tests pass |
+| B07 | One-call full snapshot (match, events, ratings, lineups) for app open and reconnect | API tests pass |
+| B08 | Caching headers and ETag, light in-process caching, pagination | Tests pass. Repeat calls are cheap |
+| B09 | Row Level Security: anonymous read-only on public tables (including `match_lineups`), writes blocked | Tests prove anonymous writes are blocked and reads work |
+| B10 | Realtime setup: enable on `matches`, `match_events`, `player_ratings`, `match_lineups` | A database change reaches a test client |
+| B11 | Realtime test client script and a written description of the change payloads (including `match_lineups`) | Script shows live changes. Payload doc matches real output |
+| B12 | CORS, request rate limiting, abuse protection (light, free) | Tests pass |
+| B13 | Light access control, such as an app key header (proposed, the owner decides) | Tests pass, or the owner chooses to skip and the prompt is replaced |
+| B14 | OpenAPI and Swagger polish: examples, error docs | Docs load and match real behaviour |
+| B15 | Ops endpoints: detailed health, status per source, data-freshness fields for the app | Tests pass. Stale data is visible |
+| B16 | Alerting: pinger monitors, stale-data alert hooks, setup written for the owner | Simulated failure and stale data raise alerts |
+| B17 | 50-client Realtime load test tool, run on the deployment | 50 clients receive updates. Message quota use measured |
+| B18 | App contract v1: endpoints, realtime tables (including `match_lineups`), snapshot-then-subscribe flow, reconnect handling, React Native sample from the official docs | Written document matches real behaviour |
+| B19 | Live test: end-to-end checklist and comparison report for one real match | Owner runs it. Report compares with reality |
+| B20 | Final hand-off guide and runbook: restarts, keys, quotas, what breaks and how to fix it | The app developer can connect using only the guides |
+
+## Sample needs
+| Prompt | Needs these real samples (P0) |
+|---|---|
+| A07, A08 | Flashscore fixtures list for both leagues |
+| A10, A11, A12 | Flashscore live data in every match state |
+| A13, A14 | Flashscore match detail, ideally with a correction |
+| A13a, A14a | Flashscore lineup samples |
+| A15, A16 | Rubiscore match pages, live and full time |
+| A17, A18 | 365Scores fixtures and live data; 365Scores lineup samples if they exist |
+
+## Build rules (apply to every build)
+- Every build returns the WHOLE project as `build_N.zip`.
+- Files start at the zip root, with no wrapper folder.
+- Paths and names of existing files stay stable. Never create copies like `file_v2`.
+- Any rename, move or delete is listed with old and new paths in `docs/BUILD_LOG.md` and in the reply. The owner extracts each zip over the same folder, and extraction does not delete old files.
+- Never include a real `.env`, `.venv`, caches, or secrets. `.env.example` is fine.
+- Always include the lockfile.
+- Every zip carries `CLAUDE.md` in the root and the foundation files 00 to 10 in `docs/`, unchanged unless the owner approved a change. The owner attaches the foundation files only for A01. After that, only the latest build zip is attached (see 00_PROMPT_GENERATOR_INSTRUCTIONS.md).
+- Every zip includes `docs/BUILD_LOG.md`.
+- The log says, for each build: what changed, the real output of the checks that were run, what was NOT verified, open problems, files renamed or deleted, and "Owner steps for next build".
+- If the builder has no internet or cannot run code, it says so, marks every check as not run, and gives the owner the exact commands to run. The owner brings the real output back.
+
+## Quality gates
+- A prompt is done only when its "done when" check has real output as proof.
+- Parser tests run offline from real saved samples.
+- Tests are never weakened or deleted to get a pass.
+- Hand-made fixtures are labelled and do not count as proof.
+- No prompt leaves stubs, TODO placeholders or degraded versions behind.

@@ -1,0 +1,537 @@
+# Build log
+
+## Build 1, prompt A01: Project skeleton and tooling
+
+### Status
+BUILT BUT NOT PROVEN. The builder had no internet, so `uv.lock` does not exist and none of the
+seven checks could run. A01 "done when" (install, lint, typecheck, tests pass with real output)
+is NOT met until the owner runs the commands below and brings back the output.
+
+### What changed
+- Everything is new. Layout follows docs/04_ARCHITECTURE.md exactly (packages under `src/fanfeed/`,
+  `supabase/migrations/`, `tests/unit`, `tests/integration`, `tests/fixtures/<source>/`).
+- `pyproject.toml` (stack libraries as dependencies, pytest, pytest-asyncio, ruff, mypy as dev group;
+  ruff, mypy strict with the pydantic plugin, pytest with asyncio_mode auto).
+- `.python-version` = 3.13 and `requires-python = ">=3.13"`; ruff `py313`; mypy `3.13`.
+- `src/fanfeed/config/settings.py`: Pydantic v2 settings, read from `FANFEED_ENVIRONMENT`
+  (default `local`) and `FANFEED_LOG_LEVEL` (default `INFO`). Invalid value raises `SettingsError`
+  naming the variable and the bad value. Plain `pydantic` only, no `pydantic-settings`, to keep
+  dependencies light.
+- `src/fanfeed/shared/logging_setup.py`: structlog, one JSON object per line to stdout.
+- `src/fanfeed/__main__.py`: loads settings, configures logging, writes one `startup` line, exits 0.
+  Invalid settings: message on stderr, exit code 2.
+- Tests: `tests/unit/test_settings.py`, `test_logging_setup.py`, `test_main.py`.
+- `CLAUDE.md` in root; files 00 to 10 in `docs/`, byte-identical to the uploads (checked with `cmp`).
+- `.gitignore`, `.env.example`, `README.md`, this log.
+- No renames, moves or deletes.
+
+### Python version decision: UNVERIFIED
+- Chosen: 3.13. Evidence: NONE gathered. The sandbox has no internet (`uv sync` failed with a DNS
+  error, see below), so I could not read PyPI metadata or release notes for curl_cffi, selectolax,
+  psycopg (binary), pydantic and pydantic-core, FastAPI, uvicorn, structlog, tenacity, pytest,
+  pytest-asyncio, ruff, mypy. Nothing was checked for any of them.
+- Why 3.13 first: from memory only (not evidence), it is a mature release that these libraries
+  supported for a long time, so it is the lowest-risk start. Newer minors (3.14 and above)
+  might be supported by all of them too, but I could not check, and selectolax and the
+  psycopg binary wheels are the likeliest gaps.
+- It is NOT the owner's 3.15. `.python-version` makes uv download and use 3.13 for this project.
+- To check (PowerShell, in the project folder). `--no-build` makes uv refuse source builds, so it
+  fails if any library has no prebuilt wheel for that Python on Windows:
+  `uv sync --no-build`
+  Optional probe of a newer Python without touching the pin:
+  `uv sync --no-build --python 3.14 --no-install-project --frozen`
+  (use it after `uv.lock` exists; a failure message names the library missing a wheel).
+  Linux x86_64 wheels (the Docker image) can only be confirmed in A03.
+- The A03 Dockerfile must use Python 3.13 (UNVERIFIED, update if the owner's checks change the pin).
+
+### Real output of checks
+1. `uv sync`: ran in the sandbox, FAILED for lack of internet. Last lines:
+   `Failed to download https://github.com/astral-sh/python-build-standalone/releases/download/20260718/cpython-3.13.14...tar.gz`
+   `Caused by: dns error: failed to lookup address information: Name or service not known`
+   This says nothing about the project. No `uv.lock` was written.
+2. `uv run python --version`: NOT run
+3. `uv run ruff check .`: NOT run
+4. `uv run ruff format --check .`: NOT run (I hand-formatted to ruff style; this may still need fixes)
+5. `uv run mypy .`: NOT run
+6. `uv run pytest`: NOT run
+7. `uv run python -m fanfeed`: NOT run
+
+Only things done: `python3 -m py_compile` on the source and test files with the sandbox's
+Python 3.12.3 (syntax OK, imports not exercised) and byte comparison of the docs.
+
+### NOT verified
+- Everything in the checks list; the Python version choice; that dependencies resolve together.
+- Package names and extras (`curl-cffi`, `selectolax`, `psycopg[binary]`, `pydantic`, `fastapi`,
+  `uvicorn`, `structlog`, `tenacity`; dev: `pytest`, `pytest-asyncio`, `ruff`, `mypy`) are from
+  memory. No version bounds were written on purpose; the lockfile will pin them.
+- `mypy` strict with `pydantic.mypy` plugin, the `asyncio_default_fixture_loop_scope` pytest option
+  and `uv sync --no-build` flag names are from memory of current docs, not checked.
+- The `hatchling` build backend is not version-pinned (build requirements are not in the lockfile).
+- Windows behaviour of any of it.
+
+### Open problems
+- `uv.lock` is missing. A hand-written lockfile would be invented, so none was made.
+- Python pin is a guess until the owner's `uv sync --no-build` result is back.
+
+### Owner steps for next build
+Run this in the project folder (PowerShell) and paste the full output back to the prompt generator:
+
+`uv sync; uv run python --version; uv run ruff check .; uv run ruff format --check .; uv run mypy .; uv run pytest; uv run python -m fanfeed`
+
+Also run `uv sync --no-build` first if you want the strict wheel check, and include its output.
+Then send the generated `uv.lock` back too. The next step is probably a fix build (A01-fix1)
+that adds the lockfile, fixes whatever the checks show, and records the evidence for the Python pin.
+
+## Build 2, prompt A01-fix1: Fix formatting and add the lockfile
+
+### What changed
+- `src/fanfeed/config/settings.py`: the two-line f-string in the `problems` list is now one line,
+  as `ruff format` asked. Formatting only, behaviour is unchanged.
+- `uv.lock` added to the project root, byte-for-byte the file generated by the owner on Windows
+  (not regenerated or edited by the builder, which has no internet).
+- This log entry. No other file changed. No renames, moves or deletes.
+
+### OWNER-RUN results on Windows (Python 3.13.18), reported by the owner, not run by the builder
+- `uv sync --no-build`: passed (every library has a prebuilt Windows wheel for 3.13).
+- `uv run ruff check .`: passed.
+- `uv run mypy .`: passed (22 files).
+- `uv run pytest`: 14 passed.
+- `uv run python -m fanfeed`: printed one JSON startup line.
+- `uv run ruff format --check .`: FAILED on `settings.py` (fixed in this build, re-check below).
+
+### Builder checks (sandbox, no internet)
+- `python3 -m py_compile src/fanfeed/config/settings.py`: OK.
+- `uv.lock` in the zip has the same sha256 as the attached file.
+- File-by-file comparison with build 1: only `settings.py`, `uv.lock` and `docs/BUILD_LOG.md` differ.
+- Not run by the builder: uv sync, ruff, mypy, pytest, `python -m fanfeed`.
+
+### NOT verified
+- The formatting fix is not yet confirmed by `ruff format --check` (owner must run it).
+- The Python 3.13 choice is verified on Windows only. Linux x86_64 wheel availability stays
+  UNVERIFIED until A03 builds the Docker image. The A03 Dockerfile must use Python 3.13.
+
+### Open problems
+None known.
+
+### Owner steps for next build
+Run this in Command Prompt in the project folder and paste back the output:
+
+`uv sync --locked & uv run ruff check . & uv run ruff format --check . & uv run mypy . & uv run pytest & uv run python -m fanfeed`
+
+Expected: all pass, and `ruff format --check` reports no files would be reformatted.
+
+## Build 3, prompt A02: Domain models (with lineups and substitutions)
+
+### Status
+BUILT BUT NOT PROVEN. The builder had no internet and no installed pydantic, ruff, mypy or pytest,
+so none of the five checks could run. A02 is NOT accepted until the owner runs the command in
+"Owner steps for next build" and brings back the output.
+
+### What changed
+New files in `src/fanfeed/domain/`:
+- `enums.py`: `MatchStatus` (not_started, live, half_time, finished, postponed, cancelled,
+  abandoned; a code comment marks it PROVISIONAL until A10), `Source` (flashscore, rubiscore,
+  scores365), and the supporting enums `EventType`, `EventStatus`, `CardColour`, `LineupRole`.
+- `common.py`: `DomainModel` base (frozen, unknown fields forbidden), `UtcDatetime`, `NonEmptyStr`
+  and id/name aliases, two small check helpers.
+- `models.py`: `League`, `Team`, `Match`, `PlayerRating`, `LineupEntry`, and the constant
+  `RATING_RANGE = (0.0, 10.0)` (comment: UNVERIFIED until A15).
+- `events.py`: `GoalEvent`, `CardEvent`, `SubstitutionEvent`, the `MatchEvent` union and
+  `parse_match_event`.
+- `errors.py`: `FanFeedError`, `SourceError`, `SourceTimeoutError`, `SourceBlockedError`,
+  `SourceFormatError`, `SourceEmptyResultError`.
+Changed: `src/fanfeed/domain/__init__.py` (exports everything above).
+New tests in `tests/unit/`: `test_domain_enums.py`, `test_domain_models.py`,
+`test_domain_events.py`, `test_domain_errors.py`. No fixture files. Every test input is labelled
+as made up for a schema test.
+Changed: this log. No renames, moves or deletes. No foundation file (docs 00 to 10, CLAUDE.md)
+was edited. The 14 earlier tests were not touched.
+
+### Event model design
+One model per event type, joined as a union with `type` as the discriminator. Why: the type
+checker and the validator both see the exact fields of each type, and unknown fields are an error,
+so a goal with a card colour, a card with an assist, or a substitution without a player on or off
+cannot be built. A single model with optional fields and a validator would allow more mistakes to
+reach runtime and would force every reader to re-check which fields apply. The cost is that code
+reading events must narrow by type (`isinstance` or `event.type`). Shared fields (match, minute,
+added time, team, status, source, dedupe key, updated_at) live in a private base class. The dedupe
+key is a required non-empty text field only. Its computation belongs to A14.
+
+### Rules the models enforce
+- Datetimes must be timezone-aware and are converted to UTC. Naive datetimes and bare numbers
+  (which pydantic would read as unix timestamps) are rejected.
+- Scores, minutes >= 0. Added time (the 2 in 45+2) >= 1 and only valid with a minute.
+- Required fields are required. Ids, names, dedupe key and position are trimmed and cannot be blank.
+- Match: home and away team must differ. Scores are both set or both empty.
+- Goal: the assist player cannot be the scorer. Substitution: player on and off must differ.
+- Models are immutable. Unknown fields are rejected.
+
+### Assumptions
+- Internal ids (`id`, `league_id`, `match_id`, `team_id`...) are opaque non-empty text. A04 decides
+  the real format. Players are plain name text (no Player model; matching is A16).
+- League and Team have only `id` and `name`. They are internal reference data, so no source field.
+- Match score and minute are optional (not started means empty, never a guessed 0).
+- Events default to status `valid`. Events also carry `updated_at` (the "when" of source data).
+- `RATING_RANGE = (0.0, 10.0)`, both ends allowed, NaN and infinity rejected. UNVERIFIED until A15.
+- Shirt number must be >= 1, position is free text (no enum). UNVERIFIED until real samples exist.
+- A second yellow card is not modelled. Cards are yellow or red only, as asked.
+- Added extra enums beyond the two asked for, because the models need them.
+
+### Real output of checks
+1. `uv sync --locked`: ran, FAILED for lack of internet. Last line:
+   `Caused by: failed to lookup address information: Name or service not known`
+   (uv tried to download Python 3.13.14). This says nothing about the project.
+2. `uv run ruff check .`: NOT run
+3. `uv run ruff format --check .`: NOT run (all files were hand-formatted in ruff style)
+4. `uv run mypy .`: NOT run
+5. `uv run pytest`: NOT run (new tests and the 14 earlier ones are all unproven)
+Only checks done: `python3 -m py_compile` on the new source and test files with the sandbox's
+Python 3.12.3 (syntax OK, nothing imported or executed); a scan that no line is over 100
+characters or has trailing spaces; an import scan showing `domain/` imports only the standard
+library, pydantic and itself (nothing from sources, db or api).
+
+### NOT verified
+- Everything in the five checks above. In particular: ruff format may want small changes; mypy
+  strict with the pydantic plugin may flag something (for example the `TypeAdapter` of the union,
+  or the frozen-model assignment tests, which use `__setattr__` to avoid a type-ignore).
+- Pydantic behaviours used from memory, not run: `AwareDatetime` rejecting naive input, validator
+  order of the `Before` and `After` validators on `UtcDatetime`, `ge` on `int | None`, discriminated
+  union errors reporting the field name last in `loc`, UTC JSON output starting with the same
+  timestamp, frozen models raising `ValidationError` on assignment.
+- That the new tests pass. Any failing test is a bug in the test or the model to fix, not a reason
+  to weaken it.
+
+### Foundation files do not mention lineups yet
+docs/02, 04 and others still list no lineups, `lineup_entries` table or lineup source role. The
+next step, A02a, updates them. This build did not edit them on purpose.
+
+### Open problems
+- Checks unproven (see above).
+- The final status set, rating range, shirt number and position format all wait for real samples.
+
+### Owner steps for next build
+Run this in PowerShell in the project folder (after extracting `build_3.zip`) and paste back the
+full output:
+
+`uv sync --locked; uv run ruff check .; uv run ruff format --check .; uv run mypy .; uv run pytest`
+
+Expected: no errors, all checks passed, no files would be reformatted, no issues found, and all
+tests pass (14 earlier plus the new ones).
+
+## Build 3, fix 1: one mypy error in a test
+
+### What changed
+- `tests/unit/test_domain_enums.py`: `assert MatchStatus.LIVE == "live"` made mypy strict report
+  `comparison-overlap`. It now checks `isinstance(MatchStatus.LIVE, str)` and
+  `str(MatchStatus.LIVE) == "live"`. Same intent, no test weakened or deleted. No other file changed.
+
+### OWNER-RUN results on Windows (reported by the owner, with the correct `pyproject.toml`)
+- `uv sync --locked`: passed.
+- `uv run ruff check .`: All checks passed.
+- `uv run ruff format --check .`: 56 files already formatted.
+- `uv run mypy .`: 1 error (the one fixed here), 31 files checked.
+- `uv run pytest`: 126 passed (14 earlier + 112 new).
+- An earlier run in a folder without `pyproject.toml` was discarded as invalid.
+
+### Builder checks
+- `python3 -m py_compile` on the changed test: OK. mypy and pytest NOT run by the builder.
+
+### NOT verified
+- The mypy fix is not yet confirmed by a run (owner must run it).
+
+### Open problems
+None known.
+
+### Owner steps for next build
+Run in the project folder and paste the output:
+
+`uv sync --locked; uv run ruff check .; uv run ruff format --check .; uv run mypy .; uv run pytest`
+
+Expected: all pass, mypy "no issues found", 126 tests pass.
+
+## Build 4, prompt A02a: Sync foundation docs with the owner's new decisions
+
+### What changed (documents only)
+- `docs/02_REQUIREMENTS.md`: substitutions and lineups (starting 11 and bench per team) moved into the owner-stated data fields, tagged [OWNER]. Standings and match statistics marked out of scope for now.
+- `docs/04_ARCHITECTURE.md`: added `match_lineups` to the data model and to the public read-only tables. Stated that a substitution event carries the player coming on and the player going off. Added one Polling design line on the lineup window (start confirmed from samples in A14b).
+- `docs/06_SAMPLE_COLLECTION_GUIDE.md`: added item 8 "Lineups" (Flashscore, 365Scores, Rubiscore only if its pages show them; four states; `_notes.md` notes on bench marking, shirt numbers, positions). Added to the end so existing item numbers did not change.
+- `docs/07_ROADMAP_AND_BUILD_PLAN.md`: replaced the "exactly 20" and "fixed" wording with the plan-not-cap wording. Added rows A02a, A13a, A14a, A14b and B06a. Edited A05, A13, A14, A16, A17, A19, A20, B07, B09, B10, B11, B18. Updated the "Sample needs" table.
+- `docs/08_DECISIONS_LOG.md`: added D18 and D19, both [OWNER].
+- `docs/09_OPEN_ITEMS.md`: removed the "required fields beyond the stated ones" and "Python version and uv on Windows" items.
+- `docs/00_PROMPT_GENERATOR_INSTRUCTIONS.md`: replaced the "exactly 20" and "fixed" wording with the D19 policy and removed "keep the count and keep each part to its 20".
+- `docs/BUILD_LOG.md`: this entry.
+- Not touched: 01, 03, 05, 10, CLAUDE.md, src/, tests/, supabase/, pyproject.toml, uv.lock. No file renamed or deleted.
+
+### Real output of checks (builder sandbox, bash `grep` used in place of PowerShell `Select-String`)
+1. "exactly 20" in docs/: no matches (expected).
+2. "match_lineups": matches in `04_ARCHITECTURE.md` (lines 62, 69) and `07_ROADMAP_AND_BUILD_PLAN.md` (lines 40, 63, 64, 65, 72). Expected.
+3. "A13a": in `07` (lines 8, 38, 82) as expected. "D19": in `08` (line 24), and also in `00` (line 37) and `07` (line 8 mentions the plan wording, not D19 by name). Expected.
+4. `uv run pytest`: NOT run. The sandbox has no internet and uv could not download Python (DNS error).
+
+### NOT verified
+- `uv run pytest` and the PowerShell `Select-String` forms. No code was changed, so earlier tests should be unaffected, but this is not proven.
+- That build 3 fix 1 (the mypy fix) passes: still only owner-run results from the earlier build.
+
+### Open problems
+None known.
+
+### Owner steps for next build
+Run in PowerShell in the project folder (after extracting `build_4.zip`) and paste back the full output:
+
+`Select-String -Path docs\*.md -Pattern "exactly 20"; Select-String -Path docs\*.md -Pattern "match_lineups"; Select-String -Path docs\*.md -Pattern "A13a|D19"; uv run pytest`
+
+Expected: no matches for the first, matches in 04 and 07 for the second, A13a in 07 and D19 in 08 for the third, and all 126 tests passing.
+
+## Build 5, prompt A03: Dockerfile, minimal /health service, Render deployment config
+
+### Status
+BUILT BUT NOT PROVEN. The builder sandbox had NO internet, NO Docker, only Python 3.12.3 (the
+project needs 3.13) and none of the project's libraries (pydantic, fastapi, uvicorn, structlog,
+pytest, ruff, mypy). So none of the seven VERIFY checks could run, and no official documentation
+could be read. A03 is NOT accepted until the owner runs the checks in "Owner steps for next build"
+and brings back the output. Anything below written "from memory" is a guess to be checked.
+
+### What changed
+New files:
+- `Dockerfile`, `.dockerignore`, `render.yaml`.
+- `src/fanfeed/api/app.py` (`create_app(settings)`), `api/health.py` (`/health` router and
+  `HealthResponse`), `api/server.py` (`build_uvicorn_config`, `serve`).
+- `src/fanfeed/monitoring/process_stats.py` (`read_rss_mb`, `read_cpu_seconds`,
+  `read_process_stats`, `ProcessStats`). Standard library only.
+- Tests in `tests/unit/`: `test_api_health.py`, `test_api_server.py`, `test_process_stats.py`,
+  `test_docker_files.py`.
+Changed files:
+- `src/fanfeed/config/settings.py`: new `port` setting, read from the plain variable `PORT`
+  (default 8000, valid 1 to 65535, surrounding spaces ignored). Other settings keep the
+  `FANFEED_` prefix. New helper `variable_name()`; error messages name the real variable.
+- `src/fanfeed/shared/logging_setup.py`: new `configure_stdlib_logging()` renders the standard
+  `logging` records (uvicorn) as JSON with the same core keys (`event`, `level`, `timestamp`,
+  plus `logger`). `configure_logging()` is unchanged.
+- `src/fanfeed/__main__.py`: after the startup line (now with `host` and `port`) it calls
+  `serve(settings)`, which runs uvicorn until SIGTERM or Ctrl+C.
+- `src/fanfeed/api/__init__.py`, `src/fanfeed/monitoring/__init__.py`: exports.
+- `tests/unit/test_main.py`, `test_settings.py`, `test_logging_setup.py`, `.env.example`, `README.md`.
+- No file renamed, moved or deleted. No foundation file (docs 00 to 10, CLAUDE.md) edited.
+- `pyproject.toml` and `uv.lock`: NOT changed (see "httpx" below).
+
+### Change to an earlier test (as the prompt allowed)
+`tests/unit/test_main.py::test_main_writes_one_startup_line_and_returns_zero` is renamed
+`test_main_writes_startup_line_then_serves_and_returns_zero`. Reason: `main()` now starts the
+service and no longer returns by itself, so the test replaces `serve` with a recorder. Intent kept:
+exactly one JSON `startup` line, same `environment` and `log_level` checks, return code 0. It also
+checks `port` and that `serve` was called once. `test_main_returns_two_on_invalid_settings` is
+unchanged. One new test in that file: invalid `PORT` returns 2 and never calls `serve`. All other
+earlier tests are untouched; the three earlier settings tests and four logging tests still apply.
+The count should be 126 earlier tests (one renamed) plus the new ones; the exact total is NOT
+known because pytest was not run.
+
+### Decisions and deviations (read these)
+1. **No `httpx`, so no FastAPI `TestClient`.** Starlette's `TestClient` needs `httpx`, which is not
+   in `uv.lock`. Adding it needs a new lockfile, which needs internet; a hand-edited lockfile would
+   be invented, and a stale one makes `uv sync --locked` (and the Docker build) fail. So
+   `tests/unit/test_api_health.py` calls the ASGI app directly with a small helper. It exercises
+   the real routing for GET, HEAD, POST, 404s. If you prefer the official `TestClient`, say so and
+   A03-fix1 will do `uv add --dev httpx`, regenerate the lock and switch the tests.
+2. **Variable names.** The prompt wrote `ENVIRONMENT` and `LOG_LEVEL`. The existing loader reads
+   `FANFEED_ENVIRONMENT` and `FANFEED_LOG_LEVEL`, and I kept that. So `render.yaml` and the Docker
+   commands use the `FANFEED_` names. Only `PORT` is unprefixed. The `docker run` block from the
+   prompt was adjusted (`-e FANFEED_ENVIRONMENT=local`).
+3. **Base image `python:3.13-slim`**, a floating tag (always the newest 3.13.x on the current
+   Debian). `.python-version` is `3.13`, so the versions match (a test enforces it). I could NOT
+   check that the tag exists today or which Debian it uses. If it does not exist, the build fails
+   at the first line with "not found" and the answer is a question for the prompt generator.
+   Trade-off: not byte-reproducible. A digest pin can be added after the first successful build.
+4. **uv pinned to 0.11.32** (`COPY --from=ghcr.io/astral-sh/uv:0.11.32`). Evidence: this is the
+   version of the `uv` binary in the builder sandbox. That the image tag `0.11.32` exists on ghcr.io
+   is UNVERIFIED. A uv older than the one that wrote `uv.lock` may refuse `--locked`; the owner's
+   uv version is unknown. Check with `uv --version` and tell the next build if it is newer.
+5. **`UV_COMPILE_BYTECODE=1`** at build time, with `PYTHONDONTWRITEBYTECODE=1` at run time. The
+   running container writes no .pyc files, but the libraries are compiled once in the image so
+   startup does not recompile everything on Render's very small CPU. It adds some image size.
+   Not measured. Remove the variable if the image is too big.
+6. **uvicorn without extras** (plain `uvicorn`: click and h11 only, as already in the lockfile),
+   `loop="asyncio"`, `http="h11"`. No uvloop, httptools, websockets or watchfiles. No lockfile change.
+7. **`/docs`, `/redoc`, `/openapi.json` are switched off**, so `/health` is really the only route.
+   Part B can turn them on.
+8. **Bind host `0.0.0.0`** is a constant in `api/server.py`. On Windows, a local run may show a
+   firewall prompt.
+9. **`render.yaml`** uses only these fields: `services`, `type`, `name`, `runtime`, `plan`,
+   `dockerfilePath`, `healthCheckPath`, `envVars` (`key`, `value`). `PORT` is not set. Left out on
+   purpose (not sure they exist or are needed): `region`, `autoDeploy`, `dockerContext`, `branch`.
+10. **Memory reading** is Linux only (`/proc/self/statm`, current resident memory). On Windows and
+    macOS `memory_mb` is `null`. CPU is `time.process_time()` (user plus system, all threads).
+    "MB" here means 1,048,576 bytes. Render's dashboard may use a different definition.
+11. **Access log kept.** uvicorn's access log writes one JSON line per request, so each pinger call
+    is visible (about 288 lines a day at 5-minute pings). Useful to prove the keep-alive works.
+12. **SIGTERM.** uvicorn shuts down gracefully (waits at most 5 seconds for open connections),
+    then re-raises the signal, so the process exit code is probably 143 and not 0. UNVERIFIED.
+
+### What the owner should know about the checks I could and could not run
+Real output of the checks (nothing here is a pass of the project's own tooling):
+1. `uv sync --locked`: NOT run (no internet, only Python 3.12 present).
+2. `uv run ruff check .`: NOT run.
+3. `uv run ruff format --check .`: NOT run. I formatted by hand in ruff style; it may still want
+   small changes (most likely spots: long call layouts in the new tests).
+4. `uv run mypy .`: NOT run. Likeliest complaints: structlog `ProcessorFormatter` argument types,
+   `root.handlers = [handler]`, FastAPI route typing in `api/health.py`, the ASGI test helper.
+5. `uv run pytest`: NOT run. None of the new or changed tests have ever executed.
+6. Local service start, GET and HEAD `/health`, log lines: NOT run.
+7. `docker build`, `docker run`, `docker logs`, `docker stats`, image size, architecture,
+   non-root check: NOT run (no Docker in the sandbox).
+
+What I did run (Python 3.12.3, standard library only):
+- `python3 -m py_compile` on every `.py` file under `src/` and `tests/`: OK (syntax only).
+- A scan for lines over 100 characters and trailing spaces in `src/` and `tests/`: none found.
+- `monitoring/process_stats.py` loaded on its own: `read_process_stats()` returned
+  `ProcessStats(rss_mb=12.8, cpu_seconds=0.03)` for a bare Python 3.12 process, and `read_rss_mb`
+  returned `None` for a missing file and for a file with one word. This is not a measurement of
+  the service.
+- The regular expressions from `test_docker_files.py` against the real `Dockerfile` and
+  `render.yaml`: the Dockerfile's Python version `3.13` equals `.python-version`; uv is pinned;
+  exactly one service in `render.yaml` with `plan: free` and `healthCheckPath: /health`; the
+  dependency layer comes before `COPY src`.
+
+### Measurements
+| Item | Value | Source |
+|---|---|---|
+| Image size | NOT measured | needs Docker |
+| Startup time (local and in Docker) | NOT measured | needs the libraries and Docker |
+| Idle memory from `/health` | NOT measured | needs the service running |
+| Idle memory from `docker stats` | NOT measured | needs Docker |
+| Render memory and CPU | NOT measured | needs the first deploy |
+Render's memory and CPU numbers are still to be recorded after the first deploy. The owner brings
+the `/health` JSON and the Render dashboard reading to A04. Nothing was estimated.
+
+### Official documentation: NOT checked (no internet)
+Everything below is from memory and UNVERIFIED. Re-check each before relying on it.
+- **Render port and host:** my memory is that Render passes the listening port in the `PORT`
+  variable (default 10000 for web services) and that the app must listen on `0.0.0.0`. I followed
+  that: the app reads `PORT` and binds `0.0.0.0`. If Render's docs differ, the fix is small.
+- **UptimeRobot methods:** my memory is that free HTTP monitors send HEAD requests by default and
+  that GET can be chosen. Not confirmed. `/health` answers both GET and HEAD with 200, so either works.
+- **Render Blueprint schema** (field names in item 9 above): from memory, not read from the docs.
+  The file is NOT validated. Render has a CLI command that I believe validates a blueprint:
+  `render blueprints validate render.yaml` (needs the Render CLI installed; UNVERIFIED that the
+  command and name are exact). The Render dashboard also reports schema errors when the Blueprint is created.
+- **Docker image tag** `python:3.13-slim`, **uv image** `ghcr.io/astral-sh/uv:0.11.32`, the uv
+  option names `--locked`, `--no-dev`, `--no-install-project`, `--no-editable` and the variables
+  `UV_COMPILE_BYTECODE`, `UV_LINK_MODE`, `UV_PYTHON_DOWNLOADS`, `UV_PROJECT_ENVIRONMENT`: from
+  memory of the uv docs, not checked.
+- **Libraries (versions are in `uv.lock`: fastapi 0.165.0, starlette 1.10.0, uvicorn 0.54.0,
+  structlog 26.1.0):** the APIs I used (`FastAPI(docs_url=None, ...)`, `APIRouter.add_api_route`,
+  `uvicorn.Config(loop=, http=, log_config=None, timeout_graceful_shutdown=)`,
+  `structlog.stdlib.ProcessorFormatter` with `foreign_pre_chain`) are from memory of older versions.
+  These versions are newer than my knowledge, so an argument may have changed.
+- **Linux wheels on Python 3.13** for curl_cffi, selectolax, psycopg-binary and pydantic-core: not
+  confirmed. The earlier "Linux x86_64 wheel availability is UNVERIFIED until A03" is still open
+  until `docker build` succeeds. The Docker build does not use `--no-build`, so a missing wheel
+  would try to compile and probably fail with a compiler error.
+
+### Not verified (summary)
+All checks above; that the image builds and starts; that `/health` answers on Render; that the
+pinger keeps the service awake; Render's RAM and CPU; JSON-only stdout including uvicorn's lines
+(designed, not seen); clean SIGTERM; the non-root user; that every earlier test still passes.
+
+### Foundation files: possible issues for the owner
+No foundation file was edited. Nothing found that is wrong. One difference to know about: the
+A03 prompt names `ENVIRONMENT` and `LOG_LEVEL`, while the code and `.env.example` use
+`FANFEED_ENVIRONMENT` and `FANFEED_LOG_LEVEL`. `docs/03_TECH_STACK.md` says Render limits were
+"checked 2026-11-27": re-check them before deploying (free-tier terms change).
+
+### Open problems
+- Everything in "NOT run" above. Expect to need an A03-fix1 if any check fails.
+- Decision for the prompt generator: keep my ASGI test helper, or add `httpx` (item 1).
+- `python:3.13-slim` is a floating tag; consider pinning a digest once the build works.
+
+### Owner steps for next build
+Run these in PowerShell. Steps 1 to 4 are yours to run. Step 5 goes to the setup chat.
+
+1. Extract the zip over the project folder (files are at the zip root, no wrapper folder):
+   `Expand-Archive -Path .\build_5.zip -DestinationPath . -Force`
+2. Run the code checks and paste the full output back:
+   `uv sync --locked; uv run ruff check .; uv run ruff format --check .; uv run mypy .; uv run pytest`
+   Also run `uv --version` and paste it (the Dockerfile pins uv 0.11.32).
+3. Local Docker check (Docker Desktop must be running), paste the full output back:
+   ```
+   docker build -t fanfeed:local .
+   docker run -d --name fanfeed-test -p 8000:8000 -e PORT=8000 -e FANFEED_ENVIRONMENT=local fanfeed:local
+   Start-Sleep -Seconds 5; curl.exe -i http://localhost:8000/health; curl.exe -I http://localhost:8000/health
+   docker logs fanfeed-test; docker stats --no-stream fanfeed-test
+   docker image ls fanfeed:local; docker image inspect fanfeed:local --format "{{.Architecture}}"; docker exec fanfeed-test id
+   docker stop fanfeed-test; docker rm fanfeed-test
+   ```
+   Expected: 200 on both requests, JSON log lines only, `amd64`, `uid=10001(app)`.
+   If `docker build` fails, paste the error. Do not go on to Render until this passes.
+4. Make sure no secrets go into git, then push to a new EMPTY GitHub repo (create it on github.com
+   first, without a README, and replace the address below):
+   ```
+   git init -b main
+   git add .
+   git status --short
+   git ls-files | Select-String -Pattern '(^|/)\.env$'
+   ```
+   The `Select-String` line must print nothing, and `git status --short` must not list `.env`,
+   `.venv` or any `.zip`. Then:
+   ```
+   git commit -m "FanFeed: build 5, first deployment files"
+   git remote add origin https://github.com/YOUR-USER/YOUR-REPO.git
+   git push -u origin main
+   ```
+   (If the folder is already a git repo, skip `git init -b main`.)
+5. Take this BUILD_LOG to the setup chat. It creates the Render service from the repo and the
+   UptimeRobot monitor, and checks the Render and UptimeRobot docs (port, Blueprint fields,
+   HEAD or GET). Bring the `/health` JSON and the Render dashboard memory and CPU reading to A04.
+
+## Build 6, fix 1 for A03: two test mistakes and the uv pin
+
+### OWNER-RUN results on Windows (Python 3.13.18, uv 0.13.10), reported by the owner
+- `uv sync --locked`: passed. `ruff check`: all passed. `ruff format --check`: 64 files already formatted.
+- `mypy .`: no issues found in 39 source files.
+- `pytest`: 171 collected, 169 passed, 2 failed (both were mistakes in my tests, fixed below).
+- Docker checks: not yet run by the owner.
+
+### What changed
+- `tests/unit/test_api_health.py`: the newer FastAPI keeps included routers lazy, so `app.routes`
+  holds one `_IncludedRouter` and not the `/health` route. The test is now
+  `test_health_router_has_one_route_that_allows_get_and_head` and checks the route on the router
+  from `build_health_router` (path `/health`, methods GET and HEAD). That no other path exists is
+  still covered by the 404 tests (`/`, `/docs`, `/redoc`, `/openapi.json`, `/health/extra`).
+- `tests/unit/test_logging_setup.py`: `test_stdlib_level_filter_applies` used the `uvicorn.access`
+  logger, whose own level an earlier test had set to INFO (uvicorn config does that), so the root
+  level did not apply. The test now uses a neutral logger name. Intent unchanged.
+- `Dockerfile`: uv pin changed from 0.11.32 to 0.13.10, the version that wrote `uv.lock` on the
+  owner's machine. That the image tag exists is still UNVERIFIED (the Docker build will show it).
+- No test deleted or weakened. Source code unchanged.
+
+### Builder checks
+NOT run (same sandbox limits as build 5). Expected after this fix: 171 tests, all passing.
+
+### Owner steps for next build
+Extract `build_6.zip` over the project, then run (CMD):
+`uv sync --locked & uv run ruff check . & uv run ruff format --check . & uv run mypy . & uv run pytest`
+Then run the Docker check from build 5 and paste back the output.
+
+## Build 7: owner-run results, A03 accepted (docs only, no code change)
+
+All numbers below were MEASURED BY THE OWNER on Windows with Docker Desktop (Linux container, 7.5 GiB limit). Nothing is estimated.
+
+### Code checks (owner, after build 6)
+`uv sync --locked`, `ruff check`, `ruff format --check` (64 files), `mypy` (39 source files): all clean. `pytest`: 171 passed.
+
+### Docker check (owner)
+- `docker build`: finished, no errors, 168 s on a cold cache (about 111 s pulling the uv image, 34 s pulling the Python image, 40 s dependency layer, 3.9 s source layer). So `python:3.13-slim` and `ghcr.io/astral-sh/uv:0.13.10` exist, and every locked dependency installed on Linux x86_64 with Python 3.13 (the earlier wheel question is closed).
+- Image size: 456 MB on disk, 114 MB content (compressed) as shown by `docker image ls`.
+- Architecture: `amd64`. User: `uid=10001(app) gid=10001(app)` (non-root). PIDS: 1.
+- `/health` GET and HEAD: both `200 OK`, content-length 94. Body at 4.5 s uptime:
+  `{"status":"ok","environment":"local","uptime_seconds":4.5,"memory_mb":48.8,"cpu_seconds":0.67}`
+- `docker stats --no-stream` (a few seconds after start): memory 35.95 MiB, CPU 0.26%.
+  The two memory numbers differ because `/health` reports resident set size (includes shared library pages) and `docker stats` reports container memory as Docker counts it. Which of the two Render's dashboard resembles is UNKNOWN until the first deploy.
+- `docker logs`: every line is JSON, including uvicorn's startup lines and the access lines for GET and HEAD. Confirmed.
+- Startup: the `startup` line at 09:55:50.785 and "Uvicorn running" at 09:55:50.807, about 0.02 s apart. Time from `docker run` to first answer: NOT measured (only that it answered within the 5 s wait).
+- `docker stop` and `docker rm`: both completed. Stop duration and exit code: NOT measured, so clean SIGTERM handling is still not proven.
+
+### Still NOT known
+Render's memory and CPU on the free plan (the very small CPU may make startup slower than here), whether the pinger keeps the service awake, the exact SIGTERM exit code, and the Render and UptimeRobot docs items listed in build 5 (none have been checked yet; the setup chat does that). The owner brings the `/health` JSON and the Render dashboard reading to A04.
+
+### Owner steps for next build
+Push the project to a new empty GitHub repo (steps in build 5), then take this BUILD_LOG to the setup chat to create the Render service and the UptimeRobot monitor.

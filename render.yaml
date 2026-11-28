@@ -1,0 +1,21 @@
+# FanFeed Render Blueprint.
+# STATUS: NOT validated. Field names were written from memory of Render's Blueprint docs
+# (no internet in the build sandbox). See docs/BUILD_LOG.md, build 5, before deploying.
+#
+# ONE SERVICE ONLY. Do not add a second service to this file: the free plan gives 750 free
+# hours per month for the whole workspace, and a second always-on service would break that.
+#
+# No secrets belong here. Secrets go into Render's environment settings, never into git.
+# PORT is not set: Render provides it (see docs/BUILD_LOG.md for what was and was not checked).
+services:
+  - type: web
+    name: fanfeed
+    runtime: docker
+    plan: free
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /health
+    envVars:
+      - key: FANFEED_ENVIRONMENT
+        value: production
+      - key: FANFEED_LOG_LEVEL
+        value: INFO

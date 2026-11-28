@@ -1,0 +1,24 @@
+# Only what the image needs is sent to the build: pyproject.toml, uv.lock, .python-version,
+# README.md and src/.
+.git
+.gitignore
+.github
+.venv
+**/__pycache__
+**/*.pyc
+.mypy_cache
+.pytest_cache
+.ruff_cache
+.env
+.env.*
+tests
+docs
+supabase
+CLAUDE.md
+Dockerfile
+.dockerignore
+render.yaml
+build
+dist
+*.egg-info
+*.zip

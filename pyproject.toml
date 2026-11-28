@@ -1,0 +1,52 @@
+[project]
+name = "fanfeed"
+version = "0.1.0"
+description = "FanFeed: free football scraping pipeline and API"
+readme = "README.md"
+requires-python = ">=3.13"
+dependencies = [
+    "curl-cffi",
+    "selectolax",
+    "psycopg[binary]",
+    "pydantic",
+    "fastapi",
+    "uvicorn",
+    "structlog",
+    "tenacity",
+]
+
+[dependency-groups]
+dev = [
+    "pytest",
+    "pytest-asyncio",
+    "ruff",
+    "mypy",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/fanfeed"]
+
+[tool.ruff]
+target-version = "py313"
+line-length = 100
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM", "ASYNC"]
+
+[tool.mypy]
+python_version = "3.13"
+strict = true
+plugins = ["pydantic.mypy"]
+mypy_path = "src"
+explicit_package_bases = true
+exclude = ["^\\.venv/", "^build/", "^dist/"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
