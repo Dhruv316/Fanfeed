@@ -2,7 +2,13 @@
 
 from fanfeed.domain.enums import CardColour, EventStatus, EventType, LineupRole, MatchStatus, Source
 from fanfeed.domain.errors import (
+    DatabaseConstraintError,
+    DatabaseError,
+    DatabaseQueryError,
+    DatabaseTimeoutError,
+    DatabaseUnavailableError,
     FanFeedError,
+    MigrationError,
     SourceBlockedError,
     SourceEmptyResultError,
     SourceError,
@@ -22,6 +28,11 @@ __all__ = [
     "RATING_RANGE",
     "CardColour",
     "CardEvent",
+    "DatabaseConstraintError",
+    "DatabaseError",
+    "DatabaseQueryError",
+    "DatabaseTimeoutError",
+    "DatabaseUnavailableError",
     "EventStatus",
     "EventType",
     "FanFeedError",
@@ -32,6 +43,7 @@ __all__ = [
     "Match",
     "MatchEvent",
     "MatchStatus",
+    "MigrationError",
     "PlayerRating",
     "Source",
     "SourceBlockedError",

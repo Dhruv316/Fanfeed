@@ -535,3 +535,236 @@ Render's memory and CPU on the free plan (the very small CPU may make startup sl
 
 ### Owner steps for next build
 Push the project to a new empty GitHub repo (steps in build 5), then take this BUILD_LOG to the setup chat to create the Render service and the UptimeRobot monitor.
+
+## Build 8, prompt A04: Supabase connection, database layer, first migration, /health database status
+
+(The prompt text says "BUILD 6" and asks for `build_6.zip`, but builds 1 to 7 already exist and the
+upload was `build_7.zip`. To avoid a second `build_6.zip` this one is `build_8.zip`. Tell me if the
+numbering should differ.)
+
+### Status
+BUILT BUT NOT PROVEN. In the builder's sandbox: I CAN run code (bash, Python 3.12.3, uv 0.13.x), I have NO internet,
+I CANNOT run Docker, I CANNOT run a local PostgreSQL (no `postgres`, `psql` or `pg_ctl` installed), and none of the
+project's dependencies (pydantic, fastapi, psycopg, pytest, ruff, mypy) are installed and none can be downloaded
+(`uv lock --offline` fails: no Python 3.13 is available offline). So NONE of the six code checks could run.
+A04 is NOT accepted until the owner runs "Owner steps for next build".
+
+**IMPORTANT, the lockfile is stale.** `pyproject.toml` now says `psycopg[binary,pool]` (the `pool` extra brings
+`psycopg-pool`). `uv.lock` was NOT regenerated: that needs the internet, and a hand-edited lockfile would be invented
+(no hashes). Until the owner runs `uv lock` (first owner step), `uv sync --locked` FAILS and so does the Docker build
+and the Render deploy. Do not push to GitHub before `uv lock` was run and `uv.lock` is part of the commit.
+
+### What changed (new files)
+- `supabase/migrations/20261128120000_create_core_tables.sql`: leagues, teams, team_aliases, matches (see Decisions).
+- `src/fanfeed/db/`: `pool.py` (`Database`: pool, lifespan, `connection()`, `probe()`), `repositories.py` (typed SQL
+  functions), `errors.py` (driver error to typed error), `migrate.py` (migration runner), `__init__.py` (unchanged docstring).
+- `src/fanfeed/monitoring/database_health.py` (`DatabaseHealthChecker`, `DatabaseHealth`).
+- `src/fanfeed/shared/redact.py` (secret redaction).
+- `src/fanfeed/service.py` (composition root: the only place joining API and database).
+- Tests: `tests/unit/test_settings_database.py`, `test_redact_and_db_errors.py`, `test_health_database.py`,
+  `test_migration_files.py`, `test_service_and_pool.py`; `tests/integration/conftest.py`,
+  `test_migrations_integration.py`, `test_repositories_integration.py`. No fixture files. Every hand-made value is labelled MADE UP.
+
+### What changed (existing files)
+- `pyproject.toml`: `psycopg[binary]` to `psycopg[binary,pool]`. `uv.lock`: NOT changed (see above).
+- `src/fanfeed/config/settings.py`: new `database_url` (read from plain `DATABASE_URL`, `SecretStr`, optional, blank means not set,
+  must be a `postgresql://` or `postgres://` URL with a host), `db_pool_size` (`FANFEED_DB_POOL_SIZE`, default 3, 1 to 10),
+  `db_connect_timeout_seconds` (`FANFEED_DB_CONNECT_TIMEOUT_SECONDS`, default 5, 1 to 30). The secret is hidden in repr and dumps
+  (`repr=False`, `exclude=True`), Pydantic error text hides inputs (`hide_input_in_errors`), and a bad URL error says
+  "value hidden" instead of echoing it.
+- `src/fanfeed/domain/errors.py` and `domain/__init__.py`: added `DatabaseError`, `DatabaseUnavailableError`, `DatabaseTimeoutError`,
+  `DatabaseConstraintError`, `DatabaseQueryError`, `MigrationError` (A04 asks for typed domain errors). No domain MODEL changed.
+- `src/fanfeed/api/health.py`, `api/app.py`, `api/server.py`, `monitoring/__init__.py`, `__main__.py`: `/health` has `database`;
+  `create_app` takes an optional `database_probe` and `lifespan`; `build_uvicorn_config(settings, app=None)`; `serve(settings, app=None)`
+  now runs `asyncio.run(server.serve(), loop_factory=...)` with the selector loop on Windows; `__main__` imports `serve` from
+  `fanfeed.service` and logs `database_configured` (true or false, never the URL). `api/` and `monitoring/` still contain no
+  `psycopg` and no `fanfeed.db` text (an A03 test checks that).
+- `render.yaml`: `DATABASE_URL` with `sync: false`. `.env.example`: names only. `README.md`: commands.
+- EXISTING TESTS CHANGED (two edits, in `tests/unit/test_api_health.py`, both required because the body gained `database`):
+  `EXPECTED_KEYS` now includes `database`, and the exact-body test `test_values_come_from_the_clock_and_the_stats_reader` expects
+  `"database": {"status": "not_configured", "latency_ms": None}`. No test deleted or weakened; every old key is still asserted.
+  `test_main.py` is untouched and still works because `main` still calls `serve(settings)` with one argument.
+- No renames, moves or deletes. `supabase/migrations/.gitkeep` and `tests/integration/.gitkeep` are kept (the runner ignores non-`.sql` files).
+
+### Real output of checks
+| Check | Result |
+|---|---|
+| 1. `uv sync --locked` | NOT run (no internet; and it would fail until `uv lock`, see above) |
+| 2. `uv run ruff check .` | NOT run |
+| 3. `uv run ruff format --check .` | NOT run (hand-formatted to the 100-column style; expect it may want small changes) |
+| 4. `uv run mypy .` | NOT run (typing written with `LiteralString` casts for SQL; unverified) |
+| 5. `uv run pytest` | NOT run. Passed: unknown. Skipped: unknown (the integration tests are written to skip with a reason when `TEST_DATABASE_URL` is unset) |
+| 6. migrate twice and `pytest tests/integration` on a local PostgreSQL | NOT run (no PostgreSQL) |
+| 7. service locally with and without database, DB stopped | NOT run |
+| 8. `docker build` and container `/health` | NOT run (no Docker) |
+
+What I DID run (sandbox Python 3.12.3, standard library only, real output):
+- `python3 -m py_compile` on every `.py` file under `src/` and `tests/`: all compile.
+- A smoke script that imports `fanfeed/shared/redact.py` for real and `fanfeed/db/migrate.py` with the third-party imports stubbed:
+  `redact OK` and `migrate logic OK (stubbed imports)` (checksum ignores CRLF; file sorting; bad name, repeated version, edited file,
+  missing file and out-of-order refusals; the real migration is discovered as `20261128120000 create_core_tables`, checksum starts `469f78ba9b00`).
+  This is NOT the test suite; it proves only that logic.
+- A scan for lines over 100 characters in `src/` and `tests/`: none.
+
+### Measurements
+Nothing was measured by me: no memory with the pool open, no test or migration timing (nothing could run).
+Numbers from the owner earlier (not new): Render after 888.8 s: memory 48.8 MB, CPU 2.58 s; after 1770.9 s: memory 48.8 MB, CPU 4.2 s.
+Render's page says about 0.15 CPU and 512 MB RAM; `docs/03_TECH_STACK.md` says about 0.1 CPU (file 03 not edited; difference listed here).
+The real connection result from Render (`database.status` and `latency_ms`) and Render's resource numbers after this deploy are recorded in the NEXT
+build. The owner brings the `/health` JSON.
+
+### Official documentation: NOT checked (no internet). Everything below is MY MEMORY, UNVERIFIED
+Do not rely on any line until the setup chat or a later build confirms it in the current docs.
+- **2a Pooled modes.** Memory: Supabase's pooler (Supavisor) has session mode (port 5432 on the pooler host) and transaction mode (port 6543). Transaction mode
+  does not support server-side prepared statements. Memory of Supabase's guidance: transaction mode suits serverless; a persistent server on an
+  IPv4-only network uses session mode. So the always-on Render service should probably use the SESSION pooler URL (UNVERIFIED). The code is safe in both
+  modes anyway: every connection is opened with `prepare_threshold=None`, which switches off server-side prepared statements.
+- **2b Direct connection and migrations.** Memory: the direct connection (`db.<ref>.supabase.co:5432`) is IPv6 only unless a paid IPv4 add-on is bought.
+  A Windows home network may have no IPv6. Plan: use the SESSION pooler URL for the migration run too (session mode keeps one session, so DDL
+  and the advisory lock inside a transaction are fine). Do not use the transaction-mode URL for migrations. Pooler user names look like
+  `postgres.<project-ref>` (UNVERIFIED). Whether Render can reach the direct connection is still unknown (`docs/03` item 6).
+- **2c SSL and limits.** Memory: Supabase accepts SSL and can enforce it; add `sslmode=require` to the URL if the setup chat confirms it. libpq's default
+  (`prefer`) already uses SSL when offered. I do not remember the free plan's connection numbers and will not guess them: the default pool of 3 is a
+  cautious choice, not a calculation.
+- **2d PostgreSQL major version.** UNKNOWN. I believe new Supabase projects run a recent major (15 or 17), but I cannot tell which. The owner block
+  below uses `postgres:17` as a PLACEHOLDER. The setup chat must read the real version from the Supabase dashboard (or run `select version();` after
+  the migration) and the local test database must use the same major version.
+- **2e Inactivity pause.** Not answered. I do not know whether scraper writes or a `/health` `SELECT 1` count as activity. `docs/03` item 7 stays UNVERIFIED.
+  A04 does make `/health` run `SELECT 1` (cached 10 s) on every ping, so it will generate some database traffic, but whether that counts is unknown.
+- **2f Row Level Security.** Memory: with RLS enabled and no policy, roles that are subject to RLS (the API roles `anon` and `authenticated`) get no rows
+  and can write none. The table owner is not subject to RLS unless `FORCE ROW LEVEL SECURITY` is set (not set here). Which role the connection string
+  logs in as, and whether that role bypasses RLS, I could not confirm: pooler URLs log in as the `postgres` project role (UNVERIFIED). Also from memory: Supabase
+  may grant table privileges on new `public` tables to `anon` and `authenticated` by default, so RLS is then the only barrier. Worth checking before B09; B09 can also
+  `REVOKE` explicitly. The migration names no Supabase role so it can run on plain PostgreSQL.
+- **2g Migration naming and tracking.** Memory: the Supabase CLI names files `<UTC timestamp YYYYMMDDHHMMSS>_<name>.sql` and tracks them in
+  `supabase_migrations.schema_migrations`. This build follows that name pattern. Our runner uses its OWN table `fanfeed_internal.applied_migrations`
+  (schema `fanfeed_internal`, not exposed through the API, RLS on) so it cannot collide with Supabase's table. Consequence: if the owner ever runs
+  `supabase db push`, the CLI does not know our runner applied the file; the SQL is written to be harmless if run twice, but prefer one tool.
+- **2h psycopg async on Windows.** Memory (high confidence): psycopg's async mode refuses Windows' default `ProactorEventLoop` and asks for a selector
+  loop. Handling: the entry point runs uvicorn through `asyncio.run(server.serve(), loop_factory=asyncio.SelectorEventLoop)` on Windows only; the integration
+  tests and the offline pool test create their own selector loop the same way (independent of pytest-asyncio); the migration runner uses synchronous psycopg and needs no loop.
+  UNVERIFIED: that uvicorn 0.54 `Server.serve()` can be awaited like this and that its default Windows loop is the proactor loop (I could not read the
+  installed version). In Docker (Linux) the loop is unchanged.
+- **Library facts, from memory only:** the package is `psycopg-pool` (import `psycopg_pool`, class `AsyncConnectionPool`, options `open=False`, `min_size`,
+  `max_size`, `timeout`, `kwargs`, `check=AsyncConnectionPool.check_connection`, `name`, methods `open(wait=False)`, `wait(timeout)`, `close(timeout)`,
+  `connection(timeout)`, errors `PoolTimeout`, `PoolClosed`, `TooManyRequests`), the extra name `pool`, and that it is pure Python (no wheel problem).
+  Its memory cost is NOT measured. Whether the pool keeps retrying after its internal `reconnect_timeout` (default 300 s, I think) is UNVERIFIED: if it
+  stops, a long database outage at start would need a restart; the watcher only logs. `async with a, b` parenthesised context managers and
+  `asyncio.timeout` need Python 3.11+ (project is 3.13).
+- **Render Blueprint:** `sync: false` for a variable whose value is not in the file, and how an existing Blueprint service gets a new variable: UNVERIFIED
+  (see the comment in `render.yaml`). The A03 note that `render.yaml` as a whole is not validated still stands.
+
+### Decisions and assumptions
+1. **Write rule (idempotent upserts).** The comparison is inside the SQL statement: `INSERT ... ON CONFLICT (id) DO UPDATE ... WHERE (old content) IS DISTINCT FROM (new content)`.
+   If nothing differs, PostgreSQL writes nothing (no new row version, so no change event). Content = league, kickoff, both teams, status, minute, added time, both
+   scores for a match; name for a league or team. NOT content: `source` and `updated_at` (they record who we asked and when, not what the match shows). They are written
+   together with a real change. Consequences: (a) `updated_at` means "when the content last changed", not "when we last looked" (last-looked belongs to the later
+   `scrape_runs`/`source_health`); (b) if the fallback source reports identical values, the stored `source` stays the old one; (c) a live minute that changes every minute IS a real
+   write each minute. Roughly one write per live match per minute: A11 may decide whether to store the minute at all or to round it, if the Realtime quota gets tight (NOT measured).
+2. **Status design.** `status` and `source` are `text` with named CHECK constraints, not Postgres enums: a later migration can extend a CHECK with `DROP CONSTRAINT` then
+   `ADD CONSTRAINT` inside a transaction, while an enum can only gain values via `ALTER TYPE ... ADD VALUE` and never lose one. The status set is the provisional A02 set until A10.
+3. **Ids** are opaque `text` primary keys (the domain models use opaque strings). Leagues are seeded with slugs `premier-league` and `la-liga`. The A02 note said "format decided in A04": decided, text; A08 chooses how team and match ids are generated.
+4. **Natural key** on matches: unique (league_id, home_team_id, away_team_id, kickoff), plus `home <> away`. A rescheduled match keeps its id and gets a new kickoff through the upsert; A08 will find the id through `source_mappings`. ASSUMPTION: a reschedule is never inserted as a new id. A duplicate with another id is rejected as `DatabaseConstraintError` with `constraint == "matches_natural_key"`.
+5. **Seed** is exactly two leagues, `ON CONFLICT DO NOTHING`. The League model has no country field, so England and Spain are NOT stored (not adding business fields). If the owner wants the country stored, that is a model change for a later build.
+6. **Aliases** have no domain model in A02, so the alias functions take primitives: `add_team_alias(conn, source, alias, team_id) -> bool` and `find_team_by_alias(conn, source, alias) -> Team | None`. Alias text is trimmed and otherwise stored exactly; unique per (source, alias); a conflicting team raises `AliasConflictError`. Case and accent rules are for A08.
+7. **/health.** Always 200 while the process runs; the database state is in the body. Reason: Render's health check and the keep-alive must not trigger restarts because of a database outage. The probe has a 3 s limit, a 10 s cache (failures are cached too), and concurrent requests share one probe. State changes are logged once, not per ping.
+8. **DATABASE_URL blank** counts as not set (a secret left empty on the host must not crash-loop the service). A non-blank invalid value fails with exit code 2.
+9. **Pool.** Default 3 connections, min 1, built with `open=False`; `open()` returns immediately (`wait=False`); a watcher task logs `database_unavailable` warnings and one `database_connected` line. Each call is limited to 10 s, the probe to 3 s, closing to 5 s. `check_connection` runs when a connection is taken from the pool.
+10. **Migration runner.** Synchronous psycopg; tracking table `fanfeed_internal.applied_migrations` (version, name, checksum, applied_at); each migration plus its tracking row in one transaction with an advisory lock; checksum is SHA-256 of the file with line endings normalised (so Windows `autocrlf` cannot cause a false "edited" error); refuses an edited file, a missing file for an applied version, and a new migration older than an applied one. NOT run at service start: running it at startup is an OPTION TO REVISIT (it would need a lock and a failure policy; for now it is a deliberate owner step).
+11. **psycopg messages.** psycopg's own pool log lines (logger `psycopg.pool`) may name host and user when a connection fails; they should never contain the password (UNVERIFIED). Our own errors and logs never contain the URL.
+12. The integration tests refuse a database whose name lacks "test" or whose host contains "supabase", because they drop tables.
+
+### NOT verified (summary)
+Everything in the checks table; that `psycopg[binary,pool]` resolves and that the lockfile regenerates; that the typing passes mypy strict; that ruff format is happy; that the integration tests pass on real PostgreSQL 15 or 17;
+every Supabase and Render statement in the "NOT checked" section; Windows behaviour of the selector-loop handling; the pool's retry behaviour after `reconnect_timeout`; the migration on Supabase.
+
+### Foundation files: possible issues for the owner (none edited)
+- `docs/03_TECH_STACK.md` says Render gives about 0.1 CPU; Render's page shows about 0.15. Also it lists `psycopg` only, while A04 adds the `psycopg-pool` helper package (the docs say "keep dependencies light": it is small and pure Python, but it is one more dependency).
+- `docs/04_ARCHITECTURE.md` lists `matches` with "updated_at" and says every stored value remembers the source and time. With the write rule above, `updated_at` is "last content change". If the owner wants "last seen" on matches, it needs a different design (it would write on every poll).
+- The A04 prompt is numbered BUILD 6 and names `build_6.zip` (see top).
+
+### Open problems
+- Stale `uv.lock` until `uv lock` is run. Everything above marked NOT run.
+- Supabase and Render facts all UNVERIFIED; the setup chat must confirm: pooled URL and mode, PostgreSQL major version, SSL parameter, free connection limit, Blueprint `sync: false`, and the inactivity-pause rule.
+
+### Owner steps for next build
+Run in PowerShell in the project folder. Paste the full output of steps 2 and 3 back. Steps 1 to 3 do not need Supabase.
+
+1. Extract the zip over the project folder:
+   `Expand-Archive -Path .\build_8.zip -DestinationPath . -Force`
+2. Regenerate the lockfile (this build added a dependency), then run the code checks:
+   `uv lock; uv sync --locked; uv run ruff check .; uv run ruff format --check .; uv run mypy .; uv run pytest`
+   Expected: pytest passes, the integration tests are reported as skipped. Send the new `uv.lock` back with the output (as in A01-fix1), and commit it.
+3. Local PostgreSQL check (Docker Desktop running). Replace `17` with the real Supabase PostgreSQL major version if the setup chat says otherwise:
+   ```
+   docker run -d --name fanfeed-pg -e POSTGRES_PASSWORD=test -e POSTGRES_DB=fanfeed_test -p 54329:5432 postgres:17
+   Start-Sleep -Seconds 8
+   $env:TEST_DATABASE_URL = "postgresql://postgres:test@localhost:54329/fanfeed_test"
+   $env:DATABASE_URL = $env:TEST_DATABASE_URL
+   uv run python -m fanfeed.db.migrate; uv run python -m fanfeed.db.migrate
+   uv run pytest tests/integration
+   uv run python -m fanfeed
+   ```
+   (the last command starts the service; in a second window run `curl.exe -i http://localhost:8000/health`, expect `database` `ok` with a latency; then `docker stop fanfeed-pg`, run the curl again, expect 200 and `unavailable`; stop the service with Ctrl+C; then:)
+   ```
+   Remove-Item Env:TEST_DATABASE_URL, Env:DATABASE_URL
+   docker rm fanfeed-pg
+   ```
+   Also run once with no `DATABASE_URL` set: `uv run python -m fanfeed` and `curl.exe -i http://localhost:8000/health` (expect 200, `not_configured`).
+4. Docker image still builds and answers (only after step 2 so the lockfile matches):
+   `docker build -t fanfeed:local .` then the run and `curl.exe` lines from the README, and `docker stats --no-stream fanfeed-test`.
+5. Push to GitHub (only after `uv lock` and `uv.lock` is included): `git add .; git status --short; git commit -m "FanFeed: A04 database layer"; git push`
+6. Take this BUILD_LOG to the setup chat. It creates the Supabase project, finds the right connection URL (the session pooler, see 2a and 2b) and the PostgreSQL major version, sets `DATABASE_URL` in Render and redeploys.
+7. Run the migration against Supabase from PowerShell, with the secret set only for this session (replace the placeholder with the URL from the setup chat):
+   ```
+   $env:DATABASE_URL = "PASTE-THE-URL-FROM-THE-SETUP-CHAT"
+   uv run python -m fanfeed.db.migrate
+   uv run python -m fanfeed.db.migrate
+   Remove-Item Env:DATABASE_URL
+   ```
+   Expected: the first run says `Applied 1 migration(s).`, the second `Nothing to apply.` Paste both outputs back (the URL is never printed, but check before pasting).
+8. Open `curl.exe -i https://fanfeed.onrender.com/health` and bring back the JSON (it now has `database`), plus the Render dashboard memory and CPU readings. Those, the real connection result and Render's resource numbers after this deploy are recorded in the next build.
+
+
+## Build 7 (prompt label), prompt A04-fix1: Lockfile, formatting, type errors and two test fixes
+
+NOTE ON NUMBERING: the prompt calls this BUILD 7 and names build_6.zip as the input, but the attached zip was `build_8.zip` and its log already ends with "Build 8, prompt A04". The work was done on that zip. The file is named `build_7.zip` as the prompt asks.
+
+### OWNER-RUN results (Windows, Python 3.13.18), recorded as reported by the owner
+- `uv sync --locked`: FAILED (lockfile out of date; requirement changed from `psycopg[binary]` to `psycopg[binary,pool]`).
+- `ruff check`: passed.
+- `ruff format --check`: FAILED on `src/fanfeed/db/errors.py` (one blank line before `def _constraint_reason`, two wanted) and `src/fanfeed/db/migrate.py` near line 99 (`plan_migrations` signature wanted on one line).
+- `mypy`: FAILED, 4 x "Redundant cast to str [redundant-cast]": `src/fanfeed/db/repositories.py:34`, `src/fanfeed/db/migrate.py:131`, `tests/integration/test_repositories_integration.py:65`, `tests/integration/test_migrations_integration.py:26`.
+- `pytest`: 268 passed, 31 skipped, 2 failed.
+  1. `tests/unit/test_service_and_pool.py::test_pool_start_does_not_block_and_a_refused_database_is_reported_cleanly`: raised `DatabaseTimeoutError` where `DatabaseUnavailableError` was expected; log showed "connection timeout expired" three times.
+  2. `tests/unit/test_settings_database.py::test_invalid_database_url_fails_and_never_echoes_the_value[postgresql://]`: `assert bad not in message` failed because the message "must be a postgresql:// or postgres:// URL with a host (value hidden)" contains the test value.
+- The 31 skipped tests are the integration tests. They are skipped because they need a real database. They are NOT yet run.
+
+### What changed
+- `uv.lock`: the owner's file, copied byte-for-byte (sha256 `f12aebb59ef9d9a10483616f8fc22da480dc36bf127570f679f945235c2dbdae`, equal to the attached file). Not edited, not regenerated. `pyproject.toml` still says `psycopg[binary,pool]` (unchanged).
+- `src/fanfeed/db/errors.py`: second blank line before `def _constraint_reason`. Formatting only.
+- `src/fanfeed/db/migrate.py`: `plan_migrations` signature on one line (100 characters, the configured limit). Formatting only.
+- Four redundant casts removed (`return cast(LiteralString, text)` became `return text`) in `repositories.py`, `migrate.py`, `test_repositories_integration.py`, `test_migrations_integration.py`. `cast` removed from the `typing` import in each; `LiteralString` is still used in each file, so it stays. Behaviour is the same (a cast does nothing at runtime).
+- `tests/unit/test_service_and_pool.py` (failure 1): the exception assertion now accepts `DatabaseUnavailableError` or `DatabaseTimeoutError`, with a comment that which one appears depends on the OS. Import added. Every other assertion is unchanged (open() not blocking, probe bounded, no password, no URL). No application code changed.
+- `tests/unit/test_settings_database.py` (failure 2): the parametrize value `"postgresql://"` replaced by `"postgresql://:5432/db"`. All assertions unchanged. Application message unchanged.
+
+### Hypothesis (NOT confirmed)
+HYPOTHESIS: on Windows a refused connection to 127.0.0.1 takes about 2 seconds to fail, and the test's connect timeout is 2 seconds, so the timeout wins. Not measured. On Linux a refused local connection normally fails at once, which would give `DatabaseUnavailableError`. If the owner wants to confirm it, the elapsed time of the probe on Windows is the evidence.
+
+### Check on the new test value
+`is_valid_database_url` rejects a URL when `urlsplit(url).hostname` is empty. For `postgresql://:5432/db` the scheme is `postgresql`, the port is 5432 and the hostname is `None` (checked with `urllib.parse.urlsplit` in the sandbox), so it fails the same no-host check as the old value. It is not a substring of the message.
+
+### Checks in this build
+- sha256 of `uv.lock` vs the attached file: equal. RAN.
+- `py_compile` on the 7 changed Python files: passed. RAN.
+- File-by-file comparison with the input zip: only the intended files differ. RAN.
+- `uv sync --locked`, `ruff check`, `ruff format --check`, `mypy`, `pytest`: NOT run (no internet in the sandbox; project dependencies not installed).
+- The 31 integration tests: NOT run (need a real database).
+- That the new test value passes under pytest: NOT run (shown by reading the code and by `urlsplit` only).
+
+### Owner steps for next build
+Command Prompt, in the project folder:
+
+`uv sync --locked & uv run ruff check . & uv run ruff format --check . & uv run mypy . & uv run pytest`
+
+Expected: everything passes, with 31 tests skipped. Paste the full output back. The local PostgreSQL check and later steps from the previous entry still apply.

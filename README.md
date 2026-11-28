@@ -22,9 +22,13 @@ curl.exe -i http://localhost:8000/health   # GET: 200 and a small JSON body
 curl.exe -I http://localhost:8000/health   # HEAD: 200
 ```
 
-`/health` is the only route. It reports `status`, `environment`, `uptime_seconds`, `memory_mb`
-and `cpu_seconds`. A reading the platform cannot give is `null` (on Windows `memory_mb` is
-`null`; on Linux and in Docker it is a number).
+`/health` is the only route. It reports `status`, `environment`, `uptime_seconds`, `memory_mb`,
+`cpu_seconds` and `database`. A reading the platform cannot give is `null` (on Windows `memory_mb`
+is `null`; on Linux and in Docker it is a number). `database` is
+`{"status": "ok" | "unavailable" | "not_configured", "latency_ms": number or null}`. `/health`
+answers 200 while the process is up, even when the database is unavailable (a database outage must
+not make the host restart a healthy service). The database check is one `SELECT 1` with a 3 s limit,
+cached for 10 s.
 
 ## Local Docker check (needs Docker Desktop running)
 
@@ -49,8 +53,42 @@ Environment variables, see `.env.example`:
 | `FANFEED_ENVIRONMENT` | `local` | Environment name |
 | `FANFEED_LOG_LEVEL` | `INFO` | `DEBUG`, `INFO`, `WARNING`, `ERROR` or `CRITICAL` |
 | `PORT` | `8000` | Listening port, 1 to 65535 (plain `PORT`, no prefix) |
+| `DATABASE_URL` | not set | Secret `postgresql://` connection URL. Optional: without it the service runs with no database. Never printed or logged |
+| `FANFEED_DB_POOL_SIZE` | `3` | Pooled database connections, 1 to 10 |
+| `FANFEED_DB_CONNECT_TIMEOUT_SECONDS` | `5` | Connect timeout, 1 to 30 |
+| `TEST_DATABASE_URL` | not set | Only for the integration tests (a throw-away local PostgreSQL) |
 
 An invalid value stops the program with a clear message and exit code 2.
+
+## Database migrations (Windows PowerShell)
+
+SQL migrations live in `supabase/migrations/`. The runner applies them in order, one transaction
+each, and records them in `fanfeed_internal.applied_migrations`. It refuses to continue if an
+already applied file was edited. It is safe to run repeatedly and is NOT run when the service starts.
+
+```powershell
+$env:DATABASE_URL = "postgresql://USER:PASSWORD@HOST:PORT/DBNAME"   # placeholder: use your own value
+uv run python -m fanfeed.db.migrate        # run from the project root
+uv run python -m fanfeed.db.migrate        # second run: "Nothing to apply"
+Remove-Item Env:DATABASE_URL               # clear the secret from this session
+```
+
+## Integration tests (need a real PostgreSQL, same major version as Supabase)
+
+Without `TEST_DATABASE_URL` the tests in `tests/integration/` are SKIPPED with a reason. The tests
+drop and recreate FanFeed's tables, so they refuse a database whose name does not contain `test`.
+Replace `17` with the PostgreSQL major version that Supabase runs (see `docs/BUILD_LOG.md`, build 8).
+
+```powershell
+docker run -d --name fanfeed-pg -e POSTGRES_PASSWORD=test -e POSTGRES_DB=fanfeed_test -p 54329:5432 postgres:17
+Start-Sleep -Seconds 8
+$env:TEST_DATABASE_URL = "postgresql://postgres:test@localhost:54329/fanfeed_test"
+$env:DATABASE_URL = $env:TEST_DATABASE_URL
+uv run python -m fanfeed.db.migrate; uv run python -m fanfeed.db.migrate
+uv run pytest tests/integration
+Remove-Item Env:TEST_DATABASE_URL, Env:DATABASE_URL
+docker stop fanfeed-pg; docker rm fanfeed-pg
+```
 
 ## Deployment files
 

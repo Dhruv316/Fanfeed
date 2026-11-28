@@ -7,7 +7,7 @@ requires-python = ">=3.13"
 dependencies = [
     "curl-cffi",
     "selectolax",
-    "psycopg[binary]",
+    "psycopg[binary,pool]",
     "pydantic",
     "fastapi",
     "uvicorn",

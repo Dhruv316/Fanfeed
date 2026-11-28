@@ -4,8 +4,9 @@ import sys
 
 import structlog
 
-from fanfeed.api.server import HOST, serve
+from fanfeed.api.server import HOST
 from fanfeed.config.settings import SettingsError, load_settings
+from fanfeed.service import serve
 from fanfeed.shared.logging_setup import configure_logging
 
 
@@ -22,6 +23,7 @@ def main() -> int:
         log_level=settings.log_level,
         host=HOST,
         port=settings.port,
+        database_configured=settings.database_url is not None,
     )
     serve(settings)
     return 0

@@ -16,7 +16,8 @@ from fanfeed.api.health import build_health_router
 from fanfeed.config.settings import Settings
 from fanfeed.monitoring import ProcessStats
 
-EXPECTED_KEYS = {"status", "environment", "uptime_seconds", "memory_mb", "cpu_seconds"}
+# CHANGED in A04: `database` was added to the body. The older keys are still required.
+EXPECTED_KEYS = {"status", "environment", "uptime_seconds", "memory_mb", "cpu_seconds", "database"}
 
 
 async def call(app: ASGIApp, method: str, path: str) -> tuple[int, dict[str, str], bytes]:
@@ -95,6 +96,8 @@ async def test_values_come_from_the_clock_and_the_stats_reader() -> None:
         "uptime_seconds": 7.5,
         "memory_mb": 61.3,
         "cpu_seconds": 2.5,
+        # CHANGED in A04: the body now also carries the database status (none configured here).
+        "database": {"status": "not_configured", "latency_ms": None},
     }
 
 

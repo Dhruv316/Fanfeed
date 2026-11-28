@@ -36,3 +36,45 @@ class SourceFormatError(SourceError):
 
 class SourceEmptyResultError(SourceError):
     """The source returned nothing when data was expected."""
+
+
+class DatabaseError(FanFeedError):
+    """A problem while talking to the database. The message never contains a secret.
+
+    `sqlstate` is the five-character PostgreSQL error code when the server gave one.
+    `constraint` is the name of the violated constraint, when there was one.
+    """
+
+    def __init__(
+        self, message: str, sqlstate: str | None = None, constraint: str | None = None
+    ) -> None:
+        if not message.strip():
+            raise ValueError("a database error needs a non-empty message")
+        # Passing every value keeps the error picklable and copyable.
+        super().__init__(message, sqlstate, constraint)
+        self.message = message
+        self.sqlstate = sqlstate
+        self.constraint = constraint
+
+    def __str__(self) -> str:
+        return self.message
+
+
+class DatabaseUnavailableError(DatabaseError):
+    """The database cannot be reached: refused, lost, no free pooled connection, pool closed."""
+
+
+class DatabaseTimeoutError(DatabaseError):
+    """A database call took longer than its time limit."""
+
+
+class DatabaseConstraintError(DatabaseError):
+    """The database rejected the data (unique, foreign key, check or not-null constraint)."""
+
+
+class DatabaseQueryError(DatabaseError):
+    """Any other database failure, for example a bad query or a missing table."""
+
+
+class MigrationError(DatabaseError):
+    """A migration problem: edited file, wrong order, missing file or a failed script."""

@@ -7,6 +7,12 @@
 #
 # No secrets belong here. Secrets go into Render's environment settings, never into git.
 # PORT is not set: Render provides it (see docs/BUILD_LOG.md for what was and was not checked).
+#
+# DATABASE_URL (added in A04) has no value here on purpose: `sync: false` means "the value is
+# not stored in this file, the owner fills it in". UNVERIFIED (no internet in the A04 build):
+# that `sync: false` is the exact Blueprint syntax, and how an ALREADY CREATED Blueprint service
+# picks up a new variable (Render may ask for the value on the next sync, or the owner may have
+# to add it in the dashboard). The setup chat checks Render's current Blueprint docs.
 services:
   - type: web
     name: fanfeed
@@ -19,3 +25,5 @@ services:
         value: production
       - key: FANFEED_LOG_LEVEL
         value: INFO
+      - key: DATABASE_URL
+        sync: false
