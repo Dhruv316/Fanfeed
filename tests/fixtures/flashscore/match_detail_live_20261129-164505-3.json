@@ -1,0 +1,1 @@
+{"data":{"findEventById":{"__typename":"Event","updateStateByProviderId":null,"id":"Y1N6nuy1","shouldUpdate":true,"updateMissingPlayersEnriched":[{"__typename":"EventParticipant","id":"z7HrWQ3j","updateMissingPlayersFeedResyncObject":null},{"__typename":"EventParticipant","id":"t44UgUec","updateMissingPlayersFeedResyncObject":null}]}}}

@@ -293,3 +293,99 @@ Samples (one entry per file, newest last):
 - Body note: Each file is the response body exactly as received, after curl_cffi's normal decoding of the transfer encoding (gzip, brotli, zstd). Nothing else was changed.
 - Real minutes of goals, cards, substitutions, half time, full time (owner):
 
+## match_detail_live_20261129-164002.txt
+- URL: https://rubiscore.com/football/match/arsenal-manchester-city-laR?_rsc=vnK4PaYVN0qlWCna
+- Method: GET
+- Status: 200
+- Content type: text/x-component
+- Captured (UTC): 2026-11-29 16:40:02 UTC
+- What: match_detail
+- Match state: live
+- Found via: HAR export (rubiscore_match_live.har, entry 303)
+- Request headers kept (17):
+  - accept: */*
+  - accept-encoding: gzip, deflate, br, zstd
+  - accept-language: en-GB,en-US;q=0.9,en;q=0.8,hi;q=0.7
+  - cache-control: no-cache
+  - next-router-state-tree: %5B%22%22%2C%7B%22children%22%3A%5B%5B%22locale%22%2C%22en-US%22%2C%22d%22%2Cnull%5D%2C%7B%22children%22%3A%5B%22__PAGE__%22%2C%7B%7D%2Cnull%2Cnull%2C0%5D%7D%2Cnull%2Cnull%2C16%5D%7D%2Cnull%2Cnull%2C0%5D
+  - next-url: /en-US
+  - pragma: no-cache
+  - priority: u=1, i
+  - referer: https://rubiscore.com/
+  - rsc: 1
+  - sec-ch-ua: "Chromium";v="158", "Not.A/Brand";v="24", "Google Chrome";v="158"
+  - sec-ch-ua-mobile: ?0
+  - sec-ch-ua-platform: "Windows"
+  - sec-fetch-dest: empty
+  - sec-fetch-mode: cors
+  - sec-fetch-site: same-origin
+  - user-agent: Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36
+- Request headers removed (4): :authority, :method, :path, :scheme
+- Headers that were needed (owner or setup chat):
+- How it was found (tab, filter):
+- Anything strange:
+- Terms and robots notes:
+- Body note: A HAR may already have decoded the body (for example gzip or the text encoding), so a sample saved from a HAR is not guaranteed to be byte-for-byte what came over the wire. DevTools "Copy response" is the byte-exact fallback.
+
+## match_detail_live_20261129-164103.json
+- URL: https://rubiscore.com/api/match/10000167312?locale=en-US
+- Method: GET
+- Status: 200
+- Content type: application/json
+- Captured (UTC): 2026-11-29 16:41:03 UTC
+- What: match_detail
+- Match state: live
+- Found via: HAR export (rubiscore_match_live.har, entry 374)
+- Request headers kept (14):
+  - accept: */*
+  - accept-encoding: gzip, deflate, br, zstd
+  - accept-language: en-GB,en-US;q=0.9,en;q=0.8,hi;q=0.7
+  - cache-control: no-cache
+  - pragma: no-cache
+  - priority: u=1, i
+  - referer: https://rubiscore.com/football/match/arsenal-manchester-city-laR
+  - sec-ch-ua: "Chromium";v="158", "Not.A/Brand";v="24", "Google Chrome";v="158"
+  - sec-ch-ua-mobile: ?0
+  - sec-ch-ua-platform: "Windows"
+  - sec-fetch-dest: empty
+  - sec-fetch-mode: cors
+  - sec-fetch-site: same-origin
+  - user-agent: Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36
+- Request headers removed (4): :authority, :method, :path, :scheme
+- Headers that were needed (owner or setup chat):
+- How it was found (tab, filter):
+- Anything strange:
+- Terms and robots notes:
+- Body note: A HAR may already have decoded the body (for example gzip or the text encoding), so a sample saved from a HAR is not guaranteed to be byte-for-byte what came over the wire. DevTools "Copy response" is the byte-exact fallback.
+
+## live_list_na_20261129-164103.json
+- URL: https://rubiscore.com/api/live-events?locale=en-US
+- Method: GET
+- Status: 200
+- Content type: application/json
+- Captured (UTC): 2026-11-29 16:41:03 UTC
+- What: live_list
+- Match state: na
+- Found via: HAR export (rubiscore_match_live.har, entry 375)
+- Request headers kept (14):
+  - accept: */*
+  - accept-encoding: gzip, deflate, br, zstd
+  - accept-language: en-GB,en-US;q=0.9,en;q=0.8,hi;q=0.7
+  - cache-control: no-cache
+  - pragma: no-cache
+  - priority: u=1, i
+  - referer: https://rubiscore.com/football/match/arsenal-manchester-city-laR
+  - sec-ch-ua: "Chromium";v="158", "Not.A/Brand";v="24", "Google Chrome";v="158"
+  - sec-ch-ua-mobile: ?0
+  - sec-ch-ua-platform: "Windows"
+  - sec-fetch-dest: empty
+  - sec-fetch-mode: cors
+  - sec-fetch-site: same-origin
+  - user-agent: Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36
+- Request headers removed (4): :authority, :method, :path, :scheme
+- Headers that were needed (owner or setup chat):
+- How it was found (tab, filter):
+- Anything strange:
+- Terms and robots notes:
+- Body note: A HAR may already have decoded the body (for example gzip or the text encoding), so a sample saved from a HAR is not guaranteed to be byte-for-byte what came over the wire. DevTools "Copy response" is the byte-exact fallback.
+

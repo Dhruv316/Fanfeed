@@ -92,3 +92,323 @@ Samples (one entry per file, newest last):
 - Terms and robots notes:
 - Body note: A HAR may already have decoded the body (for example gzip or the text encoding), so a sample saved from a HAR is not guaranteed to be byte-for-byte what came over the wire. DevTools "Copy response" is the byte-exact fallback.
 
+## match_detail_live_20261129-164504.json
+- URL: https://26.ds.lsapp.eu/pq_graphql?_hash=dlie2&eventId=Y1N6nuy1&projectId=26
+- Method: GET
+- Status: 200
+- Content type: application/json
+- Captured (UTC): 2026-11-29 16:45:04 UTC
+- What: match_detail
+- Match state: live
+- Found via: HAR export (flashscore_match_live.har, entry 92)
+- Request headers kept (15):
+  - accept: */*
+  - accept-encoding: gzip, deflate, br, zstd
+  - accept-language: en-GB,en-US;q=0.9,en;q=0.8,hi;q=0.7
+  - cache-control: no-cache
+  - origin: https://www.flashscore.in
+  - pragma: no-cache
+  - priority: u=1, i
+  - referer: https://www.flashscore.in/
+  - sec-ch-ua: "Chromium";v="158", "Not.A/Brand";v="24", "Google Chrome";v="158"
+  - sec-ch-ua-mobile: ?0
+  - sec-ch-ua-platform: "Windows"
+  - sec-fetch-dest: empty
+  - sec-fetch-mode: cors
+  - sec-fetch-site: cross-site
+  - user-agent: Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36
+- Request headers removed (4): :authority, :method, :path, :scheme
+- Headers that were needed (owner or setup chat):
+- How it was found (tab, filter):
+- Anything strange:
+- Terms and robots notes:
+- Body note: A HAR may already have decoded the body (for example gzip or the text encoding), so a sample saved from a HAR is not guaranteed to be byte-for-byte what came over the wire. DevTools "Copy response" is the byte-exact fallback.
+
+## match_detail_live_20261129-164505.json
+- URL: https://26.ds.lsapp.eu/pq_graphql?_hash=dmpe2&eventId=Y1N6nuy1&projectId=26
+- Method: GET
+- Status: 200
+- Content type: application/json
+- Captured (UTC): 2026-11-29 16:45:05 UTC
+- What: match_detail
+- Match state: live
+- Found via: HAR export (flashscore_match_live.har, entry 93)
+- Request headers kept (15):
+  - accept: */*
+  - accept-encoding: gzip, deflate, br, zstd
+  - accept-language: en-GB,en-US;q=0.9,en;q=0.8,hi;q=0.7
+  - cache-control: no-cache
+  - origin: https://www.flashscore.in
+  - pragma: no-cache
+  - priority: u=1, i
+  - referer: https://www.flashscore.in/
+  - sec-ch-ua: "Chromium";v="158", "Not.A/Brand";v="24", "Google Chrome";v="158"
+  - sec-ch-ua-mobile: ?0
+  - sec-ch-ua-platform: "Windows"
+  - sec-fetch-dest: empty
+  - sec-fetch-mode: cors
+  - sec-fetch-site: cross-site
+  - user-agent: Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36
+- Request headers removed (4): :authority, :method, :path, :scheme
+- Headers that were needed (owner or setup chat):
+- How it was found (tab, filter):
+- Anything strange:
+- Terms and robots notes:
+- Body note: A HAR may already have decoded the body (for example gzip or the text encoding), so a sample saved from a HAR is not guaranteed to be byte-for-byte what came over the wire. DevTools "Copy response" is the byte-exact fallback.
+
+## match_detail_live_20261129-164505-2.json
+- URL: https://26.ds.lsapp.eu/pq_graphql?_hash=dlieu&eventId=Y1N6nuy1&projectId=26&providerId=7
+- Method: GET
+- Status: 200
+- Content type: application/json
+- Captured (UTC): 2026-11-29 16:45:05 UTC
+- What: match_detail
+- Match state: live
+- Found via: HAR export (flashscore_match_live.har, entry 95)
+- Request headers kept (16):
+  - accept: */*
+  - accept-encoding: gzip, deflate, br, zstd
+  - accept-language: en-GB,en-US;q=0.9,en;q=0.8,hi;q=0.7
+  - cache-control: no-cache
+  - if-none-match: MBcjPVtG
+  - origin: https://www.flashscore.in
+  - pragma: no-cache
+  - priority: u=1, i
+  - referer: https://www.flashscore.in/
+  - sec-ch-ua: "Chromium";v="158", "Not.A/Brand";v="24", "Google Chrome";v="158"
+  - sec-ch-ua-mobile: ?0
+  - sec-ch-ua-platform: "Windows"
+  - sec-fetch-dest: empty
+  - sec-fetch-mode: cors
+  - sec-fetch-site: cross-site
+  - user-agent: Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36
+- Request headers removed (4): :authority, :method, :path, :scheme
+- Headers that were needed (owner or setup chat):
+- How it was found (tab, filter):
+- Anything strange:
+- Terms and robots notes:
+- Body note: A HAR may already have decoded the body (for example gzip or the text encoding), so a sample saved from a HAR is not guaranteed to be byte-for-byte what came over the wire. DevTools "Copy response" is the byte-exact fallback.
+
+## match_detail_live_20261129-164505-3.json
+- URL: https://26.ds.lsapp.eu/pq_graphql?_hash=dmpeu&eventId=Y1N6nuy1&providerId=7
+- Method: GET
+- Status: 200
+- Content type: application/json
+- Captured (UTC): 2026-11-29 16:45:05 UTC
+- What: match_detail
+- Match state: live
+- Found via: HAR export (flashscore_match_live.har, entry 100)
+- Request headers kept (16):
+  - accept: */*
+  - accept-encoding: gzip, deflate, br, zstd
+  - accept-language: en-GB,en-US;q=0.9,en;q=0.8,hi;q=0.7
+  - cache-control: no-cache
+  - if-none-match: CIHeZ95G
+  - origin: https://www.flashscore.in
+  - pragma: no-cache
+  - priority: u=1, i
+  - referer: https://www.flashscore.in/
+  - sec-ch-ua: "Chromium";v="158", "Not.A/Brand";v="24", "Google Chrome";v="158"
+  - sec-ch-ua-mobile: ?0
+  - sec-ch-ua-platform: "Windows"
+  - sec-fetch-dest: empty
+  - sec-fetch-mode: cors
+  - sec-fetch-site: cross-site
+  - user-agent: Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36
+- Request headers removed (4): :authority, :method, :path, :scheme
+- Headers that were needed (owner or setup chat):
+- How it was found (tab, filter):
+- Anything strange:
+- Terms and robots notes:
+- Body note: A HAR may already have decoded the body (for example gzip or the text encoding), so a sample saved from a HAR is not guaranteed to be byte-for-byte what came over the wire. DevTools "Copy response" is the byte-exact fallback.
+
+## match_detail_live_20261129-164508.json
+- URL: https://26.ds.lsapp.eu/pq_graphql?_hash=epmsspe&eventId=Y1N6nuy1&projectId=26&playerId=ID32TGhp
+- Method: GET
+- Status: 200
+- Content type: application/json
+- Captured (UTC): 2026-11-29 16:45:08 UTC
+- What: match_detail
+- Match state: live
+- Found via: HAR export (flashscore_match_live.har, entry 192)
+- Request headers kept (15):
+  - accept: */*
+  - accept-encoding: gzip, deflate, br, zstd
+  - accept-language: en-GB,en-US;q=0.9,en;q=0.8,hi;q=0.7
+  - cache-control: no-cache
+  - origin: https://www.flashscore.in
+  - pragma: no-cache
+  - priority: u=1, i
+  - referer: https://www.flashscore.in/
+  - sec-ch-ua: "Chromium";v="158", "Not.A/Brand";v="24", "Google Chrome";v="158"
+  - sec-ch-ua-mobile: ?0
+  - sec-ch-ua-platform: "Windows"
+  - sec-fetch-dest: empty
+  - sec-fetch-mode: cors
+  - sec-fetch-site: cross-site
+  - user-agent: Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36
+- Request headers removed (4): :authority, :method, :path, :scheme
+- Headers that were needed (owner or setup chat):
+- How it was found (tab, filter):
+- Anything strange:
+- Terms and robots notes:
+- Body note: A HAR may already have decoded the body (for example gzip or the text encoding), so a sample saved from a HAR is not guaranteed to be byte-for-byte what came over the wire. DevTools "Copy response" is the byte-exact fallback.
+
+## match_detail_live_20261129-164509.json
+- URL: https://26.ds.lsapp.eu/pq_graphql?_hash=epmsdp&eventId=Y1N6nuy1&playerId=ID32TGhp&providerId=7
+- Method: GET
+- Status: 200
+- Content type: application/json
+- Captured (UTC): 2026-11-29 16:45:09 UTC
+- What: match_detail
+- Match state: live
+- Found via: HAR export (flashscore_match_live.har, entry 193)
+- Request headers kept (15):
+  - accept: */*
+  - accept-encoding: gzip, deflate, br, zstd
+  - accept-language: en-GB,en-US;q=0.9,en;q=0.8,hi;q=0.7
+  - cache-control: no-cache
+  - origin: https://www.flashscore.in
+  - pragma: no-cache
+  - priority: u=1, i
+  - referer: https://www.flashscore.in/
+  - sec-ch-ua: "Chromium";v="158", "Not.A/Brand";v="24", "Google Chrome";v="158"
+  - sec-ch-ua-mobile: ?0
+  - sec-ch-ua-platform: "Windows"
+  - sec-fetch-dest: empty
+  - sec-fetch-mode: cors
+  - sec-fetch-site: cross-site
+  - user-agent: Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36
+- Request headers removed (4): :authority, :method, :path, :scheme
+- Headers that were needed (owner or setup chat):
+- How it was found (tab, filter):
+- Anything strange:
+- Terms and robots notes:
+- Body note: A HAR may already have decoded the body (for example gzip or the text encoding), so a sample saved from a HAR is not guaranteed to be byte-for-byte what came over the wire. DevTools "Copy response" is the byte-exact fallback.
+
+## match_detail_live_20261129-164509-2.json
+- URL: https://26.ds.lsapp.eu/pq_graphql?_hash=epmsu&eventId=Y1N6nuy1&providerId=7
+- Method: GET
+- Status: 200
+- Content type: application/json
+- Captured (UTC): 2026-11-29 16:45:09 UTC
+- What: match_detail
+- Match state: live
+- Found via: HAR export (flashscore_match_live.har, entry 195)
+- Request headers kept (16):
+  - accept: */*
+  - accept-encoding: gzip, deflate, br, zstd
+  - accept-language: en-GB,en-US;q=0.9,en;q=0.8,hi;q=0.7
+  - cache-control: no-cache
+  - if-none-match: hzKpEjGO
+  - origin: https://www.flashscore.in
+  - pragma: no-cache
+  - priority: u=1, i
+  - referer: https://www.flashscore.in/
+  - sec-ch-ua: "Chromium";v="158", "Not.A/Brand";v="24", "Google Chrome";v="158"
+  - sec-ch-ua-mobile: ?0
+  - sec-ch-ua-platform: "Windows"
+  - sec-fetch-dest: empty
+  - sec-fetch-mode: cors
+  - sec-fetch-site: cross-site
+  - user-agent: Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36
+- Request headers removed (4): :authority, :method, :path, :scheme
+- Headers that were needed (owner or setup chat):
+- How it was found (tab, filter):
+- Anything strange:
+- Terms and robots notes:
+- Body note: A HAR may already have decoded the body (for example gzip or the text encoding), so a sample saved from a HAR is not guaranteed to be byte-for-byte what came over the wire. DevTools "Copy response" is the byte-exact fallback.
+
+## match_detail_live_20261129-164515.txt
+- URL: https://global.flashscore.ninja/26/x/feed/g_1_Y1N6nuy1
+- Method: GET
+- Status: 200
+- Content type: text/plain
+- Captured (UTC): 2026-11-29 16:45:15 UTC
+- What: match_detail
+- Match state: live
+- Found via: HAR export (flashscore_match_live.har, entry 208)
+- Request headers kept (14):
+  - accept: */*
+  - accept-encoding: gzip, deflate, br, zstd
+  - accept-language: en-GB,en-US;q=0.9,en;q=0.8,hi;q=0.7
+  - cache-control: no-cache
+  - origin: https://www.flashscore.in
+  - pragma: no-cache
+  - priority: u=1, i
+  - referer: https://www.flashscore.in/
+  - sec-fetch-dest: empty
+  - sec-fetch-mode: cors
+  - sec-fetch-site: cross-site
+  - user-agent: Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36
+  - x-fsign: SW9D1eZo
+  - x-signature: 39a6ac48921949dbf9c0106eca485e0e
+- Request headers removed (4): :authority, :method, :path, :scheme
+- Headers that were needed (owner or setup chat):
+- How it was found (tab, filter):
+- Anything strange:
+- Terms and robots notes:
+- Body note: A HAR may already have decoded the body (for example gzip or the text encoding), so a sample saved from a HAR is not guaranteed to be byte-for-byte what came over the wire. DevTools "Copy response" is the byte-exact fallback.
+
+## match_detail_live_20261129-164521.txt
+- URL: https://global.flashscore.ninja/26/x/feed/df_lcpo_1_Y1N6nuy1
+- Method: GET
+- Status: 200
+- Content type: text/plain
+- Captured (UTC): 2026-11-29 16:45:21 UTC
+- What: match_detail
+- Match state: live
+- Found via: HAR export (flashscore_match_live.har, entry 217)
+- Request headers kept (14):
+  - accept: */*
+  - accept-encoding: gzip, deflate, br, zstd
+  - accept-language: en-GB,en-US;q=0.9,en;q=0.8,hi;q=0.7
+  - cache-control: no-cache
+  - if-none-match: "f-27d787d072476236927bbbf805255b08"
+  - origin: https://www.flashscore.in
+  - pragma: no-cache
+  - priority: u=1, i
+  - referer: https://www.flashscore.in/
+  - sec-fetch-dest: empty
+  - sec-fetch-mode: cors
+  - sec-fetch-site: cross-site
+  - user-agent: Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36
+  - x-fsign: SW9D1eZo
+- Request headers removed (4): :authority, :method, :path, :scheme
+- Headers that were needed (owner or setup chat):
+- How it was found (tab, filter):
+- Anything strange:
+- Terms and robots notes:
+- Body note: A HAR may already have decoded the body (for example gzip or the text encoding), so a sample saved from a HAR is not guaranteed to be byte-for-byte what came over the wire. DevTools "Copy response" is the byte-exact fallback.
+
+## match_detail_live_20261129-164557.txt
+- URL: https://global.flashscore.ninja/26/x/feed/df_lcpo_1_Y1N6nuy1
+- Method: GET
+- Status: 200
+- Content type: text/plain
+- Captured (UTC): 2026-11-29 16:45:57 UTC
+- What: match_detail
+- Match state: live
+- Found via: HAR export (flashscore_match_live.har, entry 255)
+- Request headers kept (14):
+  - accept: */*
+  - accept-encoding: gzip, deflate, br, zstd
+  - accept-language: en-GB,en-US;q=0.9,en;q=0.8,hi;q=0.7
+  - cache-control: no-cache
+  - if-none-match: "f-e0c9ac05d33d7f451d2acfb7a86680a4"
+  - origin: https://www.flashscore.in
+  - pragma: no-cache
+  - priority: u=1, i
+  - referer: https://www.flashscore.in/
+  - sec-fetch-dest: empty
+  - sec-fetch-mode: cors
+  - sec-fetch-site: cross-site
+  - user-agent: Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36
+  - x-fsign: SW9D1eZo
+- Request headers removed (4): :authority, :method, :path, :scheme
+- Headers that were needed (owner or setup chat):
+- How it was found (tab, filter):
+- Anything strange:
+- Terms and robots notes:
+- Body note: A HAR may already have decoded the body (for example gzip or the text encoding), so a sample saved from a HAR is not guaranteed to be byte-for-byte what came over the wire. DevTools "Copy response" is the byte-exact fallback.
+
