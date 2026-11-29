@@ -56,7 +56,7 @@ When the primary is down, the fallback fills what it can. Missing fields (assist
 
 ## Data model (starting point, not final)
 - `leagues`, `teams`, `team_aliases` (source name -> internal team)
-- `matches` (internal id, league, kickoff UTC, home/away team, status, minute, scores, source of last update, updated_at)
+- `matches` (internal id, league, kickoff UTC, home/away team, status, minute, scores, source of last update, updated_at; `updated_at` means "last content change", not "last seen")
 - `match_events` (match, type: goal/card/substitution, minute, team, player, assist player, status: valid or voided, source, deterministic dedupe key)
 - `player_ratings` (match, team, player, rating, source, updated_at)
 - `match_lineups` (match, team, player, role starter or bench, shirt number, position, source, updated_at)

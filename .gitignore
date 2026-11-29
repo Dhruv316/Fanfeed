@@ -8,3 +8,10 @@ __pycache__/
 dist/
 build/
 *.egg-info/
+
+# Sample tools (A05): a HAR holds real browser traffic. Never commit one.
+# The only HAR in git is the made-up test file.
+*.har
+!tests/fixtures/tool_tests/HANDMADE_*.har
+samples_inbox/*
+!samples_inbox/README.md

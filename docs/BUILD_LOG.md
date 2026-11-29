@@ -768,3 +768,144 @@ Command Prompt, in the project folder:
 `uv sync --locked & uv run ruff check . & uv run ruff format --check . & uv run mypy . & uv run pytest`
 
 Expected: everything passes, with 31 tests skipped. Paste the full output back. The local PostgreSQL check and later steps from the previous entry still apply.
+
+
+## Build 10, prompt A05: Sample helper tools part 1 (HAR import, sample check, repo safety)
+
+NOTE ON NUMBERING: the input zip was named `build_7__1_.zip` (its log ends with "Build 7 (prompt label)", A04-fix1). The prompt calls this BUILD 10 and asks for `build_10.zip`.
+
+### Status
+BUILT, ONLY PARTLY PROVEN. The builder sandbox can run code (Python 3.12.3 and git 2.43.0), has NO internet from the shell (`uv sync` fails with a DNS error), has no Docker, and has none of the project's dependencies installed (no pytest, ruff, mypy, pydantic, fastapi). So `uv sync --locked`, ruff, mypy, the real pytest run, the Docker build and the service start are NOT run. What did run: the new tools themselves on the made-up HAR (real output below), and the new tests under a homemade stand-in for pytest (see "Checks").
+
+### What changed
+New package `src/fanfeed/tools/` (`__init__.py`) and `src/fanfeed/tools/samples/`:
+- `__main__.py` (entry), `cli.py` (parser; `COMMANDS` tuple), `command.py` (the `Command` shape). A new command, such as A05a's `poll`, is one module that exposes a `Command` plus one line in `COMMANDS`. There is NO `poll` command, stub or placeholder.
+- `constants.py`: the label vocabulary (one place), the docs/06 checklist as data, header rules, limits, request file constants.
+- `har.py` (HAR reader), `headers.py` (header and URL hygiene), `listing.py` (inspect rows), `naming.py` (file names), `notes.py` (`_notes.md` skeleton, append, parse, secret scan), `fixtures_dir.py`, `console.py` (safe printing, UTF-8 file writing).
+- `inspect_cmd.py`, `save_cmd.py`, `request_cmd.py`, `check_cmd.py`: the four commands.
+Location: docs/04_ARCHITECTURE.md does not mention a tools folder (its folder list is "proposed"), so `fanfeed.tools.samples` is added as the prompt says. The Dockerfile copies `src/`, so the tools are inside the image but nothing imports them. A test proves it (see below).
+
+Tests (offline, temporary folders only): `tests/unit/conftest.py` (made-up fixtures), `test_samples_inspect.py`, `test_samples_save.py`, `test_samples_request_and_check.py`, `test_samples_boundary.py`. Made-up data: `tests/fixtures/tool_tests/HANDMADE_small.har` (11 entries, hosts end in `.invalid`, `log.comment` says it is made up). No file was added under `tests/fixtures/flashscore`, `rubiscore` or `scores365` (only their `.gitkeep`).
+
+Repo safety: `.gitignore` (`*.har`, except `tests/fixtures/tool_tests/HANDMADE_*.har`; `samples_inbox/*` except its README), `.dockerignore` (`*.har`, `samples_inbox`), `.gitattributes` (`tests/fixtures/** -text`), `samples_inbox/README.md`.
+Docs: `README.md` ("Sample tools" section) and the Part 2 edits listed below. `pyproject.toml` and `uv.lock` are NOT changed. No dependency was added. Existing tests are untouched. No renames, moves or deletes.
+
+### Commands (one example each; run in the project folder)
+```
+uv run python -m fanfeed.tools.samples inspect samples_inbox\flashscore.har --contains "team name" --out samples_inbox\listing.txt
+uv run python -m fanfeed.tools.samples save samples_inbox\flashscore.har --source flashscore --pick 3,5 --what fixtures --state na
+uv run python -m fanfeed.tools.samples make-request samples_inbox\flashscore.har --pick 3 --source flashscore --what live_list --out samples_inbox\flashscore_live.request.json
+uv run python -m fanfeed.tools.samples check
+```
+Exit codes: 0 fine; 1 a refusal or a rule violation (`check`: bad names, invalid JSON, secret-like text in notes; missing items are only reported); 2 wrong arguments.
+
+### Official documentation: what I checked and what it said
+The search tool returned snippets; I could NOT open `developer.chrome.com/blog/new-in-devtools-130` (the fetch tool refused a URL that had not come from a search result). So the Chrome facts rest on a Chromium commit message and on third-party pages that quote Google. Mark accordingly.
+- **3a Chrome HAR export (Windows).**
+  - Chromium devtools-frontend commit "[network] Export sanitized HARs by default" (read via search result): a new setting "Allow to generate HAR (with sensitive data)" is off by default. By default the exported or copied HAR is sanitized so it contains no cookie or authorization information (Cookie, Set-Cookie and Authorization headers). The menu entries are "Export HAR (sanitized)" and "Copy all as HAR (sanitized)". Only when the setting is on do "Export HAR (with sensitive data)" and "Copy all as HAR (with sensitive data)" appear. Vendor KB pages (Adobe, Posit, Zendesk) say this started in Chrome 130.
+  - A page listing DevTools 13x release notes says that with the setting on, a single click on Export HAR opens a menu with the two choices (earlier it needed a long click).
+  - Adobe's KB (not official) lists for Chrome: tick "Preserve log" and "Disable cache", reproduce, Export HAR.
+  - Chosen option for the owner: **Export HAR (sanitized)**, the default. We need neither cookies nor authorization. Written into README "Sample tools" and the owner step below.
+  - UNVERIFIED: whether the sanitized export keeps response bodies (the tool handles both and says what to do if bodies are missing); exactly which other fields the sanitizing drops; the exact current button wording and position in Chrome today; that "Disable cache" prevents body-less 304 entries (it is my reasoning from the vendor advice).
+- **3b HAR structure.** Relied on (HAR 1.2 field names, as used by Chromium's own HAR code, whose `HARLog.js` I saw in a search result from an OLD Cobalt mirror of the DevTools front end): `log.entries[]`, `startedDateTime` (ISO 8601 with offset), `request.method`, `request.url`, `request.headers[{name,value}]`, `request.postData{text,params}`, `response.status`, `response.content{size,mimeType,text,encoding}`. I did NOT read the HAR 1.2 spec itself; `content.encoding: "base64"` is from memory of the spec (UNVERIFIED), and the tool decodes it only when that value is present. Chrome extras used: `_resourceType` (names seen in that source: xhr, fetch, document, script, stylesheet, image, font, websocket, etc.). WebSocket: that source exports `_webSocketMessages` as a list of `{type, time, opcode, data}` for entries whose resource type is WebSocket only. So `inspect` lists WebSocket entries (type `ws`, size = message characters, `--contains` searches the messages) and `save` refuses them with a clear message (messages are not a response body). The HAR test file has one such entry; its form comes from that old source, not from current docs: UNVERIFIED for today's Chrome. Event streams (EventSource): I could NOT confirm that Chrome stores their messages in the HAR, so they are NOT handled specially (an `eventsource` entry is listed but has whatever body the HAR holds, usually none).
+- **3c curl_cffi and headers (locked version is 0.17.0).** The "latest" curl_cffi quick start (via search; its examples mention 0.11.2 and an `edge_146` target, so it is NOT proven to match 0.17.0) says: with `impersonate=...` the matching default headers are added; you can override them by passing your own headers, or turn them off with `default_headers=False`; gzip, brotli and zstd are decoded natively. A docs summary lists the defaults as User-Agent, sec-ch-ua, Accept and similar. Decision for `make-request`: drop host, content-length, connection, keep-alive, accept-encoding, upgrade-insecure-requests, user-agent and every `sec-*` header (reasons are printed and stored in the file), plus cookie, set-cookie, authorization, proxy-authorization and `:pseudo` headers. Kept on purpose: accept, accept-language, origin, referer, priority and anything custom (a supplied value overrides the default, per the docs above). No impersonation target is hard-coded or stored. UNVERIFIED on 0.17.0: exactly which headers it sets itself, and how duplicates are merged. A05a or A06 must test this on the locked version.
+- **Git attributes.** git's gitattributes docs (git-scm.com, 2.55 page): unsetting `text` on a path tells git not to attempt any end-of-line conversion on checkin or checkout; with it unspecified, `core.autocrlf` decides. So `tests/fixtures/** -text`. Checked with the sandbox git 2.43.0: `git check-attr -a tests/fixtures/flashscore/a.json` printed `text: unset`; in a scratch repo `git add -n .` accepted `.gitattributes`, `.gitignore`, `samples_inbox/README.md` and the made-up HAR, and ignored `real.har` and `samples_inbox/x.har`.
+
+### Real output of checks
+| Check | Result |
+|---|---|
+| `uv sync --locked` | NOT run (no internet in the shell) |
+| `uv run ruff check .` | NOT run (ruff not installed) |
+| `uv run ruff format --check .` | NOT run. I hand-formatted to the 100-column ruff style and scanned for lines over 100 characters and trailing spaces: none. Expect it may still want small changes |
+| `uv run mypy .` | NOT run. Typing written for `strict`; unverified |
+| `uv run pytest` | NOT run. The existing tests (270 passed, 31 skipped at the end of A04-fix1) were not run here |
+| New tests under a homemade pytest stand-in (a 100-line script in /tmp that supports tmp_path, capsys, monkeypatch, parametrize, raises and fixtures; NOT shipped, NOT real pytest) | 66 passed, 1 failed. The failure is `test_importing_the_service_does_not_import_the_tools`: it starts a subprocess that imports `fanfeed.api.app`, which needs FastAPI, not installed here (`ModuleNotFoundError: No module named 'fastapi'`). It is NOT proven. The static version of the same rule (`test_no_service_module_imports_the_tools_statically`, a scan of every file under `src/fanfeed` outside `tools/`) passed. Skipped: 0 |
+| Tools on the made-up HAR (real runs, `PYTHONPATH=src python3 -m fanfeed.tools.samples ...`) | See below |
+| `find tests/fixtures -type f` | only the three `.gitkeep` files and `tool_tests/HANDMADE_small.har` |
+| Service starts and `/health` answers 200 | NOT run (dependencies not installed) |
+| `docker build` | NOT run (no Docker) |
+
+Tool output (the temporary fixtures folder was a throw-away `mktemp -d`; the real fixtures were never written):
+- `inspect HANDMADE_small.har`: 11 entries, 9 shown (the image and the script hidden), numbers 1, 2, 3, 6, 7, 8, 9, 10, 11; `--all` shows all 11; `--contains Albatross`: `entries: 11  shown: 2` (entries 1 and 2).
+- `save --pick 1,2 --what fixtures --state na`: `Saved 2, skipped 0, dropped 0` (`fixtures_na_20261128-153000.json` 66 bytes, `fixtures_na_20261128-153000.html` 68 bytes). The identical second run: `Saved 0, skipped 2, dropped 0`, exit 0, nothing changed.
+- `make-request --pick 1`: `headers kept: 2  dropped: 6`, file written (format in the next section).
+- `check` on the temporary folder: coverage table with "Fixtures list present", the rest missing, exit 0. `check` on the real `tests/fixtures`: all items missing, `No rule violations.`, exit code 0.
+
+### Request file format (version 1, read by A05a)
+JSON, UTF-8. Fields the sampler reads: `format` (always `fanfeed-request-file`), `version` (1), `source`, `what` (a vocabulary value, never `unlabeled`), `url` (exactly as captured), `method` (always `GET`), `headers` (object; duplicate names joined with ", "), `interval_seconds` (default 60), `duration_minutes` (default 120). Ignored by the sampler: `captured_utc`, `har_entry`, `dropped_headers` (name and reason). Documented in the module docstring of `request_cmd.py` and covered by a test. The file may hold secret-looking query values and header names the tool cannot judge: keep it in `samples_inbox/`. A body-carrying entry or a non-GET entry is refused and nothing is written.
+
+### Decisions and assumptions
+1. **Vocabulary** (one place, `constants.py`; used by help text, `save` and `check`). `what`: fixtures, live_list, match_detail, ratings, lineups. `state`: na, not_started, live, half_time, finished, postponed, lineup_unpublished, correction. Reserved: `poll` (A05a only; `save` refuses it) and `unlabeled` (default when a label is not given). The docs/06 list gave the match states and the lineup cases; I ADDED `na` (for list samples such as fixtures and live_list, which have no match state), `lineup_unpublished` (docs/06 item 8, "not yet published") and `correction` (item 6). "Lineup published before kickoff" is `lineups` + `not_started`, "live lineup" is `lineups` + `live`, "finished lineup" is `lineups` + `finished`. Rubiscore ratings are `ratings` + `live` or `finished`. Please confirm or change these names before real samples exist: renaming later means renaming files.
+2. **Name rule extension.** `<what>_<state>_<YYYYMMDD-HHMMSS>.<ext>` as in docs/06 (no literal "UTC" in the name, as in docs/06's own example). Two DIFFERENT bodies with the same name get `-2`, `-3`... after the time (a page load fires many requests in one second, so without this most saves would collide). The same content again is skipped. This tie-break is documented in docs/06's Tools section; `check` accepts it.
+3. **Extension** follows the content type the server declared (json, html, text/other → txt), never the body. Images, fonts and other binary types are refused. `.js` and similar text types are saved as `.txt` only when picked by hand.
+4. **Time** is the HAR entry's own `startedDateTime` converted to UTC. A time without an offset is refused, not guessed (entry dropped).
+5. **Bytes.** A HAR body is JSON text. It is encoded as UTF-8, or base64-decoded when the HAR marks it so, and written in binary mode with exclusive create (`xb`, so an existing file can never be overwritten). A HAR may already have decoded the body (compression, charset), so a sample from a HAR is not guaranteed byte-identical to the wire; DevTools "Copy response" is the byte-exact fallback. Stated in README, in every `_notes.md` skeleton and entry, and here.
+6. **Size limit** 5 MB (`--max-size-mb`). Path limit: refuse when the absolute path is over 200 characters (Windows classic limit is 260).
+7. **Secrets, beyond the prompt.** Removed everywhere: cookie, set-cookie, authorization, proxy-authorization and pseudo-headers (names and counts only are kept). In addition, a kept header whose NAME looks like a secret (token, secret, session, password, api key, csrf, xsrf, jwt, bearer, auth) has its value replaced by a "withheld" text in the notes, and secret-looking query values and `user:password@` in a URL are withheld in the notes and in the `inspect` listing, with a warning on the console. The request file keeps them (it is a local file; the sampler needs them) and prints a warning. This is my addition for the "never write secrets" rule; it can hide a header the adapter needs, in which case the owner or setup chat reads it from the HAR.
+8. **Notes.** Skeleton follows docs/06 plus a checklist for that source (items for the source only; Rubiscore lineups are optional). Entries are only appended; existing text is never edited (tested with CRLF and no final newline). An unlabeled sample's entry carries a TODO line saying how to fix it (run `save` again with labels, then delete the unlabeled file and entry by hand). `check` flags samples with unlabeled names and with TODO in their entry; samples without an entry; polled samples are not checked for notes (a sampler would make hundreds).
+9. **`check`** looks only in the three source folders. `HANDMADE_*`, names starting with `_` or `.`, and `tool_tests/` never count. Coverage uses the labels only (docs/06 item 7 is shown as "see sampler" with the count of polled samples). `any what` match items (a match in state X) ignore list samples (fixtures, live_list) and unlabeled ones. The secret scan reports only a line number and a kind, never the text.
+10. **Memory.** The HAR is parsed once with `json.load` (peak is about the file text plus the parsed structure while loading, then only the parsed structure). Entries are thin views onto that one structure (no copy), and each body is decoded only when needed and not cached. A true streaming parser would need a new dependency, so it was not done. A very large HAR (hundreds of MB) can still need much RAM on the owner's PC, not on the host.
+11. **Console.** Printing uses `errors="replace"` (unencodable characters show as `?`, never a crash); the encoding is unchanged. All file reads and writes name UTF-8 explicitly; written text files use LF. The tools print plain text, not JSON logs, and the service's logging is untouched.
+12. **`inspect`** exit code is 1 when a HAR holds no response bodies (it prints the explanation and still lists the URLs). Numbers are 1-based positions in the HAR, stable under `--all` and `--contains`.
+13. The made-up HAR is the only `.har` in the zip; `.gitignore` has an exception for `HANDMADE_*.har` in `tool_tests`. The prompt says "no `*.har`" in the zip, which I read as "no real HAR".
+
+### Doc edits (Part 2, owner-approved list only)
+- `docs/06_SAMPLE_COLLECTION_GUIDE.md`: added a "Tools" section (workflow, PowerShell commands, the `-2` tie-break, sampler comes in A05a, manual method stays the fallback). Nothing else changed.
+- `docs/03_TECH_STACK.md`: Render's CPU "about 0.1" is now "about 0.15"; `psycopg-pool` named as a dependency; new consequence 7 (`sync: false` variable added to an existing Blueprint service is not prompted for and must be added by hand in the Render dashboard, [OWNER-CONFIRMED against Render's docs during A04]); the following two consequences were renumbered 8 and 9.
+- `docs/04_ARCHITECTURE.md`: `matches.updated_at` means "last content change", not "last seen".
+- `docs/07_ROADMAP_AND_BUILD_PLAN.md`: A05a added to the list of inserted Part A steps; the A05 row now reads "Sample helper tools part 1: HAR to organized sample files plus `_notes.md` skeleton, request files for the sampler, sample check, repo safety"; new row A05a "Sampler: polls one known request about once a minute and saves every response", needs A05, done when "Tested against a local test server for success, blocks, failures and gaps. A request file from `make-request` works".
+- No other foundation file and not CLAUDE.md. `docs/10_OWNER_ONLY_STEPS.md` still describes the sampler inside "prompt A05"; it is not on the edit list, so it was left (the sampler is now A05a).
+
+### NOT verified
+- Everything marked NOT run above: install, ruff, ruff format, mypy, real pytest, the existing 301 tests, service start, Docker.
+- Chrome: wording and place of the Export HAR menu today, whether the sanitized export keeps response bodies, whether "Disable cache" is needed, how WebSocket and event-stream messages appear in a CURRENT Chrome HAR (the WebSocket form is from an old source mirror; event streams not confirmed).
+- That `content.encoding: "base64"` is the marker (from memory of the HAR spec).
+- curl_cffi 0.17.0: the header behavior was read from "latest" docs only.
+- Windows behavior: console encoding handling, path-length handling and PowerShell commands were not run on Windows.
+- mypy strictness and ruff formatting of the new files.
+- No real HAR was ever seen; the tools are proven only on made-up data. A real Chrome HAR may differ.
+
+### Open problems and questions for A05a
+- Confirm the vocabulary in decision 1 (especially `na`, `lineup_unpublished`, `correction`).
+- Which impersonation target will the sampler use, and who verifies it on curl_cffi 0.17.0 (A05a needs a real network to check)?
+- Should the sampler append a `_notes.md` entry per polled file (hundreds) or one summary entry per run? `check` currently does not require notes for `poll` samples. Polled names will be `<what>_poll_<time>.<ext>`.
+- If a source needs cookies for its data request, `make-request` cannot carry them (by design). The owner will learn that from the first live run.
+- `docs/10_OWNER_ONLY_STEPS.md` rule 3 still says the sampler belongs to A05.
+
+### Owner steps for next build
+One step. PowerShell, in the project folder (put `build_10.zip` there first):
+
+1. Extract, check, push, then capture one HAR per source:
+   ```
+   Expand-Archive -Path .\build_10.zip -DestinationPath . -Force
+   uv sync --locked; uv run ruff check .; uv run ruff format --check .; uv run mypy .; uv run pytest
+   git add .; git status --short; git commit -m "FanFeed: A05 sample tools"; git push
+   ```
+   If any check fails, paste its output and stop there. `git status --short` must not list any `.har` file except `tests/fixtures/tool_tests/HANDMADE_small.har`.
+   Then, for each of Flashscore, Rubiscore and 365Scores in Chrome: open the site's football or match listing, press F12, open the Network tab, tick "Preserve log" and "Disable cache", make sure recording is on, reload (F5), wait until the page has loaded, click the download arrow "Export HAR" and choose "Export HAR (sanitized)". Save the three files as `samples_inbox\flashscore.har`, `samples_inbox\rubiscore.har` and `samples_inbox\scores365.har`. Then run, and paste the three listings (or the three `.txt` files) into the setup chat, which will say which entries to save:
+   ```
+   uv run python -m fanfeed.tools.samples inspect samples_inbox\flashscore.har --out samples_inbox\flashscore_listing.txt
+   uv run python -m fanfeed.tools.samples inspect samples_inbox\rubiscore.har --out samples_inbox\rubiscore_listing.txt
+   uv run python -m fanfeed.tools.samples inspect samples_inbox\scores365.har --out samples_inbox\scores365_listing.txt
+   ```
+
+
+## Build 11, prompt A05-fix1: lint, format and one Windows test
+
+### OWNER-RUN results of build 10 (Windows, Python 3.13.18)
+- `uv sync --locked`: passed. `mypy`: passed (76 files).
+- `ruff check`: 2 errors: SIM108 in `check_cmd.py` (if/else for `status`), I001 import block in `tests/unit/test_samples_inspect.py` (one blank line too many).
+- `ruff format --check`: 2 files: `listing.py` (HEADER_ROW on one line), `tests/unit/test_samples_save.py` (an `assert all(...)` message layout).
+- `pytest`: 336 passed, 31 skipped, 1 failed: `test_a_path_that_would_be_too_long_for_windows_is_refused`. The test made a folder over 260 characters, which Windows refuses (`FileNotFoundError`). The tool was not at fault.
+- The service-import subprocess test passed on the owner's machine.
+
+### What changed
+- The four lint and format items above, exactly as ruff asked.
+- The failing test no longer creates a long folder. It replaces `path_too_long` with a stub that returns True and checks `save` refuses. A new test checks `path_too_long` itself on a made-up path (not created on disk).
+- No tool behavior changed.
+
+### Checks in this build
+Run by the builder: the new tests under a homemade pytest stand-in (67 passed; 1 failed only because FastAPI is not installed in the sandbox). NOT run by the builder: ruff, mypy, real pytest (owner runs them).
+
+### Owner steps for next build
+Command Prompt, in the project folder: `uv run ruff check . & uv run ruff format --check . & uv run mypy . & uv run pytest`. Expected: all pass, 31 skipped. Then the one-step capture from build 10 still applies.

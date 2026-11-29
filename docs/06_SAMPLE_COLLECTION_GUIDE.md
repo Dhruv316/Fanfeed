@@ -39,5 +39,19 @@ Next to each source's samples, add `_notes.md` with:
 - Do not save personal data, cookies or login tokens.
 - The owner reads the site's terms and robots rules before launch. Note anything relevant in `_notes.md`.
 
+## Tools (built in A05; they do the sorting for you)
+The tools turn a Chrome HAR export into correctly named sample files plus a `_notes.md`. The manual method above stays as the fallback. Windows PowerShell, in the project folder (details in README.md, "Sample tools"):
+```powershell
+# 1. Save the HAR from Chrome into samples_inbox\ (git ignores that folder)
+uv run python -m fanfeed.tools.samples inspect samples_inbox\flashscore.har --out samples_inbox\flashscore_listing.txt
+uv run python -m fanfeed.tools.samples inspect samples_inbox\flashscore.har --contains "a team name on screen"
+uv run python -m fanfeed.tools.samples save samples_inbox\flashscore.har --source flashscore --pick 3,5 --what fixtures --state na
+uv run python -m fanfeed.tools.samples make-request samples_inbox\flashscore.har --pick 3 --source flashscore --what live_list --out samples_inbox\flashscore_live.request.json
+uv run python -m fanfeed.tools.samples check
+```
+- Labels come from a fixed list (`--what`, `--state`; see `--help`). Not given means `unlabeled` and a TODO in the notes. Two different bodies saved in the same second get `-2`, `-3` after the time.
+- The sampler (`poll`, item 7 above) comes in step A05a. It reads the request file from `make-request`.
+- A HAR may already have decoded a body, so DevTools "Copy response" stays the byte-exact fallback.
+
 ## When P0 is "done"
 Each source has the samples above in the right folder with a `_notes.md`, and the owner has told the prompt generator which items could not be found.

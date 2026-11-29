@@ -90,6 +90,63 @@ Remove-Item Env:TEST_DATABASE_URL, Env:DATABASE_URL
 docker stop fanfeed-pg; docker rm fanfeed-pg
 ```
 
+## Sample tools (Windows PowerShell)
+
+Owner-side helpers that turn Chrome captures (HAR files) into the sample files the adapters need.
+They are not part of the live service. Run everything from the project folder. The sampler that
+polls a request during a match (`poll`) comes in the next step (A05a).
+
+### 1. Export a HAR from Chrome (one per source)
+
+1. Open the site's football or match listing in Chrome.
+2. Press F12, open the **Network** tab. Tick **Preserve log** and **Disable cache** (without
+   "Disable cache" a reload can return empty "not modified" responses with no body).
+3. Make sure recording is on (the round button is red), then reload the page (F5) and wait until
+   it has finished loading.
+4. Click the download arrow (**Export HAR**) and choose **Export HAR (sanitized)**. That is the
+   default and it leaves out cookies and authorization headers, which we do not want. Do not
+   enable "with sensitive data". The menu wording can differ a little between Chrome versions.
+5. Save the file in `samples_inbox\` (for example `samples_inbox\flashscore.har`). Git and Docker
+   ignore that folder.
+
+If a response body is missing from the HAR, use DevTools instead: right-click the request, Copy,
+Copy response (this is also the byte-exact fallback).
+
+### 2. The commands
+
+```powershell
+# List what is in the HAR. Add --out to also write the listing to a file you can paste in the chat.
+uv run python -m fanfeed.tools.samples inspect samples_inbox\flashscore.har --out samples_inbox\flashscore_listing.txt
+# Find the right request: search for a team name shown on screen (URL or response body).
+uv run python -m fanfeed.tools.samples inspect samples_inbox\flashscore.har --contains "team name"
+# Save chosen entries (numbers from inspect) into tests\fixtures\<source>\ plus _notes.md.
+uv run python -m fanfeed.tools.samples save samples_inbox\flashscore.har --source flashscore --pick 3,5 --what fixtures --state na
+# Write a request file for the sampler (A05a) from one GET entry.
+uv run python -m fanfeed.tools.samples make-request samples_inbox\flashscore.har --pick 3 --source flashscore --what live_list --out samples_inbox\flashscore_live.request.json
+# Report: coverage of the checklist, bad names, invalid JSON, secrets in notes.
+uv run python -m fanfeed.tools.samples check
+```
+
+`--what` and `--state` take values from a fixed list (see `--help`). If you leave them out the
+sample is saved as `unlabeled` and the notes get a TODO. A second identical `save` changes nothing.
+`check` exits with 0 when items are only missing and non-zero for rule violations.
+
+### 3. Worked example with the made-up HAR (touches no real samples)
+
+```powershell
+$demo = Join-Path $env:TEMP "fanfeed_demo"; New-Item -ItemType Directory -Force $demo | Out-Null
+uv run python -m fanfeed.tools.samples inspect tests\fixtures\tool_tests\HANDMADE_small.har
+uv run python -m fanfeed.tools.samples inspect tests\fixtures\tool_tests\HANDMADE_small.har --contains Albatross
+uv run python -m fanfeed.tools.samples save tests\fixtures\tool_tests\HANDMADE_small.har --source flashscore --pick 1,2 --what fixtures --state na --fixtures-dir $demo
+uv run python -m fanfeed.tools.samples save tests\fixtures\tool_tests\HANDMADE_small.har --source flashscore --pick 1,2 --what fixtures --state na --fixtures-dir $demo
+uv run python -m fanfeed.tools.samples make-request tests\fixtures\tool_tests\HANDMADE_small.har --pick 1 --source flashscore --what fixtures --out "$demo\demo.request.json"
+uv run python -m fanfeed.tools.samples check --fixtures-dir $demo
+Remove-Item -Recurse -Force $demo
+```
+
+The second `save` reports "skipped" for both entries. The hosts in the made-up HAR end in
+`.invalid` and its data is invented.
+
 ## Deployment files
 
 `Dockerfile`, `.dockerignore` and `render.yaml` (one free Render Docker web service). See

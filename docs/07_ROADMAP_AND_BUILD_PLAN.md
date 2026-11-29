@@ -5,7 +5,7 @@ The project has two parts, built one after the other:
 - **Part A: data source and pipeline.** Setup, first deployment, database, scrapers, matching, validation, scheduling, fallback.
 - **Part B: API infrastructure.** REST API, access rules, Realtime, load testing, app contract, hand-off.
 
-Part A is A01 to A20 plus the inserted steps A02a, A13a, A14a and A14b. Part B is B01 to B20 plus B06a. The count is a plan, not a cap. Inserted steps use letter suffixes and existing IDs never change.
+Part A is A01 to A20 plus the inserted steps A02a, A05a, A13a, A14a and A14b. Part B is B01 to B20 plus B06a. The count is a plan, not a cap. Inserted steps use letter suffixes and existing IDs never change.
 
 Why two parts and not "all parts growing together": the builder does one kind of work at a time, which keeps quality high. The owner decided this and it replaced the earlier vertical-slice idea.
 
@@ -26,7 +26,8 @@ P0 is the owner saving real samples (06_SAMPLE_COLLECTION_GUIDE.md). It runs in 
 | A02a | Sync foundation docs with the lineups and plan decisions | A02 | The checks in the A02a prompt's VERIFY pass |
 | A03 | Dockerfile, minimal service with `/health` only, Render deployment config. FIRST DEPLOYMENT | A02, owner accounts (guided by the setup chat) | Image builds. `/health` answers on Render. The pinger keeps it awake. RAM and CPU recorded |
 | A04 | Supabase connection, database access layer, first migration (leagues, teams, team_aliases, matches). `/health` reports database status. SECOND DEPLOYMENT | A03, Supabase project | Migration applies. Render reaches Supabase. Duplicates are rejected. Connection result recorded |
-| A05 | Sample helper tools: HAR exports to organized sample files (lineup samples included) plus `_notes.md` skeleton, and a sampler that polls a known request about once a minute | A01 | Tool tested on a small sample HAR. Owner can use it |
+| A05 | Sample helper tools part 1: HAR to organized sample files plus `_notes.md` skeleton, request files for the sampler, sample check, repo safety | A01 | Tool tested on a small sample HAR. Owner can use it |
+| A05a | Sampler: polls one known request about once a minute and saves every response | A05 | Tested against a local test server for success, blocks, failures and gaps. A request file from `make-request` works |
 | A06 | Adapter interface and shared fetch client: `curl_cffi` wrapper, timeouts, per-source rate limit, backoff with jitter, typed errors, block detection (403, 429, CAPTCHA page) | A02 | Tests pass for success, timeout, block and bad-format cases |
 | A07 | Flashscore fixtures adapter | A06, P0 (fixtures samples) | Offline tests pass on every saved fixtures sample |
 | A08 | Team alias matching, normalize and validate fixtures, save to `matches` | A04, A07 | Real fixtures of both leagues land in the database. Unknown teams are flagged. Repeat runs create no duplicates |

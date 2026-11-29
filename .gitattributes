@@ -1,0 +1,4 @@
+# Samples must stay byte-exact on Windows. `-text` UNSETS the text attribute, which tells git
+# not to attempt any end-of-line conversion on checkin or checkout (git docs, gitattributes,
+# "text"). Without it, core.autocrlf could rewrite the line endings of a saved response.
+tests/fixtures/** -text

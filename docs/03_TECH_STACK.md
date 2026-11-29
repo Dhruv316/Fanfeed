@@ -12,7 +12,7 @@ Chosen so that every part is free, needs no credit card, and fits the data sourc
 | API | FastAPI + uvicorn | Built-in OpenAPI/Swagger |
 | Scheduling | Plain `asyncio` tasks (no scheduler library) | Fewer dependencies, easy to test |
 | Retries | `tenacity` | Backoff with limits |
-| Database access | `psycopg` 3 (async) with plain SQL | Real transactions and upserts. Supabase Realtime sees the changes no matter how they were written |
+| Database access | `psycopg` 3 (async) with plain SQL, plus `psycopg-pool` for the connection pool (a dependency since A04) | Real transactions and upserts. Supabase Realtime sees the changes no matter how they were written |
 | Logging | `structlog` (JSON logs) | Structured logs |
 | Tests | `pytest` + `pytest-asyncio` | Offline parser tests from saved samples |
 | Lint, format, types | `ruff`, `mypy` | |
@@ -24,7 +24,7 @@ Versions are NOT pinned here. At setup the builder checks current stable version
 ## Hosting and data (all free, no card)
 | Part | Tool | Key limits [REPORTED, checked 2026-11-27, re-check before deploying] |
 |---|---|---|
-| Host | Render free Web Service | 750 free hours per month per workspace. 512 MB RAM, about 0.1 CPU. Sleeps after 15 min without INBOUND traffic (our outgoing scraping does not count). Resumes in about a minute. Can be restarted any time. Disk is wiped on restart. If the 750 hours run out, all free services are suspended until next month |
+| Host | Render free Web Service | 750 free hours per month per workspace. 512 MB RAM, about 0.15 CPU (Render's free-plan page shows 0.15; this file said 0.1 before A05). Sleeps after 15 min without INBOUND traffic (our outgoing scraping does not count). Resumes in about a minute. Can be restarted any time. Disk is wiped on restart. If the 750 hours run out, all free services are suspended until next month |
 | Database and live push | Supabase free | About 500 MB database, about 2 million realtime messages per month. Project pauses after one week of inactivity. No card needed |
 | Keep-alive | UptimeRobot free (5-minute checks, email alerts) or cron-job.org | Pings our own `/health` route so Render never sleeps |
 
@@ -35,8 +35,9 @@ Consequences for the design:
 4. Keep all state in Supabase. The process must recover from a restart by itself (R17).
 5. Write to the database only when something actually changed. Every change is broadcast to every connected user and counts against the realtime message limit.
 6. Connect to Supabase through its pooled connection string. The direct connection may be IPv6-only, and whether Render can reach it is [UNVERIFIED]. Check Supabase docs.
-7. Whether the scraper's constant writes count as "activity" against the one-week pause is [UNVERIFIED]. The `/health` ping plus real traffic during matches should keep things active, but confirm.
-8. Whether Render's small CPU share is enough for `curl_cffi` plus FastAPI is [UNVERIFIED]. Measure early, in A03, A04 and A12 (see roadmap).
+7. A variable added with `sync: false` to a service that already exists in a Blueprint is NOT prompted for. It must be added by hand in the Render dashboard [OWNER-CONFIRMED against Render's docs during A04].
+8. Whether the scraper's constant writes count as "activity" against the one-week pause is [UNVERIFIED]. The `/health` ping plus real traffic during matches should keep things active, but confirm.
+9. Whether Render's small CPU share is enough for `curl_cffi` plus FastAPI is [UNVERIFIED]. Measure early, in A03, A04 and A12 (see roadmap).
 
 ## Not in the stack
 Redis, a second database, Node/TypeScript, Convex, Oracle Cloud (needs a card), SofaScore (see 08_DECISIONS_LOG.md).
