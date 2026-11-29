@@ -1,0 +1,4 @@
+{"type":"run_start","time_utc":"2026-11-29T14:17:39.899Z","source":"rubiscore","what":"live_list","interval_seconds":60,"duration_minutes":2,"impersonate":"chrome152"}
+{"type":"poll","n":1,"time_utc":"2026-11-29T14:17:40.123Z","http_status":200,"bytes":11106,"file":"live_list_poll_20261129-141740.json","outcome":"ok","next_wait_seconds":60.0}
+{"type":"poll","n":2,"time_utc":"2026-11-29T14:18:40.390Z","http_status":200,"bytes":11106,"file":"live_list_poll_20261129-141840.json","outcome":"ok","next_wait_seconds":60.0}
+{"type":"run_end","time_utc":"2026-11-29T14:18:40.392Z","reason":"the planned duration is over","polls":2,"ok":2,"blocked":0,"failed":0,"files_not_written":0,"gaps":0}

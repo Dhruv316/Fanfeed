@@ -1,0 +1,16 @@
+{
+  "format": "fanfeed-request-file",
+  "version": 1,
+  "source": "flashscore",
+  "what": "live_list",
+  "url": "https://api.example.invalid/v1/matches?league=demo",
+  "method": "GET",
+  "headers": {
+    "accept": "application/json",
+    "x-demo-sign": "MADEUP-SIGN-1"
+  },
+  "interval_seconds": 30,
+  "duration_minutes": 1,
+  "har_entry": 1,
+  "comment": "MADE UP by hand for the poll tests and the README example. Fake host (example.invalid never resolves). Not a real request."
+}

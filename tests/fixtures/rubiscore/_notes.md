@@ -218,3 +218,78 @@ Samples (one entry per file, newest last):
 - Terms and robots notes:
 - Body note: A HAR may already have decoded the body (for example gzip or the text encoding), so a sample saved from a HAR is not guaranteed to be byte-for-byte what came over the wire. DevTools "Copy response" is the byte-exact fallback.
 
+## Poll run 20261129-141710 (live_list)
+- Sampler run, started (UTC): 2026-11-29T14:17:10.372Z
+- Ended (UTC): 2026-11-29T14:17:38.025Z
+- Stopped because: stopped with Ctrl+C
+- Request URL: https://rubiscore.com/api/onair?locale=en-US&tz=Asia%2FCalcutta
+- Method: GET
+- Request headers used (6):
+  - accept: */*
+  - accept-language: en-US,en;q=0.9
+  - cache-control: no-cache
+  - pragma: no-cache
+  - priority: u=1, i
+  - referer: https://rubiscore.com/
+- Request headers removed (0): none
+- Impersonation target: chrome152 (chosen automatically: the newest chrome target of the installed curl_cffi)
+- Interval: 60 s (never below 30). Planned duration: 2 min (maximum 240)
+- First file: live_list_poll_20261129-141710.json
+- Last file: live_list_poll_20261129-141710.json
+- Polls: 1. ok: 1, blocked: 0, failed: 0. Files not written: 0
+- Gaps (more than twice the planned wait): 0: none
+- Manifest: _poll_live_list_20261129-141710.jsonl
+- Match note: test run before Everton v Liverpool
+- Body note: Each file is the response body exactly as received, after curl_cffi's normal decoding of the transfer encoding (gzip, brotli, zstd). Nothing else was changed.
+- Real minutes of goals, cards, substitutions, half time, full time (owner):
+
+## Poll run 20261129-141739 (live_list)
+- Sampler run, started (UTC): 2026-11-29T14:17:39.899Z
+- Ended (UTC): 2026-11-29T14:18:40.392Z
+- Stopped because: the planned duration is over
+- Request URL: https://rubiscore.com/api/onair?locale=en-US&tz=Asia%2FCalcutta
+- Method: GET
+- Request headers used (6):
+  - accept: */*
+  - accept-language: en-US,en;q=0.9
+  - cache-control: no-cache
+  - pragma: no-cache
+  - priority: u=1, i
+  - referer: https://rubiscore.com/
+- Request headers removed (0): none
+- Impersonation target: chrome152 (chosen automatically: the newest chrome target of the installed curl_cffi)
+- Interval: 60 s (never below 30). Planned duration: 2 min (maximum 240)
+- First file: live_list_poll_20261129-141740.json
+- Last file: live_list_poll_20261129-141840.json
+- Polls: 2. ok: 2, blocked: 0, failed: 0. Files not written: 0
+- Gaps (more than twice the planned wait): 0: none
+- Manifest: _poll_live_list_20261129-141739.jsonl
+- Match note: test run before Everton v Liverpool
+- Body note: Each file is the response body exactly as received, after curl_cffi's normal decoding of the transfer encoding (gzip, brotli, zstd). Nothing else was changed.
+- Real minutes of goals, cards, substitutions, half time, full time (owner):
+
+## Poll run 20261129-142214 (live_list)
+- Sampler run, started (UTC): 2026-11-29T14:22:14.471Z
+- Ended (UTC): 2026-11-29T16:21:14.932Z
+- Stopped because: the planned duration is over
+- Request URL: https://rubiscore.com/api/onair?locale=en-US&tz=Asia%2FCalcutta
+- Method: GET
+- Request headers used (6):
+  - accept: */*
+  - accept-language: en-US,en;q=0.9
+  - cache-control: no-cache
+  - pragma: no-cache
+  - priority: u=1, i
+  - referer: https://rubiscore.com/
+- Request headers removed (0): none
+- Impersonation target: chrome152 (chosen automatically: the newest chrome target of the installed curl_cffi)
+- Interval: 60 s (never below 30). Planned duration: 120 min (maximum 240)
+- First file: live_list_poll_20261129-142214.json
+- Last file: live_list_poll_20261129-162114.json
+- Polls: 120. ok: 120, blocked: 0, failed: 0. Files not written: 0
+- Gaps (more than twice the planned wait): 0: none
+- Manifest: _poll_live_list_20261129-142214.jsonl
+- Match note: EPL 14:05 UTC block: BRI-NEW, CRY-HUL, FUL-BOU, SUN-TOT
+- Body note: Each file is the response body exactly as received, after curl_cffi's normal decoding of the transfer encoding (gzip, brotli, zstd). Nothing else was changed.
+- Real minutes of goals, cards, substitutions, half time, full time (owner):
+
