@@ -127,3 +127,35 @@ Samples (one entry per file, newest last):
 - Body note: A HAR may already have decoded the body (for example gzip or the text encoding), so a sample saved from a HAR is not guaranteed to be byte-for-byte what came over the wire. DevTools "Copy response" is the byte-exact fallback.
 - TODO: label this sample. Run `save` again for this entry with --what and --state, then delete the unlabeled file and this entry by hand.
 
+## live_list_na_20261129-092659.json
+- URL: https://webws.365scores.com/web/games/allscores/?appTypeId=5&langId=9&timezoneName=Asia%2FCalcutta&userCountryId=80&sports=1&startDate=29/11/2026&endDate=29/11/2026&showOdds=true&onlyMajorGames=true&withTop=true
+- Method: GET
+- Status: 200
+- Content type: application/json
+- Captured (UTC): 2026-11-29 09:26:59 UTC
+- What: live_list
+- Match state: na
+- Found via: HAR export (scores365.har, entry 33)
+- Request headers kept (15):
+  - accept: */*
+  - accept-encoding: gzip, deflate, br, zstd
+  - accept-language: en-US,en;q=0.9
+  - cache-control: no-cache
+  - origin: https://www.365scores.com
+  - pragma: no-cache
+  - priority: u=1, i
+  - referer: https://www.365scores.com/
+  - sec-ch-ua: "Chromium";v="158", "Not.A/Brand";v="24", "Google Chrome";v="158"
+  - sec-ch-ua-mobile: ?0
+  - sec-ch-ua-platform: "Windows"
+  - sec-fetch-dest: empty
+  - sec-fetch-mode: cors
+  - sec-fetch-site: same-site
+  - user-agent: Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36
+- Request headers removed (4): :authority, :method, :path, :scheme
+- Headers that were needed (owner or setup chat):
+- How it was found (tab, filter):
+- Anything strange:
+- Terms and robots notes:
+- Body note: A HAR may already have decoded the body (for example gzip or the text encoding), so a sample saved from a HAR is not guaranteed to be byte-for-byte what came over the wire. DevTools "Copy response" is the byte-exact fallback.
+

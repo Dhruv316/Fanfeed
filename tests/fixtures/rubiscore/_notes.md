@@ -124,3 +124,97 @@ Samples (one entry per file, newest last):
 - Body note: A HAR may already have decoded the body (for example gzip or the text encoding), so a sample saved from a HAR is not guaranteed to be byte-for-byte what came over the wire. DevTools "Copy response" is the byte-exact fallback.
 - TODO: label this sample. Run `save` again for this entry with --what and --state, then delete the unlabeled file and this entry by hand.
 
+## live_list_na_20261129-092138.json
+- URL: https://rubiscore.com/api/onair?locale=en-US&tz=Asia%2FCalcutta
+- Method: GET
+- Status: 200
+- Content type: application/json
+- Captured (UTC): 2026-11-29 09:21:38 UTC
+- What: live_list
+- Match state: na
+- Found via: HAR export (rubiscore.har, entry 3)
+- Request headers kept (14):
+  - accept: */*
+  - accept-encoding: gzip, deflate, br, zstd
+  - accept-language: en-US,en;q=0.9
+  - cache-control: no-cache
+  - pragma: no-cache
+  - priority: u=1, i
+  - referer: https://rubiscore.com/
+  - sec-ch-ua: "Chromium";v="158", "Not.A/Brand";v="24", "Google Chrome";v="158"
+  - sec-ch-ua-mobile: ?0
+  - sec-ch-ua-platform: "Windows"
+  - sec-fetch-dest: empty
+  - sec-fetch-mode: cors
+  - sec-fetch-site: same-origin
+  - user-agent: Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36
+- Request headers removed (4): :authority, :method, :path, :scheme
+- Headers that were needed (owner or setup chat):
+- How it was found (tab, filter):
+- Anything strange:
+- Terms and robots notes:
+- Body note: A HAR may already have decoded the body (for example gzip or the text encoding), so a sample saved from a HAR is not guaranteed to be byte-for-byte what came over the wire. DevTools "Copy response" is the byte-exact fallback.
+
+## live_list_na_20261129-092200.html
+- URL: https://rubiscore.com/
+- Method: GET
+- Status: 200
+- Content type: text/html
+- Captured (UTC): 2026-11-29 09:22:00 UTC
+- What: live_list
+- Match state: na
+- Found via: HAR export (rubiscore.har, entry 13)
+- Request headers kept (15):
+  - accept: text/html,application/xhtml+xml,application/xml;q=0.9,image/jxl,image/avif,image/webp,image/apng,*/*;q=0.8,application/signed-exchange;v=b3;q=0.7
+  - accept-encoding: gzip, deflate, br, zstd
+  - accept-language: en-US,en;q=0.9
+  - cache-control: no-cache
+  - pragma: no-cache
+  - priority: u=0, i
+  - sec-ch-ua: "Chromium";v="158", "Not.A/Brand";v="24", "Google Chrome";v="158"
+  - sec-ch-ua-mobile: ?0
+  - sec-ch-ua-platform: "Windows"
+  - sec-fetch-dest: document
+  - sec-fetch-mode: navigate
+  - sec-fetch-site: same-origin
+  - sec-fetch-user: ?1
+  - upgrade-insecure-requests: 1
+  - user-agent: Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36
+- Request headers removed (4): :authority, :method, :path, :scheme
+- Headers that were needed (owner or setup chat):
+- How it was found (tab, filter):
+- Anything strange:
+- Terms and robots notes:
+- Body note: A HAR may already have decoded the body (for example gzip or the text encoding), so a sample saved from a HAR is not guaranteed to be byte-for-byte what came over the wire. DevTools "Copy response" is the byte-exact fallback.
+
+## fixtures_na_20261129-092201.json
+- URL: https://rubiscore.com/api/scheduled-events?date=2026-11-29&locale=en-US&page=1&limit=40&tz=Asia%2FCalcutta&_geo=IN&tzOffset=19800
+- Method: GET
+- Status: 200
+- Content type: application/json
+- Captured (UTC): 2026-11-29 09:22:01 UTC
+- What: fixtures
+- Match state: na
+- Found via: HAR export (rubiscore.har, entry 109)
+- Request headers kept (14):
+  - accept: */*
+  - accept-encoding: gzip, deflate, br, zstd
+  - accept-language: en-US,en;q=0.9
+  - cache-control: no-cache
+  - pragma: no-cache
+  - priority: u=1, i
+  - referer: https://rubiscore.com/
+  - sec-ch-ua: "Chromium";v="158", "Not.A/Brand";v="24", "Google Chrome";v="158"
+  - sec-ch-ua-mobile: ?0
+  - sec-ch-ua-platform: "Windows"
+  - sec-fetch-dest: empty
+  - sec-fetch-mode: cors
+  - sec-fetch-site: same-origin
+  - user-agent: Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36
+- Request headers removed (4): :authority, :method, :path, :scheme
+- Headers that were needed (owner or setup chat):
+- How it was found (tab, filter):
+- Anything strange:
+- Terms and robots notes:
+- Body note: A HAR may already have decoded the body (for example gzip or the text encoding), so a sample saved from a HAR is not guaranteed to be byte-for-byte what came over the wire. DevTools "Copy response" is the byte-exact fallback.
+
