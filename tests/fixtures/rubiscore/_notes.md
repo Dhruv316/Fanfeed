@@ -389,3 +389,53 @@ Samples (one entry per file, newest last):
 - Terms and robots notes:
 - Body note: A HAR may already have decoded the body (for example gzip or the text encoding), so a sample saved from a HAR is not guaranteed to be byte-for-byte what came over the wire. DevTools "Copy response" is the byte-exact fallback.
 
+## Poll run 20261129-165211 (match_detail)
+- Sampler run, started (UTC): 2026-11-29T16:52:11.968Z
+- Ended (UTC): 2026-11-29T18:06:12.430Z
+- Stopped because: the planned duration is over
+- Request URL: https://rubiscore.com/api/match/10000167312?locale=en-US
+- Method: GET
+- Request headers used (6):
+  - accept: */*
+  - accept-language: en-GB,en-US;q=0.9,en;q=0.8,hi;q=0.7
+  - cache-control: no-cache
+  - pragma: no-cache
+  - priority: u=1, i
+  - referer: https://rubiscore.com/football/match/arsenal-manchester-city-laR
+- Request headers removed (0): none
+- Impersonation target: chrome152 (chosen automatically: the newest chrome target of the installed curl_cffi)
+- Interval: 60 s (never below 30). Planned duration: 75 min (maximum 240)
+- First file: match_detail_poll_20261129-165212.json
+- Last file: match_detail_poll_20261129-180612.json
+- Polls: 75. ok: 75, blocked: 0, failed: 0. Files not written: 0
+- Gaps (more than twice the planned wait): 0: none
+- Manifest: _poll_match_detail_20261129-165211.jsonl
+- Match note: Arsenal v Man City, kickoff 16:30 UTC, second half to full time
+- Body note: Each file is the response body exactly as received, after curl_cffi's normal decoding of the transfer encoding (gzip, brotli, zstd). Nothing else was changed.
+- Real minutes of goals, cards, substitutions, half time, full time (owner):
+
+## Poll run 20261129-181937 (match_detail)
+- Sampler run, started (UTC): 2026-11-29T18:19:37.545Z
+- Ended (UTC): 2026-11-29T18:31:02.148Z
+- Stopped because: stopped with Ctrl+C
+- Request URL: https://rubiscore.com/api/match/10000167312?locale=en-US
+- Method: GET
+- Request headers used (6):
+  - accept: */*
+  - accept-language: en-GB,en-US;q=0.9,en;q=0.8,hi;q=0.7
+  - cache-control: no-cache
+  - pragma: no-cache
+  - priority: u=1, i
+  - referer: https://rubiscore.com/football/match/arsenal-manchester-city-laR
+- Request headers removed (0): none
+- Impersonation target: chrome152 (chosen automatically: the newest chrome target of the installed curl_cffi)
+- Interval: 60 s (never below 30). Planned duration: 15 min (maximum 240)
+- First file: match_detail_poll_20261129-181938.json
+- Last file: match_detail_poll_20261129-183037.json
+- Polls: 12. ok: 12, blocked: 0, failed: 0. Files not written: 0
+- Gaps (more than twice the planned wait): 0: none
+- Manifest: _poll_match_detail_20261129-181937.jsonl
+- Match note: Arsenal v Man City, last minutes to full time
+- Body note: Each file is the response body exactly as received, after curl_cffi's normal decoding of the transfer encoding (gzip, brotli, zstd). Nothing else was changed.
+- Real minutes of goals, cards, substitutions, half time, full time (owner):
+

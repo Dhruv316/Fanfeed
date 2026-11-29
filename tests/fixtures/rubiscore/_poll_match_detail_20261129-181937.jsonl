@@ -1,0 +1,14 @@
+{"type":"run_start","time_utc":"2026-11-29T18:19:37.545Z","source":"rubiscore","what":"match_detail","interval_seconds":60,"duration_minutes":15,"impersonate":"chrome152"}
+{"type":"poll","n":1,"time_utc":"2026-11-29T18:19:38.048Z","http_status":200,"bytes":30497,"file":"match_detail_poll_20261129-181938.json","outcome":"ok","next_wait_seconds":60.0}
+{"type":"poll","n":2,"time_utc":"2026-11-29T18:20:37.988Z","http_status":200,"bytes":30643,"file":"match_detail_poll_20261129-182037.json","outcome":"ok","next_wait_seconds":60.0}
+{"type":"poll","n":3,"time_utc":"2026-11-29T18:21:38.141Z","http_status":200,"bytes":30619,"file":"match_detail_poll_20261129-182138.json","outcome":"ok","next_wait_seconds":60.0}
+{"type":"poll","n":4,"time_utc":"2026-11-29T18:22:38.166Z","http_status":200,"bytes":30624,"file":"match_detail_poll_20261129-182238.json","outcome":"ok","next_wait_seconds":60.0}
+{"type":"poll","n":5,"time_utc":"2026-11-29T18:23:38.065Z","http_status":200,"bytes":30653,"file":"match_detail_poll_20261129-182338.json","outcome":"ok","next_wait_seconds":60.0}
+{"type":"poll","n":6,"time_utc":"2026-11-29T18:24:37.997Z","http_status":200,"bytes":30660,"file":"match_detail_poll_20261129-182437.json","outcome":"ok","next_wait_seconds":60.0}
+{"type":"poll","n":7,"time_utc":"2026-11-29T18:25:38.008Z","http_status":200,"bytes":30720,"file":"match_detail_poll_20261129-182538.json","outcome":"ok","next_wait_seconds":60.0}
+{"type":"poll","n":8,"time_utc":"2026-11-29T18:26:37.914Z","http_status":200,"bytes":30789,"file":"match_detail_poll_20261129-182637.json","outcome":"ok","next_wait_seconds":60.0}
+{"type":"poll","n":9,"time_utc":"2026-11-29T18:27:37.989Z","http_status":200,"bytes":30888,"file":"match_detail_poll_20261129-182737.json","outcome":"ok","next_wait_seconds":60.0}
+{"type":"poll","n":10,"time_utc":"2026-11-29T18:28:37.918Z","http_status":200,"bytes":36635,"file":"match_detail_poll_20261129-182837.json","outcome":"ok","next_wait_seconds":60.0}
+{"type":"poll","n":11,"time_utc":"2026-11-29T18:29:37.883Z","http_status":200,"bytes":37433,"file":"match_detail_poll_20261129-182937.json","outcome":"ok","next_wait_seconds":60.0}
+{"type":"poll","n":12,"time_utc":"2026-11-29T18:30:37.965Z","http_status":200,"bytes":37433,"file":"match_detail_poll_20261129-183037.json","outcome":"ok","next_wait_seconds":60.0}
+{"type":"run_end","time_utc":"2026-11-29T18:31:02.148Z","reason":"stopped with Ctrl+C","polls":12,"ok":12,"blocked":0,"failed":0,"files_not_written":0,"gaps":0}
