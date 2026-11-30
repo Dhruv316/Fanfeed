@@ -1531,3 +1531,82 @@ One step, in Command Prompt: extract `build_15.zip` over the project folder, the
 Expect no rule violations from the last command. If `ruff format --check` lists a file, run `uv run ruff format .` and tell the builder chat.
 
 Note on the zip: it keeps `tests/fixtures/tool_tests/HANDMADE_small.har` (made-up, used by the earlier sample-tool tests) although the rule says no `*.har`; removing it would break those tests. No real HAR is included.
+
+## Build 16 (prompt label), prompt A06b-2a (part 2a of 3): source registry, replay fetcher, sample listing
+
+BUILT, ONLY PARTLY PROVEN. Where I worked: I could run Python 3.12.3 (the project targets 3.13) and had NO internet. The locked toolchain could not be installed, and pytest, pydantic, structlog, ruff and mypy are not installed here. So the new logic ran and passed under stand-ins, but ruff, mypy and the real pytest were NOT run (details below). The prompt labels this "Build 16", a number the log already uses twice for A06a; the input zip is `build_15__1_.zip`.
+
+### The samples are missing again (important)
+The prompt says the project already contains the real samples under `tests/fixtures/`. The attached zip does NOT: `tests/fixtures/flashscore`, `rubiscore` and `scores365` hold only an empty `.gitkeep` each. The only other files under `tests/fixtures/` are the two made-up `tool_tests/HANDMADE_*` files. Consequences:
+- The new test that lists and replays one real sample of each source is SKIPPED for all three sources (reason printed by the test). It checks by itself once the samples are in place.
+- The "What the samples show" table of build 15 is still all NOT OBSERVED.
+- The "samples unchanged" check below compares what the zip really holds (5 files, 0 real samples).
+Also: `docs/02`, `docs/04` and `docs/08` are NOT in the attached zip (the prompt told me to follow `docs/04`; CLAUDE.md and the build 16 log mention `docs/08_DECISIONS_LOG.md` D21). I read BUILD_LOG, docs 06 and 07 and the code instead, and I did not touch the missing files. If they exist on your disk, extracting this zip over the project does not delete them.
+
+### What changed
+New files in `src/fanfeed/sources/` (no new dependency; the files import only the standard library and earlier project modules):
+- `sample_listing.py`: `list_samples(fixtures_dir, source, *, what, state, include_polling)` (oldest first), `latest_sample(...)`, `parse_sample_name(name)`, `is_ignored_name(name)`, `SampleFile` (source, path, what, state, taken_at in UTC, sequence, extension, `name`, `content_type`, `is_polling`), `ParsedSampleName`, the vocabulary and the extension-to-content-type table. It only looks at names; it never opens a file.
+- `replay.py`: `ReplayFetcher(fixtures_dir, source, selection=None, *, routes=None, on_exhausted="error")`, which implements the `Fetcher` protocol, `ReplaySelection(file_name | what, state, all_in_order)`, and the errors `ReplayError`, `ReplaySampleNotFoundError`, `ReplayExhaustedError`.
+- `registry.py`: `AdapterRegistry`, `CAPABILITY_PROTOCOLS`, and the errors `RegistryError`, `DuplicateAdapterError`, `AdapterNotRegisteredError`.
+New tests in `tests/unit/` (all made-up data in temporary folders; 113 tests, of which 3 skip):
+- `test_sample_listing.py` (43), `test_replay_fetcher.py` (38), `test_source_registry.py` (27), `test_real_samples_replay.py` (5, of which 3 skip without samples).
+Docs edited: `docs/07_ROADMAP_AND_BUILD_PLAN.md`, ONLY the A06b row (A06b-2 is split into A06b-2a and A06b-2b; A06b-1 marked accepted as the prompt says; A06b-2a waits for your green run). This file. Nothing else: not CLAUDE.md, no other foundation file, no sample, no sample tool.
+Changes to A06, A06a or A06b-1 behavior: NONE. No earlier file was edited (the full list of differences against the input zip is the 7 new files, the roadmap row and this log).
+
+### Behavior in short
+- Sample listing: follows `<what>_<state>_<YYYYMMDD-HHMMSS>[-N].<json|html|txt>`. Ignores names starting with `HANDMADE_` or `_`, every sub-folder (so `tool_tests` is never entered), and files that break the naming rule. Polling samples (state `poll`) are left out unless `include_polling=True` or `state="poll"`. Order is the time in the NAME (not the file time), then `-N` (a name without `-N` counts as 1), then the name. A missing or empty source folder gives an empty result; a fixtures folder that does not exist is a `FileNotFoundError`; a `what` or `state` outside the vocabulary is a `ValueError`.
+- Replay fetcher: one fetcher per source, reads `<fixtures>/<source>/`. A selection is a file name, or `what` and `state` (either may be None for any). By default the LATEST match is served on every call; with `all_in_order=True` every match is served once, oldest first (concurrent callers never get the same file); afterwards `ReplayExhaustedError`, or the last file again with `on_exhausted="repeat_last"`. A request is matched to a selection by its exact URL (`routes`), else the default selection; no URL is ever guessed. The `RawResponse` has status 200, header `content-type` from the extension (`application/json`, `text/html`, `text/plain`), the file bytes unchanged, `fetched_at` from the time in the name (UTC), `url` = the requested URL, `elapsed_ms` 0. Selections are resolved when the fetcher is built, so a wrong name fails early. Files are opened `rb` only.
+- Registry: `AdapterRegistry.register(adapter, capabilities=None)` registers the adapter under its own `source` for every capability it provides (checked with the runtime-checkable protocols), or only for the capabilities given. Registering a second adapter for the same source and capability raises `DuplicateAdapterError` and registers NOTHING of that call. Lookups: `adapter`, `has`, `capabilities`, `sources_with`, and typed `fixtures/live_state/match_detail/lineups/ratings`; a miss is an `AdapterNotRegisteredError`, never None. `AdapterRegistry.from_settings(settings, inner_fetchers, ...)` builds one `ResilientFetcher` per source with `build_resilient_fetchers` (the same options); `fetcher(source)`, `fetchers` (read-only) and `aclose()` (tries every fetcher, then raises the first error). No real adapter is registered and nothing is wired into the service.
+
+### Real output of checks
+| Check | Result |
+|---|---|
+| `uv sync --locked` | NOT run successfully: uv tried to download Python 3.13 and failed (DNS error, no internet) |
+| `uv run ruff check .` | NOT run (ruff not installed here) |
+| `uv run ruff format --check .` | NOT run. My own heuristic script for "a statement ruff would join onto one line", "line longer than 100" and trailing spaces: 0 findings on the 7 new files and 0 on three existing files I used to calibrate it. This is NOT ruff. I also checked import order and unused imports by hand and with a small script |
+| `uv run mypy .` | NOT run (mypy not installed here) |
+| `uv run pytest` | NOT run. Passed and skipped counts of the whole suite are unknown |
+| The 4 new test files in a throwaway harness (outside the project and the zip): tiny stand-ins for pytest, structlog, the pydantic-based records and `load_settings`; real project code otherwise | `110 passed, 0 failed, 3 skipped` (the 3 skipped are the real-sample replay test, one per source, reason: no real sample yet) |
+| Mutation checks on a copy (each mutation was caught): replay time from the clock instead of the name (23 failed); latest = oldest (2 failed); cursor never moves (8 failed); duplicate check removed (5 failed); registration not all-or-nothing (2 failed); polling not excluded (3 failed); sort order changed (2 failed); replay appends to a file (17 failed); HTML content type changed (3 failed); underscore files not ignored (3 failed) | all 10 caught. One first attempt was an equivalent mutation that could not fail; I replaced it with a real one |
+| The real-sample test on a copy with made-up files standing in for samples | `4 passed, 0 failed, 1 skipped` (scores365 had only an ignored file); with a mutation that makes the replay append to the file, it failed |
+| `python3 -m compileall` on `src` and `tests` | no error |
+| The layering rule of `test_samples_boundary.py` (no service module imports `fanfeed.tools`), run as plain AST code over the new modules | OK (the sample listing keeps its own copy of the vocabulary; a test compares it with `tools/samples/constants.py`) |
+| `uv run python -m fanfeed.tools.samples check` | NOT run (no toolchain). Expected: no rule violations. There are no real samples in the zip, so there is nothing for it to flag |
+| Sample checksums, input zip against the final project (`sha256sum` of every file under `tests/fixtures/`) | `FIXTURES_UNCHANGED`: 5 files, byte-identical (the three `.gitkeep`, `HANDMADE_poll.request.json`, `HANDMADE_small.har`). There were 0 real samples to compare |
+
+Expected on your machine (my estimate, NOT verified): the new files add 110 passed and 3 skipped to whatever your last green run showed. If that run was build 15's expected 1095 passed and 32 skipped, the total is 1205 passed, 35 skipped.
+
+### What was NOT verified
+- Everything marked NOT run above: the locked toolchain, ruff (lint and format), mypy in strict mode, the real pytest and pytest-asyncio, the `samples check` command, and ALL earlier tests (none was run here).
+- The new tests under the real pytest-asyncio and the real `load_settings` (the harness used a stand-in with the default numbers). In particular `from_settings` with the real Settings, and the typing of the new code under mypy strict: `CAPABILITY_PROTOCOLS` is typed `Mapping[Capability, type]` and the `cast` calls in the typed accessors rely on the protocol check made at registration; these are my reading of mypy's rules, not a run.
+- Anything about the real sources: no sample was available, so the replay was tried on made-up files only, never on a real sample. Whether the real files follow the naming rule as expected is for `samples check` and the skipped test to tell.
+- That ruff format accepts the new files as they are. If `ruff format --check` lists a file, run `uv run ruff format .` and tell the builder chat.
+
+### Decisions and assumptions
+1. The naming rule is the one in code (`tools/samples/constants.py`): the time in a name is `YYYYMMDD-HHMMSS` with NO `-UTC` text. docs/06 writes `<YYYYMMDD-HHMMSS-UTC>` to say the time is UTC; the tools and `check` use no such suffix, so I followed them. The `-N` tie-breaker is read as 2, 3, ... and a name without it counts as the first.
+2. The service must not import the tools, so the vocabulary and name rule are COPIED into `sample_listing.py` (with `re.ASCII`, which only makes it stricter for odd Unicode digits). A test compares the copy with the tools' constants and names, so a change in one without the other fails.
+3. A file that does not follow the rule is silently left out by the listing. Reporting such files stays the job of `samples check`.
+4. Polling samples are included when you ask for `state="poll"` as well as with `include_polling=True` (asking for them by name of the state is asking).
+5. The replay status is 200 because the status is not stored in a sample name (an assumption). The content type has no charset because none is known. No other header is invented.
+6. Replay errors are NOT `SourceError`s: a wrong test setup must not be counted by the fetch layers as a failure of the source. `ReplayError` and `RegistryError` live in their own modules; `domain/errors.py` is untouched.
+7. File contents are read with a plain blocking read (one small file at a time, bodies are capped at 8 MB by the real fetcher). It is a test double that never runs in the service. Moving it to a thread would change only `_read_sample`.
+8. "Latest sample wins" is the newest time in the NAME. The file's own modification time is never used (a test makes the oldest file the newest on disk).
+9. Routes match the exact URL. I chose this over prefixes or patterns so that a test must say which URL gets which sample, and no URL of a real source is invented.
+10. The registry keeps ONE adapter per source and capability, and an adapter may cover several capabilities. One adapter registered twice is a duplicate too. Typed accessors use `cast`, safe because registration checks the protocol.
+11. `from_settings` needs the inner fetchers (the real `CurlFetcher` later, `ReplayFetcher`s in tests), the same as `build_resilient_fetchers`. It imports the private `_utc_now` of `resilient.py`, like the factory already does.
+12. `tests/fixtures/tool_tests/HANDMADE_small.har` stays in the zip although the prompt says no `*.har`: earlier sample-tool tests use it (same as the note of build 15). It is made up. No real HAR is included.
+13. I did not touch `tests/unit/conftest.py`; the small file-writing helpers are repeated in the new test files.
+
+### Open problems
+- Attach the real samples (`fixtures_samples.zip`) to the next build. Without them the real-sample test stays skipped, the "What the samples show" table stays NOT OBSERVED, and nothing can be run against real data.
+- `docs/02`, `docs/04` and `docs/08` are missing from the zip you attached (see above).
+- The A06a roadmap row still waits for your green run (it is outside this build's one permitted row).
+- The replay does not model status codes other than 200, headers other than the content type, or redirects; A06b-2b or an adapter test that needs one can build a `RawResponse` by hand.
+
+### Questions that block A06b-2b
+None that block it. To answer when convenient: (1) please attach the real samples, as above; (2) should the contract test kit also run each real adapter against the latest sample of every kind it supports once A07 exists? Default: yes, through the replay fetcher.
+
+### Owner steps for next build
+One step, in Command Prompt: extract `build_16.zip` over the project folder, then in the project folder run:
+`uv sync --locked & uv run ruff check . & uv run ruff format --check . & uv run mypy . & uv run pytest & uv run python -m fanfeed.tools.samples check`
+Expect no rule violations from the last command.
