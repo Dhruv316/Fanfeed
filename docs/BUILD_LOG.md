@@ -1352,3 +1352,105 @@ None. To answer when convenient, with my default: (1) Should part 2 add `cf-miti
 One step, in Command Prompt, in the project folder: extract `build_15.zip` over the project folder, then run:
 `uv sync --locked & uv run ruff check . & uv run ruff format --check . & uv run mypy . & uv run pytest`
 Expected: everything passes, 32 skipped. Then push to GitHub.
+
+## Build 16, prompt A06a-2 part 2 of 2: ResilientFetcher, factory, full recovery run, docs
+
+Part 2 puts the standalone pieces of A06a together for each source. No adapter contract, source records or replay fetcher (A06b), no parser, no database or API change, no scheduler (A09), no change to the sample tools. No new runtime dependency. Nothing is wired into the service.
+
+### What changed
+New files:
+- `src/fanfeed/sources/fetch/resilient.py`: `ResilientFetcher(source, inner, policy, *, limiter, clock, random_source, utc_now, breaker, health)`. It is a `Fetcher` (same protocol) for ONE source. `snapshot()` returns the `HealthSnapshot`. `aclose()` closes the inner fetcher. `breaker` and `health` are injectable for tests only; by default both are built from the policy and the health reads THIS breaker.
+- `src/fanfeed/sources/fetch/factory.py`: `build_resilient_fetchers(settings, inner_fetchers, *, clock, random_source, utc_now)` returns `{Source: ResilientFetcher}` for the three sources. It needs exactly one inner fetcher per source (a missing or unknown key is a `ValueError`). It builds ONE `RateLimiter` from the settings and shares it; each fetcher gets its own breaker and health from its own source's settings. Nothing is started or wired.
+- `tests/unit/test_resilient_fetcher.py`: 31 new tests (see below).
+
+Changed files (all backward-compatible):
+- `sources/fetch/retry.py`: `RetryingFetcher` got ONE new optional constructor argument, `on_retry: Callable[[], None] | None = None`. It is called once per retry that really starts (after its wait). It is how retries get counted in the health snapshot. With the default None nothing changes, so no earlier test needed a change.
+- `sources/fetch/__init__.py`: docstring updated and `ResilientFetcher` and `build_resilient_fetchers` exported.
+- `docs/08_DECISIONS_LOG.md`: new entry D21 (cool-down and no-bypass behavior). Last number before it was D20.
+- `docs/07_ROADMAP_AND_BUILD_PLAN.md`: only the A06a row (see Decisions, item 9: not marked done).
+- `docs/BUILD_LOG.md`: this section.
+Nothing else was edited: not CLAUDE.md, not the breaker, block detection, health, settings, models or errors.
+
+### The order inside `ResilientFetcher.fetch`
+1. Breaker check. While cooling down it raises `SourceCoolDownError` and NOTHING else runs: no limiter wait, no network, no health count.
+2. Rate limit: the shared limiter is the gate of the retry layer, so every attempt, a retry included, waits its turn.
+3. Fetch with retries and the deadline (`RetryingFetcher`, A06a-1).
+4. Block detection with the request's `expect` (`check_response`, part 1).
+5. Health update, then the matching report to the breaker.
+
+Rules: a final `SourceBlockedError` (403, or 429 that is still a 429 after the retry layer) or a suspected block from detection updates the breaker as a block. A success resets the block count (and a good probe closes the breaker). Every other error (timeout, deadline, 5xx, 404, format change, a bug in the inner fetcher) is an ordinary failure: counted in health as `failed`, it never opens the breaker and does not reset the count; for a probe it only gives the probe place back. A cancelled fetch calls `abandon`. An inner fetcher that itself raises `SourceCoolDownError` is treated as "never sent": the permit is abandoned and nothing is counted. A request for another source than the fetcher's own is a `ValueError` before anything runs.
+
+Logs written by `ResilientFetcher` (never a URL, header or body; only these fields): `source_cool_down_opened` (source, cooldown_seconds, cooldown_ends_at), `source_probe_started` (source), `source_cool_down_doubled` (source, previous_cooldown_seconds, cooldown_seconds, at_maximum, cooldown_ends_at), `source_cool_down_closed` (source). The breaker still writes its own shorter `breaker_*` lines (unchanged, because `test_circuit_breaker.py` pins their exact fields); so one transition now gives two lines, the second with the times.
+
+### Tests (all offline: fake clock that moves by itself, fake inner fetchers, fake random; nothing sleeps)
+- ORDER, proven with recording fakes (a recording breaker, health, gate, inner fetcher and a patched `check_response`): success, success after one retry (limiter again before the second attempt), 403, suspected block (detection before health), ordinary failure (no detection).
+- Fail fast: while cooling down, zero inner calls, the limiter is not reached, nothing waits, counters do not move.
+- What opens the breaker: ordinary failures never do (12 in a row); 403 and 429 do; a success resets the count; a failure between blocks does not reset it; a 403 is never retried; a 429 retried after Retry-After and then good is a success; a 429 that stays a 429 is one block with its retries counted.
+- Retries counted in health.
+- HTML where JSON was expected counts as a block (three of them open the breaker); the same page is fine for `html` and `any`; a format change is a failure, not a block; a 204 passes.
+- Small contracts: closing closes the inner fetcher; wrong source refused; a cancelled probe gives its place back; a bug is not hidden and does not open the breaker; the probe lease is never shorter than one whole fetch.
+- Full recovery run with the health snapshot checked at every step: one good answer; two blocks (still closed), the third opens it; fail fast with zero inner calls; the cool-down ends; two callers arrive together and ONE probe goes out while the other fails fast with `probe_in_flight`; the probe is blocked and the cool-down doubles (60 to 120 s); 60 s are no longer enough; after 120 s the next probe works and everything recovers; normal life again. The log lines are checked at the same steps.
+- Logs: no URL, header or body in any line; a capped doubling says `at_maximum`.
+- Factory: three fetchers; ONE shared limiter built from the settings (checked with a recording limiter: one instance, every fetcher goes through it for its own source); per-source settings applied (max attempts, blocks to open, spacing); one source's cool-down does not stop the others; closing each fetcher closes its own inner fetcher; missing or unknown inner fetcher refused.
+
+### Real output of checks
+Where I worked: I could run Python code (3.12.3; the project targets 3.13) but had NO internet. The locked toolchain could not be installed: `uv sync --locked` failed because uv could not download Python 3.13 (DNS error: name or service not known), and pytest, pytest-asyncio, structlog, pydantic, ruff and mypy are not installed here.
+
+| Check | Result |
+|---|---|
+| `uv sync --locked` | NOT run successfully (download failed, no internet) |
+| `uv run ruff check .` | NOT run |
+| `uv run ruff format --check .` | NOT run |
+| `uv run mypy .` | NOT run |
+| `uv run pytest` | NOT run (passed and skipped counts unknown; build 15 expected 32 skipped integration tests, unchecked now) |
+| Service start and `/health` 200 | NOT run |
+| `python3 -m py_compile` on every file in `sources/fetch/` and the new test file | ran, no error |
+| The 31 new tests in a throwaway harness (outside the project, not in the zip): tiny stand-ins for pytest, structlog and `load_settings`, real project code otherwise | `31 passed, 0 failed` |
+| Mutation check: I temporarily removed the breaker check from `fetch` and ran the harness | 12 of the 31 failed, then I restored the code and got `31 passed` again |
+| My own scripts for "a call that ruff format would join onto one line", "line longer than 100" and "unused import" on the new files | no finding left after fixing what they found; this is NOT ruff |
+
+So: the new logic ran and passed with real project code, but under stand-ins. The harness cannot show that ruff, mypy or the real pytest accept the new files, and it did not run any earlier test at all.
+
+### What was NOT verified
+- Everything marked NOT run above: the locked toolchain, ruff (lint and format), mypy (strict), the whole pytest run including all earlier tests, the service start. The format of the new files was matched by hand to ruff's style and may still need `uv run ruff format .` on the owner's side.
+- The new tests under the real pytest-asyncio and the real `load_settings` (pydantic). The harness used a stand-in `load_settings` with the same names and defaults; the factory tests use the variables `FANFEED_<SOURCE>_<SETTING>` with values that should be valid (checked by reading `settings.py`, not by running it).
+- The `on_retry` change against `test_retry.py`: it is additive with default None; not run.
+- Real sources: whether a block ever looks like a 403, a 429 or an HTML page; the proposed numbers against real behavior; the memory and CPU cost on the 512 MB host (the objects hold a few numbers per source, no timers or tasks).
+- The behavior with the real `CurlFetcher` (only fake inner fetchers were used).
+
+### What I checked in official docs and what it said
+Nothing new in this build. No library API was used beyond the standard library and structlog calls already used by the project (`structlog.get_logger`, `.info`, `.warning`). The only verified marker, the Cloudflare `cf-mitigated: challenge` header, was checked in build 15 and is still inert because the response header allowlist drops it.
+
+### Decisions and assumptions
+1. Retries are counted with a new optional hook on `RetryingFetcher` (`on_retry`), not by wrapping the inner fetcher, so that only real retries are counted and concurrent fetches cannot mix up.
+2. The limiter is the gate INSIDE the retry layer, so every attempt waits its turn and the whole wait counts against the fetch deadline. The breaker check happens before all of it.
+3. The breaker's permit is taken before the limiter wait, so a probe can wait for the limiter. To keep a slow probe from being given up while it still runs, the default breaker gets a probe lease of `max(120 s, fetch deadline + 30 s)` (`PROBE_LEASE_MARGIN_SECONDS`). With the default 20 s deadline this is the same 120 s as before. The breaker class itself is unchanged.
+4. Detection errors are raised exactly as `check_response` returns them: a suspected block is a plain `SourceBlockedError` (`status=None`), a format change a `SourceFormatError`.
+5. Health counts a bug (any non-`SourceError`) as `failed` and re-raises it. A request refused by the cool-down is not counted (my default for the open question of build 15, question 2).
+6. I did NOT add `cf-mitigated` to the kept response headers (my default for build 15, question 1).
+7. `ResilientFetcher` takes the source as an argument because a `Fetcher` does not know its source; a request for another source is refused.
+8. The three fetchers share one limiter object, but the limiter keeps one gate per source, so spacing and concurrency stay per source.
+9. The A06a roadmap row is NOT marked done: the prompt says to mark it done only if everything passes, and I could not run the full checks. The row now says that it is waiting for the owner's green run. Change it to done after that run (the next build can do it).
+10. `factory.py` imports `_utc_now` from `resilient.py` instead of repeating it.
+
+### Open problems
+- The breaker state and the health counters are in memory only and reset on restart. Persisting them comes with the `source_health` table later.
+- One transition writes two log lines (`breaker_*` from the breaker, `source_*` from the fetcher); harmless, but a later cleanup could drop one family.
+- `cf-mitigated` stays inert until the allowlist is extended.
+- Nothing builds the fetchers at run time yet and no real `CurlFetcher` is passed to the factory: that is A09 and later.
+
+### Questions that block the next prompt (A06b)
+None. To answer when convenient, with my default: should the A06a row be marked done as soon as the owner's check run is green, in the next build? Default: yes.
+
+### Owner steps for next build
+One step, in Command Prompt: extract `build_16.zip` over the project folder, then in the project folder run:
+`uv sync --locked & uv run ruff check . & uv run ruff format --check . & uv run mypy . & uv run pytest`
+Then push to GitHub. If `ruff format --check` lists a file, run `uv run ruff format .` and tell the builder chat.
+
+### Build 16 fix 1: one mypy error in the new test file
+The owner's run of build 16 (ruff check, ruff format --check and pytest all green: 979 passed, 32 skipped) showed ONE mypy error: `tests/unit/test_resilient_fetcher.py:913`, the dict `missing` in `test_the_factory_refuses_a_missing_or_unknown_inner_fetcher` was inferred with the narrowed key type `Literal[Source.FLASHSCORE, Source.RUBISCORE]`. Fix: the variable now has the explicit type `dict[Source, FakeInner]`. Only the test file changed (plus this note). NOT re-run by the builder: mypy (no toolchain); the 31 tests still pass in the stand-in harness.
+
+### Owner steps for next build
+One step, in Command Prompt: extract `build_16_fix1.zip` over the project folder, then run:
+`uv sync --locked & uv run ruff check . & uv run ruff format --check . & uv run mypy . & uv run pytest`
+Expected: all green, 979 passed, 32 skipped. Then push to GitHub.

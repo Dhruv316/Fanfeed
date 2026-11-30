@@ -123,12 +123,16 @@ class RetryingFetcher:
         gate: AttemptGate | None = None,
         clock: Clock | None = None,
         random_source: Callable[[], float] = random.random,
+        on_retry: Callable[[], None] | None = None,
     ) -> None:
         self._inner = inner
         self._policy = policy
         self._gate = gate
         self._clock: Clock = clock if clock is not None else SystemClock()
         self._random = random_source
+        # Called once per retry that really starts (after its wait), so a caller can count
+        # retries (A06a-2 part 2: the health snapshot). It gets no data: nothing to leak.
+        self._on_retry = on_retry
 
     async def fetch(self, request: FetchRequest) -> RawResponse:
         deadline_at = self._clock.monotonic() + self._policy.deadline_seconds
@@ -149,6 +153,8 @@ class RetryingFetcher:
                 if wait is None:
                     raise
                 await self._clock.sleep(wait)
+                if self._on_retry is not None:
+                    self._on_retry()
 
     async def aclose(self) -> None:
         await self._inner.aclose()
