@@ -29,7 +29,7 @@ P0 is the owner saving real samples (06_SAMPLE_COLLECTION_GUIDE.md). It runs in 
 | A05 | Sample helper tools part 1: HAR to organized sample files plus `_notes.md` skeleton, request files for the sampler, sample check, repo safety | A01 | Tool tested on a small sample HAR. Owner can use it |
 | A05a | Sampler: polls one known request about once a minute and saves every response | A05 | Tested against a local test server for success, blocks, failures and gaps. A request file from `make-request` works |
 | A06 | Shared fetch client core: curl_cffi wrapper, timeouts, typed errors, status mapping, header cleaning, impersonation selection | A02 | Offline tests pass for success, 204, timeout, block, bad status and oversized body |
-| A06a | Resilience: per-source rate limit, retry with backoff and jitter, block detection, cool-down | A06 | Tests pass for spacing, retries, blocks and cool-down |
+| A06a | Resilience, split into TWO builds. A06a-1: per-source settings, rate limiter, retry with backoff and jitter. A06a-2: block detection, cool-down, health snapshot, `ResilientFetcher` | A06 | Tests pass for spacing, retries, blocks and cool-down |
 | A06b | Adapter contract, source records and replay test double | A06a | The contract test kit passes on a made-up parser and the replay fetcher serves saved samples unchanged |
 | A07 | Flashscore fixtures adapter | A06, A06b, P0 (fixtures samples) | Offline tests pass on every saved fixtures sample |
 | A08 | Team alias matching, normalize and validate fixtures, save to `matches` | A04, A07 | Real fixtures of both leagues land in the database. Unknown teams are flagged. Repeat runs create no duplicates |

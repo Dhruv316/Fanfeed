@@ -52,6 +52,34 @@ MAX_FETCH_MAX_RESPONSE_BYTES = 64 * 1024 * 1024
 DEFAULT_FETCH_MAX_REDIRECTS = 3
 MAX_FETCH_MAX_REDIRECTS = 10
 
+# Per-source resilience (A06a-1). One block of six settings for each of the three sources, named
+# FANFEED_<SOURCE>_<SETTING>. The DEFAULTS are PROPOSALS, the same for all three sources because
+# nothing known tells them apart; the owner decides the final numbers at A09 and A12 (see
+# docs/BUILD_LOG.md, build 14 prompt A06a-1). They are conservative: slow and polite.
+DEFAULT_SOURCE_MIN_INTERVAL_SECONDS = 2.0
+MAX_SOURCE_MIN_INTERVAL_SECONDS = 600.0
+DEFAULT_SOURCE_MAX_CONCURRENT = 2
+MAX_SOURCE_MAX_CONCURRENT = 10
+DEFAULT_SOURCE_MAX_ATTEMPTS = 3
+MAX_SOURCE_MAX_ATTEMPTS = 10
+DEFAULT_SOURCE_BACKOFF_BASE_SECONDS = 1.0
+DEFAULT_SOURCE_BACKOFF_CAP_SECONDS = 8.0
+MAX_SOURCE_BACKOFF_SECONDS = 600.0
+DEFAULT_SOURCE_DEADLINE_SECONDS = 20.0
+MAX_SOURCE_DEADLINE_SECONDS = 600.0
+SOURCE_NAMES: tuple[str, ...] = ("flashscore", "rubiscore", "scores365")
+_SOURCE_SETTING_SUFFIXES: tuple[str, ...] = (
+    "min_interval_seconds",
+    "max_concurrent",
+    "max_attempts",
+    "backoff_base_seconds",
+    "backoff_cap_seconds",
+    "deadline_seconds",
+)
+SOURCE_POLICY_FIELDS: tuple[str, ...] = tuple(
+    f"{name}_{suffix}" for name in SOURCE_NAMES for suffix in _SOURCE_SETTING_SUFFIXES
+)
+
 LogLevel = Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"]
 
 
@@ -104,6 +132,102 @@ class Settings(BaseModel):
     # chrome target the installed curl_cffi lists. The name is checked against that list at
     # run time.
     fetch_impersonate: str | None = Field(default=None, pattern=r"^[A-Za-z0-9_]{1,40}$")
+    # Flashscore: minimum seconds between request starts, requests at the same time, tries
+    # in total (the first one included), backoff base and cap, and the deadline for one whole fetch.
+    flashscore_min_interval_seconds: float = Field(
+        default=DEFAULT_SOURCE_MIN_INTERVAL_SECONDS,
+        gt=0,
+        le=MAX_SOURCE_MIN_INTERVAL_SECONDS,
+        allow_inf_nan=False,
+    )
+    flashscore_max_concurrent: int = Field(
+        default=DEFAULT_SOURCE_MAX_CONCURRENT, ge=1, le=MAX_SOURCE_MAX_CONCURRENT
+    )
+    flashscore_max_attempts: int = Field(
+        default=DEFAULT_SOURCE_MAX_ATTEMPTS, ge=1, le=MAX_SOURCE_MAX_ATTEMPTS
+    )
+    flashscore_backoff_base_seconds: float = Field(
+        default=DEFAULT_SOURCE_BACKOFF_BASE_SECONDS,
+        gt=0,
+        le=MAX_SOURCE_BACKOFF_SECONDS,
+        allow_inf_nan=False,
+    )
+    flashscore_backoff_cap_seconds: float = Field(
+        default=DEFAULT_SOURCE_BACKOFF_CAP_SECONDS,
+        gt=0,
+        le=MAX_SOURCE_BACKOFF_SECONDS,
+        allow_inf_nan=False,
+    )
+    flashscore_deadline_seconds: float = Field(
+        default=DEFAULT_SOURCE_DEADLINE_SECONDS,
+        gt=0,
+        le=MAX_SOURCE_DEADLINE_SECONDS,
+        allow_inf_nan=False,
+    )
+    # Rubiscore: minimum seconds between request starts, requests at the same time, tries
+    # in total (the first one included), backoff base and cap, and the deadline for one whole fetch.
+    rubiscore_min_interval_seconds: float = Field(
+        default=DEFAULT_SOURCE_MIN_INTERVAL_SECONDS,
+        gt=0,
+        le=MAX_SOURCE_MIN_INTERVAL_SECONDS,
+        allow_inf_nan=False,
+    )
+    rubiscore_max_concurrent: int = Field(
+        default=DEFAULT_SOURCE_MAX_CONCURRENT, ge=1, le=MAX_SOURCE_MAX_CONCURRENT
+    )
+    rubiscore_max_attempts: int = Field(
+        default=DEFAULT_SOURCE_MAX_ATTEMPTS, ge=1, le=MAX_SOURCE_MAX_ATTEMPTS
+    )
+    rubiscore_backoff_base_seconds: float = Field(
+        default=DEFAULT_SOURCE_BACKOFF_BASE_SECONDS,
+        gt=0,
+        le=MAX_SOURCE_BACKOFF_SECONDS,
+        allow_inf_nan=False,
+    )
+    rubiscore_backoff_cap_seconds: float = Field(
+        default=DEFAULT_SOURCE_BACKOFF_CAP_SECONDS,
+        gt=0,
+        le=MAX_SOURCE_BACKOFF_SECONDS,
+        allow_inf_nan=False,
+    )
+    rubiscore_deadline_seconds: float = Field(
+        default=DEFAULT_SOURCE_DEADLINE_SECONDS,
+        gt=0,
+        le=MAX_SOURCE_DEADLINE_SECONDS,
+        allow_inf_nan=False,
+    )
+    # 365Scores: minimum seconds between request starts, requests at the same time, tries
+    # in total (the first one included), backoff base and cap, and the deadline for one whole fetch.
+    scores365_min_interval_seconds: float = Field(
+        default=DEFAULT_SOURCE_MIN_INTERVAL_SECONDS,
+        gt=0,
+        le=MAX_SOURCE_MIN_INTERVAL_SECONDS,
+        allow_inf_nan=False,
+    )
+    scores365_max_concurrent: int = Field(
+        default=DEFAULT_SOURCE_MAX_CONCURRENT, ge=1, le=MAX_SOURCE_MAX_CONCURRENT
+    )
+    scores365_max_attempts: int = Field(
+        default=DEFAULT_SOURCE_MAX_ATTEMPTS, ge=1, le=MAX_SOURCE_MAX_ATTEMPTS
+    )
+    scores365_backoff_base_seconds: float = Field(
+        default=DEFAULT_SOURCE_BACKOFF_BASE_SECONDS,
+        gt=0,
+        le=MAX_SOURCE_BACKOFF_SECONDS,
+        allow_inf_nan=False,
+    )
+    scores365_backoff_cap_seconds: float = Field(
+        default=DEFAULT_SOURCE_BACKOFF_CAP_SECONDS,
+        gt=0,
+        le=MAX_SOURCE_BACKOFF_SECONDS,
+        allow_inf_nan=False,
+    )
+    scores365_deadline_seconds: float = Field(
+        default=DEFAULT_SOURCE_DEADLINE_SECONDS,
+        gt=0,
+        le=MAX_SOURCE_DEADLINE_SECONDS,
+        allow_inf_nan=False,
+    )
 
     @field_validator("environment", mode="before")
     @classmethod
@@ -150,6 +274,24 @@ class Settings(BaseModel):
                 "FANFEED_FETCH_CONNECT_TIMEOUT_SECONDS must not be larger than "
                 "FANFEED_FETCH_TIMEOUT_SECONDS"
             )
+        return self
+
+    @field_validator(*SOURCE_POLICY_FIELDS, mode="before")
+    @classmethod
+    def _normalise_source_policy_number(cls, value: object) -> object:
+        return value.strip() if isinstance(value, str) else value
+
+    @model_validator(mode="after")
+    def _backoff_cap_not_below_base(self) -> Self:
+        for name in SOURCE_NAMES:
+            if getattr(self, f"{name}_backoff_cap_seconds") < getattr(
+                self, f"{name}_backoff_base_seconds"
+            ):
+                variable = name.upper()
+                raise ValueError(
+                    f"FANFEED_{variable}_BACKOFF_CAP_SECONDS must not be smaller than "
+                    f"FANFEED_{variable}_BACKOFF_BASE_SECONDS"
+                )
         return self
 
     @field_validator("database_url", mode="before")

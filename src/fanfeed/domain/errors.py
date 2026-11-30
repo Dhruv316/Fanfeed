@@ -26,6 +26,15 @@ class SourceTimeoutError(SourceError):
     """The request to the source timed out."""
 
 
+class SourceDeadlineError(SourceTimeoutError):
+    """The overall deadline of one fetch ran out (added in A06a-1).
+
+    It is raised when the deadline passes while waiting for the rate limiter, before an attempt
+    could start, or during an attempt. It is a `SourceTimeoutError`, so code that handles timeouts
+    still works, but the retry layer never retries it: there is no time left by definition.
+    """
+
+
 class SourceBlockedError(SourceError):
     """The source blocked the request: HTTP 403, HTTP 429 or a CAPTCHA page.
 

@@ -1155,3 +1155,98 @@ None.
 One step, in Command Prompt, in the project folder: extract `build_14.zip` over the project, then run:
 `uv sync --locked & uv run ruff check . & uv run ruff format --check . & uv run mypy . & uv run pytest`
 Expected: everything passes, 32 skipped. Then push to GitHub.
+
+
+## Build 14 (prompt label), prompt A06a-1: carry-over fixes, per-source settings, rate limiter, retry
+
+### Status
+BUILT, ONLY PARTLY PROVEN. Builder sandbox: I could run code (Python 3.13.18, ruff 0.16.9, mypy 2.3.1, pytest 9.1.1, pydantic 2.13.5), I had NO internet from the shell, and structlog, pytest-asyncio, curl_cffi, fastapi and psycopg were NOT installed, so `uv sync --locked`, the full `pytest` run and the service start are NOT run. I could read official pages through the search and fetch tools. The input zip is named `build_14.zip` and is the A06-fix1 build; it was used as the base (the prompt calls it build_13.zip).
+
+### What changed
+- Task 0, carry-over fixes: BOTH WERE ALREADY IN the zip I received (it is the A06-fix1 build). I checked, I did not re-apply: `transport_errors.py` line 18 reads `""" "timeout", "unreachable" (connect, DNS, TLS, connection lost), or None (not a transport`, and `tests/unit/test_fetch_pure.py` line 290 is `FetchConfig(**bad)` with no `type: ignore`. `ruff format --check` passes on the whole project here. Nothing else touched in those two files.
+- New modules in `src/fanfeed/sources/fetch/`:
+  - `clock.py`: `Clock` protocol (`monotonic`, `sleep`), `SystemClock`, `run_within(clock, seconds, awaitable)` (stops work after N seconds of THAT clock, using only `monotonic`/`sleep`; raises `TimeLimitReached`), so a test clock controls waiting and time limits alike.
+  - `rate_limiter.py`: `RateLimitPolicy`, `RateLimiter` with `async with limiter.slot(source, deadline_at=...)`. One gate per source: a concurrency cap (`asyncio.Semaphore`) and spacing from request START to request START (each request reserves its start time, then sleeps once until it; no polling loop). A wait that cannot end before `deadline_at` raises `SourceDeadlineError` immediately.
+  - `retry.py`: `RetryPolicy`, `RetryingFetcher(inner, policy, gate=None, clock=None, random_source=random.random)` (implements `Fetcher`), pure `backoff_ceiling`, `backoff_delay`, `retry_reason`, and an `AttemptGate` protocol (`RateLimiter` has exactly that shape, so part 2 can compose them). Every attempt, retries included, takes its turn at the gate.
+  - `policy.py`: `SourcePolicy(rate_limit, retry)`, `source_policy_from_settings`, `source_policies_from_settings`.
+  - `__init__.py` exports the new names; its docstring now says rate limit and retry exist.
+- Settings (`config/settings.py`, `.env.example`): 18 new variables, six per source, `FANFEED_<FLASHSCORE|RUBISCORE|SCORES365>_<MIN_INTERVAL_SECONDS|MAX_CONCURRENT|MAX_ATTEMPTS|BACKOFF_BASE_SECONDS|BACKOFF_CAP_SECONDS|DEADLINE_SECONDS>`. Validated ranges are in the table below. A cap below the base is refused and both variable names are in the message. Values are trimmed. `load_settings` needed no change (the cross-field error path was added in A06).
+- Domain: ONE new error class `SourceDeadlineError(SourceTimeoutError)` in `domain/errors.py`, exported from `domain/__init__.py`. Raised when the fetch deadline runs out (waiting for the limiter, before an attempt, or during an attempt). It is a timeout error, so old handlers still catch it, and the retry layer never retries it. This is the only change to existing source files other than the settings; no A06 behavior changed (`CurlFetcher`, status mapping and `SourceBlockedError` are untouched).
+- Tests (new, all offline, a virtual clock, fake fetcher, fake random; nothing sleeps for real): `tests/unit/test_fetch_clock.py` (5), `test_rate_limiter.py` (27), `test_retry.py` (92), `test_resilience_settings.py` (73). That is 197 new tests. No earlier test was changed, weakened or deleted.
+- Docs: `docs/07_ROADMAP_AND_BUILD_PLAN.md`, only the A06a row (now says A06a is split into A06a-1 and A06a-2). `docs/BUILD_LOG.md` (this entry). Nothing else; CLAUDE.md and the other foundation files untouched.
+- No new dependency; `pyproject.toml` and `uv.lock` unchanged. `tenacity` was NOT used (see decision 1). No change to the sample tools, the service, the database or the API.
+
+### Behavior in short
+One fetch = one deadline (`deadline_seconds`), started when `fetch()` is called. It covers waiting for the limiter, every attempt and every backoff wait. An attempt still running at the deadline is cancelled and raises `SourceDeadlineError`.
+- Retried with exponential backoff and jitter: `SourceTimeoutError`, `SourceUnavailableError` with `retryable=True` (connect, DNS, TLS, 5xx).
+- 429 with a usable Retry-After: wait exactly that long, then retry, but only if the wait ends before the deadline. A 429 without Retry-After, or with a wait that does not fit, goes up at once (its `retry_after_seconds` is still on the error for part 2).
+- NEVER retried: 403, any other blocked error (no status, for example a CAPTCHA), non-retryable `SourceUnavailableError`, `SourceHttpStatusError`, `SourceFormatError`, `SourceDeadlineError`, and anything that is not a `SourceError`.
+- A backoff wait that would not leave time for another attempt is not started: the last error is raised. If the deadline then runs out in the limiter or in an attempt, the `SourceDeadlineError` carries the earlier failure as `__cause__`.
+- Backoff before retry n: ceiling = min(cap, base x 2^(n-1)); wait = ceiling/2 + random x ceiling/2 ("equal jitter"), so it is always in [ceiling/2, ceiling] and never above the cap.
+- Every retry logs `fetch_retry` (warning): source, attempt, next_attempt, max_attempts, wait_seconds, reason, error class name, status. A stop because of attempts or deadline logs `fetch_retry_stopped` (info). No URL, header or body is ever logged.
+- Limiter: the place (concurrency) is held only while a request runs, not during a backoff wait. A cancelled or failed request gives its place back. A request that was refused because of the deadline reserves no spacing; a request that was cancelled while sleeping keeps its reserved start (spacing can only grow).
+
+### Proposed defaults (PROPOSALS; the owner decides the final poll intervals at A09 and A12)
+Same for all three sources, because nothing I know tells them apart. Conservative: slow and polite.
+| Setting | Proposed default | Allowed range | Why |
+|---|---|---|---|
+| `MIN_INTERVAL_SECONDS` | 2.0 | more than 0 to 600 | Start-to-start spacing per source. One request every 2 s is about 7 to 10 requests per 15 to 20 s poll per source; docs/04 says "small concurrency" and does not give a number |
+| `MAX_CONCURRENT` | 2 | 1 to 10 | Small concurrency (docs/04); equals the fetch client's `max_clients=2` |
+| `MAX_ATTEMPTS` | 3 | 1 to 10 | Total tries, first one included: one try and two retries. 1 means no retry |
+| `BACKOFF_BASE_SECONDS` | 1.0 | more than 0 to 600 | First backoff ceiling |
+| `BACKOFF_CAP_SECONDS` | 8.0 | more than 0 to 600, not below the base | Largest ceiling. With 3 attempts the two waits are 0.5 to 1 s and 1 to 2 s |
+| `DEADLINE_SECONDS` | 20.0 | more than 0 to 600 | The top of the proposed live interval (15 to 20 s, docs/04), so one fetch cannot outlast it. It equals the default fetch timeout (20 s), so a first attempt that hangs uses the whole budget and is not retried; retries are for fast failures |
+
+"Maximum retry attempts" in the prompt is implemented as `MAX_ATTEMPTS`, the number of tries in total, because that is the number that cannot be misread.
+
+### Official documentation: what I checked and what it said
+- MDN, Retry-After header (developer.mozilla.org/docs/Web/HTTP/Headers/Retry-After): two formats, an HTTP date or a non-negative whole number of seconds ("delay-seconds"); with 429 "how long to wait before making a new request"; with 503 "how long the service is expected to be unavailable". This matches A06's `parse_retry_after` and the decision to wait the stated time and never less. I could NOT open the RFC itself (rfc-editor.org is not on the fetch allowlist), so RFC 9110 and RFC 6585 are NOT read by me.
+- Python docs, asyncio synchronization primitives (docs.python.org/3/library/asyncio-sync.html): `Semaphore.acquire()`: "If the internal counter is greater than zero, decrement it by one and return True immediately. If it is zero, wait until a release() is called"; `locked()`: "Returns True if semaphore can not be acquired immediately"; "Not thread-safe"; the `loop` parameter was removed in 3.10. The page did NOT say what happens to a cancelled waiter, so I rely on the tests (a cancelled or timed-out waiter neither leaks nor steals a place), run on Python 3.13.18 here.
+- No library docs were needed otherwise: no new library API is used (`asyncio.wait`, `ensure_future`, `Semaphore`, `random.random`).
+- Nothing about the three real sources was checked or invented: no URL, header name or block-page text appears anywhere.
+
+### Real output of checks (builder sandbox)
+| Check | Result |
+|---|---|
+| `uv sync --locked` | NOT run: no internet (`failed to lookup address information: Name or service not known`) |
+| `uv run ruff check .` | NOT run through uv. Ran `ruff check .` (ruff 0.16.9, may differ from the locked version): `All checks passed!` |
+| `uv run ruff format --check .` | NOT run through uv. Ran `ruff format --check .` (same ruff): `119 files already formatted` |
+| `uv run mypy .` | NOT run through uv or in full. Ran `mypy --ignore-missing-imports src tests` (mypy 2.3.1, strict, a typed throw-away stand-in for structlog): 72 errors, ALL in four files that need libraries missing here (`db/repositories.py`, `shared/logging_setup.py`, `tests/integration/test_migrations_integration.py`, `tests/integration/test_repositories_integration.py`: psycopg and structlog stubs). NO error in any file of this build. It found one real typing slip in my test (`unavailable(None)`), fixed |
+| `uv run pytest` | NOT run (pytest-asyncio, structlog, curl_cffi, fastapi, psycopg missing). Ran `pytest tests/unit` with a throw-away stand-in for pytest-asyncio and structlog (kept outside the project, not shipped): 626 passed, 1 skipped, 1 failed, 10 collection errors. The SAME command on the unchanged input zip: 429 passed, 1 skipped, 1 failed, 10 collection errors. So +197 passed (my new tests) and nothing new fails. The 1 failure (`test_samples_boundary.py::test_importing_the_service_does_not_import_the_tools`) and the 10 errors are caused by the missing fastapi, psycopg and structlog submodules here, identical before and after |
+| Only the new tests | `test_fetch_clock.py` 5 passed, `test_rate_limiter.py` 27 passed, `test_retry.py` 92 passed, `test_resilience_settings.py` 73 passed; 0 skipped |
+| Do the new tests catch real mistakes? | RAN, 7 deliberate breaks of my own code (retry 403, retry when the wait equals the time left, no spacing, no deadline check in the limiter, no jitter floor, no in-flight deadline cap, one extra concurrency place), each in turn, then restored: every one made tests fail (1 to 14 failures each), the restored code passes all |
+| Service starts, `/health` answers 200 | NOT run (fastapi missing here). This build does not touch the service |
+| `py_compile` on all files under src and tests | RAN, OK |
+| Expected on the owner's machine | all checks pass; skipped = 32 (31 database tests + the smoke test); about 794 passed (597 + 197) |
+
+### What was NOT verified
+- Everything marked NOT run above: the locked toolchain run, the real pytest-asyncio run, the real structlog (only a recording replacement of the module logger is used by the retry tests, so the real log output format is untested), mypy on the whole project, the service start.
+- Real time: all tests use a virtual clock. Behavior under the real event loop (`SystemClock`, `asyncio.sleep`) is tested only by the small `test_fetch_clock.py` cases (zero time limit). On Windows the default Proactor loop is used by pytest-asyncio for these tests; nothing here opens a socket.
+- Cancelling an in-flight `CurlFetcher.fetch` at the deadline (`run_within` cancels it). That a cancelled curl_cffi request leaves the session usable is still UNVERIFIED (it was already unverified in build 13); the fake fetcher only proves the cancel arrives. If the real tests show trouble, the fix is to recreate the session after a cancelled fetch.
+- Nothing was run against a real site. The number of requests a real poll needs, and whether 2 s spacing is right for any source, are unknown.
+- Memory and CPU on the 512 MB host: not measured. The limiter keeps two numbers per source; `run_within` makes two small tasks per attempt.
+
+### Decisions and assumptions
+1. `tenacity` NOT used, and I did not open its docs, so I make no claim about what it can or cannot do. I wrote a small loop of my own because the rules here (one deadline shared with the rate limiter, a running attempt cancelled at the deadline, an exact Retry-After wait that is skipped when it does not fit, a limiter turn before every attempt, and tests on a virtual clock that also drives the limiter) are easiest to read and prove in one short, explicit loop. It stays a dependency, unused by this build.
+2. The deadline is enforced in three places: the limiter wait, the start of an attempt, and the running attempt (cancelled by `run_within`), so "one fetch never runs longer than `deadline_seconds`" holds even if the inner fetcher hangs. The inner `FetchConfig` timeout (default 20 s) is separate and unchanged.
+3. 429 reading: the prompt says to honor Retry-After on 429 AND never retry a blocked error. I read it as: 429 + Retry-After that fits the deadline is retried once per attempt slot; every other block goes up at once. A 429 without Retry-After is treated as a block (no guessing a wait).
+4. Equal jitter (half fixed, half random) rather than full jitter, so a retry never comes almost at once.
+5. Each retry, not only the first request, passes the rate limiter, so retries are spaced too.
+6. A refused (deadline) request reserves no spacing; a cancelled sleeper keeps its reservation.
+7. `max_concurrent`, `max_attempts` ranges are upper-bounded (10) and times at 600 s so a typo cannot turn the service impolite or stuck. `MIN_INTERVAL_SECONDS` must be more than 0 in settings (the `RateLimitPolicy` class itself accepts 0, used by tests).
+8. All three sources get identical proposed numbers; nothing known justifies a difference.
+9. 503 with Retry-After: still not carried by A06 (`SourceUnavailableError` has no such field), so a 503 uses the backoff schedule. Unchanged, noted since build 13.
+10. `SourceDeadlineError` lives in `domain/errors.py` like the other typed errors, as a subclass of `SourceTimeoutError`.
+
+### Open problems
+- `run_within` wraps each attempt in two small tasks. Fine for a few requests per second; part 2 should not add more wrapping around it.
+- The limiter and retry are not yet wired to the service or the settings in a running component (nothing builds a `RetryingFetcher` from `Settings` yet); that is the job of part 2's `ResilientFetcher` and the scheduler (A09).
+- A 429 that was retried and then succeeded is only visible in the logs; part 2 may want to count it as a block signal for the cool-down. I did not add a hook for it (not asked).
+
+### Questions that block part 2
+None. Two to answer when convenient, with my default if you do not answer: (1) Should a 429 that was retried after its Retry-After still count towards the cool-down in part 2? Default: not by itself; only a final 429 or 403 counts. (2) Is 20 s the right overall deadline, or should live polls get a shorter one? Default: keep 20 s until A09.
+
+### Owner steps for next build
+One step, in Command Prompt, in the project folder: extract `build_14.zip` over the project folder, then run:
+`uv sync --locked & uv run ruff check . & uv run ruff format --check . & uv run mypy . & uv run pytest`
+Expected: everything passes, 32 skipped. Then push to GitHub.
