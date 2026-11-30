@@ -13,6 +13,11 @@ Request file format, version 1 (JSON, UTF-8). Fields the sampler reads:
     interval_seconds  seconds between requests (default 60)
     duration_minutes  how long to keep polling (default 120)
 
+Optional field the sampler reads (`make-request` does not write it; add it by hand if needed):
+
+    impersonate       the curl_cffi impersonation target name. Missing: the sampler chooses the
+                      newest chrome target of the installed curl_cffi (see poll_fetch)
+
 Informational fields the sampler ignores: `captured_utc`, `har_entry`, `dropped_headers`.
 """
 

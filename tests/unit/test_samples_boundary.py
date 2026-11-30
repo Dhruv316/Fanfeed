@@ -48,8 +48,15 @@ def test_importing_the_service_does_not_import_the_tools() -> None:
     assert json.loads(result.stdout.strip().splitlines()[-1]) == []
 
 
-def test_there_is_no_poll_command_yet_and_commands_are_registered_in_one_place() -> None:
-    assert [command.name for command in COMMANDS] == ["inspect", "save", "make-request", "check"]
+def test_commands_are_registered_in_one_place_and_poll_needs_a_request_file() -> None:
+    # A05 asserted that `poll` did not exist yet. A05a adds it, so the list now ends with it.
+    assert [command.name for command in COMMANDS] == [
+        "inspect",
+        "save",
+        "make-request",
+        "check",
+        "poll",
+    ]
     with pytest.raises(SystemExit) as stopped:
         build_parser().parse_args(["poll"])
     assert stopped.value.code == 2

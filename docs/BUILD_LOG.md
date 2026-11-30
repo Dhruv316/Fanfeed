@@ -909,3 +909,249 @@ Run by the builder: the new tests under a homemade pytest stand-in (67 passed; 1
 
 ### Owner steps for next build
 Command Prompt, in the project folder: `uv run ruff check . & uv run ruff format --check . & uv run mypy . & uv run pytest`. Expected: all pass, 31 skipped. Then the one-step capture from build 10 still applies.
+
+
+## Build 11 (prompt label), prompt A05a: Sample helper tools part 2, the sampler (`poll`)
+
+NOTE ON NUMBERING: the prompt calls this BUILD 11 and asks for `build_11.zip`. The input zip was also named `build_11.zip` (its log ends with "Build 11, prompt A05-fix1"). The output keeps the name the prompt asks for, so it replaces the input file of the same name. Tell me if the numbering should differ.
+
+### Status
+BUILT, ONLY PARTLY PROVEN. Builder sandbox: I CAN run code (Python 3.12.3, bash, git 2.43). I have NO internet from the shell (DNS fails; `uv sync --locked` tries to download Python 3.13 and fails), NO Docker, no Python 3.13, and none of the project's libraries (no curl_cffi, pydantic, fastapi, pytest, ruff, mypy). So `uv sync --locked`, ruff, ruff format, mypy, the real pytest run, the service start and the real curl_cffi fetcher are NOT run. What did run: the new code and tests under a homemade pytest stand-in, and an end-to-end demo against a local server with a stdlib HTTP client in place of curl_cffi (real output below).
+
+### What changed
+New files in `src/fanfeed/tools/samples/`:
+- `poll_request.py`: reads and checks the request file (`load_request_file`, `PollRequest`, `RequestFileError`, limits `MIN_INTERVAL_SECONDS = 30`, `MAX_DURATION_MINUTES = 240`).
+- `poll_fetch.py`: `FetchRequest`, `FetchResponse`, `FetchError`; the impersonation-target logic (`installed_targets`, `newest_chrome`, `resolve_target`); the real fetcher `curl_fetch` (curl_cffi, redirects NOT followed); `location_host`.
+- `poll_cmd.py`: the `poll` command, the loop (`run_poll`), `PollDeps` (injectable clock, sleep, fetch, stop signal, target lister, file writer), the manifest, the notes block, console output.
+Tests (offline, temporary folders only): `tests/unit/test_samples_poll.py` (75 tests: loop against injected fakes, manifest, notes, request files, targets, `make-request` file, `check`), `tests/unit/test_samples_poll_server.py` (6 tests plus 1 real-curl_cffi test that skips when curl_cffi cannot list a chrome target; local stdlib HTTP server on 127.0.0.1 only). Made-up data: `tests/fixtures/tool_tests/HANDMADE_poll.request.json` (fake host `api.example.invalid`). No file was added under `tests/fixtures/flashscore`, `rubiscore` or `scores365`.
+`pyproject.toml` and `uv.lock`: NOT changed. No dependency added (stdlib plus curl_cffi, already locked).
+
+### Changes to A05 code (only what `poll` needs)
+1. `cli.py`: `poll_cmd` imported and `poll_cmd.COMMAND` added to `COMMANDS`; one docstring sentence updated.
+2. `request_cmd.py`: docstring only. It documents the new OPTIONAL request-file field `impersonate` (the sampler reads it; `make-request` does not write it). Version stays 1: files without the field stay valid. No behavior change.
+3. Earlier test changed (listed as required): `tests/unit/test_samples_boundary.py::test_there_is_no_poll_command_yet_and_commands_are_registered_in_one_place` asserted that `poll` did not exist. It is now `test_commands_are_registered_in_one_place_and_poll_needs_a_request_file`: same one-place registration check, the expected list now ends with `poll`, and `poll` without a file still exits with 2. Nothing else touched, no test deleted or weakened.
+
+### `poll` usage
+```
+uv run python -m fanfeed.tools.samples poll samples_inbox\flashscore_match.request.json --duration-min 150 --match-note "Team A v Team B, kickoff 15:00 UK"
+```
+Options: `--duration-min` (default: the request file, maximum 240), `--match-note`, `--fixtures-dir` (same as the other commands). Exit codes: 0 normal end or Ctrl+C; 1 refused start, or stopped by blocks, failures, a failing disk or a rejected target; 2 wrong arguments. There is no test-only option (a test checks the option list).
+
+### Real output of checks
+| Check | Result |
+|---|---|
+| 1. `uv sync --locked` | NOT run. Real output (last lines): `Caused by: failed to lookup address information: Name or service not known` (uv tried to download Python 3.13.14). Says nothing about the project. |
+| 2. `uv run ruff check .` | NOT run (same uv error) |
+| 3. `uv run ruff format --check .` | NOT run (same). I hand-formatted to the 100-column style and ran my own scans: no line over 100 characters, no trailing spaces, no unused import, no multi-line bracket that would fit on one line. This is NOT ruff; expect small format or lint findings possible. |
+| 4. `uv run mypy .` | NOT run (same). Typing was written for `strict`. curl_cffi is loaded with `importlib` and treated as `Any`, so its stubs cannot cause errors. Unverified. |
+| 5. `uv run pytest` | NOT run (real pytest). Under the stand-in (a ~100-line script in /tmp, NOT shipped, NOT real pytest) the 6 `tests/unit/test_samples_*.py` files give: **148 passed, 1 failed, 1 skipped**. The 1 failure is `test_importing_the_service_does_not_import_the_tools` (subprocess imports `fanfeed.api.app`; `ModuleNotFoundError: No module named 'fastapi'`; the same sandbox limit as build 10; the static version of that rule passes, and it covers the new files). The 1 skip is the real-curl_cffi test (no curl_cffi here). All other test files (settings, domain, api, db, docker) were NOT run: they need libraries missing here. They were not touched. Expected on the owner's machine: all earlier tests plus 82 new ones; integration tests still 31 skipped. |
+| 6. End-to-end demo | RAN (below), with the stdlib client instead of curl_cffi. |
+| 7. Fixtures untouched / service `/health` | Fixtures: RAN, `find tests/fixtures -type f` lists only the three `.gitkeep` files, `tool_tests/HANDMADE_small.har` and `tool_tests/HANDMADE_poll.request.json`. Service start and `/health` 200: NOT run (no fastapi). No service file was changed. |
+
+### End-to-end demo (check 6), real output
+Set-up: a throw-away stdlib HTTP server on 127.0.0.1:8765 started in the background (it answered a made-up JSON with CRLF and a non-ASCII name), a copy of the made-up HAR with entry 1 pointing at it, `make-request ... --interval-seconds 30 --duration-minutes 2`. The fixtures folder was a temporary one (`--fixtures-dir`), never the real one.
+How it was kept short WITHOUT a command-line override: the request file's interval is 30 s (the minimum the tool allows) and a small throw-away Python driver (not shipped) called `execute()` with `PollDeps` where the clock and sleep are the REAL ones, only the HTTP client is the stdlib stand-in (curl_cffi is not installed here), the target lister returns a made-up set (`chrome146`, `chrome99`), and the injected stop signal ends the run after 3 polls. So the waits were real (about 90 s). A real user has no such switch.
+Real CLI refusals (no driver):
+- no curl_cffi in the sandbox: `error: cannot choose an impersonation target: the installed curl_cffi did not list its targets (is it installed? run `uv sync --locked`). Add the field "impersonate" with a target name from the curl_cffi documentation to the request file.` (exit 1)
+- interval 10 in the file: `error: interval_seconds is 10, below the minimum of 30 seconds. The sampler never polls faster than once per 30 seconds.` (exit 1)
+Console output of the run:
+```
+Sampler: flashscore / live_list
+  Request:  GET http://127.0.0.1:8765/v1/matches?league=demo
+  Headers:  2 sent; removed from the file: none
+  Target:   chrome146 (chosen automatically: the newest chrome target of the installed curl_cffi)
+  Interval: 30 s   Duration: 2 min   Folder: /tmp/demo/fixtures/flashscore
+  Manifest: _poll_live_list_20261129-135034.jsonl
+  Match:    Albatross v Badger (made up), kickoff 15:00
+Before you leave it running:
+  - Keep this PC awake: plugged in, sleep turned off in the Windows power settings,
+    and keep this window open. A sleeping PC leaves a gap in the samples.
+  - While it runs, write down the REAL minute of every goal, card, substitution, half time
+    and full time (paper or a text file). The adapters are written from these transitions.
+  - Stop with Ctrl+C. The summary is written when it stops.
+
+13:50:34 UTC  #1  200  74 bytes  live_list_poll_20261129-135034.json
+13:51:04 UTC  #2  200  74 bytes  live_list_poll_20261129-135104.json
+13:51:34 UTC  #3  200  74 bytes  live_list_poll_20261129-135134.json
+
+Run finished: stopped by the stop signal
+  polls 3: ok 3, blocked 0, failed 0; files not written 0; gaps 0
+  first file: live_list_poll_20261129-135034.json
+  last file:  live_list_poll_20261129-135134.json
+  manifest:   _poll_live_list_20261129-135034.jsonl
+  notes:      one block added to _notes.md
+```
+Saved files: the three `live_list_poll_*.json` above (74 bytes each; `od -c` showed `\r\n` at the end and the two UTF-8 bytes of the name intact), `_poll_live_list_20261129-135034.jsonl`, `_notes.md`. The server log showed exactly 3 requests for `/v1/matches?league=demo` (plus my one `/ping` before the run). Manifest (5 lines): one `run_start`, three `poll` lines (`n`, `time_utc`, `http_status` 200, `bytes` 74, `file`, `outcome` ok, `next_wait_seconds` 30.0) and one `run_end` (`reason`, counts). Notes block appended after the skeleton: run start and end, stop reason, URL, the 2 headers used (`accept`, `x-demo-sign`), removed headers (0: none), impersonation target and how it was chosen, interval and planned duration, first and last file, `Polls: 3. ok: 3, blocked: 0, failed: 0. Files not written: 0`, `Gaps ...: 0: none`, manifest name, match note, the body note, and an empty line for the owner's real minutes.
+`check --fixtures-dir <temp>` afterwards: `real samples: 0   polled samples: 3   ... ignored files: 2`, the line `see sampler  7. Live match sampled about every minute (sampler, A05a)  [3]`, no unlabeled, no TODO, no rule violations, exit 0. The server was stopped (verified: no process, port closed) and all demo output was deleted.
+One thing the demo showed: the stop signal is only looked at at the top of the loop, so after the third poll the run waited its last 30 s sleep before stopping. Ctrl+C is not affected (it interrupts the sleep).
+
+### Official documentation: what I checked and what it said
+curl_cffi docs were read through search snippets (readthedocs "latest" and "stable" pages, quick start and impersonate targets). I could NOT open the pages themselves, and I could not tell which curl_cffi version the "latest" pages describe (they mention changes up to 0.15.0 and 0.16.1). The LOCKED version is 0.17.0 (build 10 log). So everything here is documentation, not a test on 0.17.0.
+- **Targets.** The targets page lists, for its version, Chrome (`chrome99` ... `chrome142`, `chrome145`, `chrome146`, `chrome133a`, android variants), Edge (`edge99`, `edge101`), Safari (`safari153` ... `safari260`, `safari2601`, iOS variants), Firefox (`firefox133` ... `firefox147`) and `tor145`. It says browser versions are added only when their fingerprints change and that for a missing version you can use your own headers with the previous one. It says that to always take the latest versions you can use the generic names `chrome`, `firefox`, `safari`, `chrome_android`, `safari_ios`, and that generally you should use the latest Chrome or Safari. The listed names appear in the docs but may or may not exist in 0.17.0, and the "latest" docs also describe `curl_cffi.get_fingerprint(...)` with names like `edge_146_macos_26`, a naming scheme that may belong to a newer line than 0.17.0.
+- **Impersonation and headers.** The quick start warns that with `impersonate=...` the matching default headers are added by default; you can override them by passing your own `headers=...`, or turn the defaults off with `default_headers=False`. gzip, brotli and zstd are decoded natively. Response headers are a case-insensitive dict.
+- **Redirects.** It says curl_cffi follows redirects automatically and `allow_redirects=False` turns that off. `poll` passes `allow_redirects=False`.
+- **What I did with it.** (a) No target is written in the code. The default is chosen at run time: the `chrome<number>` target with the highest number among the names the installed library lists through its `BrowserType` enum (that this enum exists and lists 0.17.0's targets is UNVERIFIED). (b) A target named in the request file (`impersonate`) is checked against that list; the docs' generic names are also accepted; an unknown name fails with a message (with close names) before any request. (c) If the library cannot list its targets: a named target is used and marked "NOT checked" in the notes, and when none is named the run is REFUSED with a message telling the owner to add the field (I did not fall back to a hard-coded `chrome`). (d) A client error that mentions "impersonat" stops the run at once (no 10 useless retries). (e) A05's header removals are applied again when the file is read, so a hand-edited file cannot send a cookie. The kept headers go to `headers=`; `default_headers` is left at its default, so the kept `accept`, `accept-language`, `origin`, `referer` etc. override the impersonation defaults, as A05 decided.
+
+### What was NOT verified
+- Everything marked NOT run: install, ruff, ruff format, mypy, real pytest, the earlier non-sample tests, the service start and `/health`, Docker.
+- **curl_cffi 0.17.0, all of it:** that `BrowserType` exists and lists targets (if not, the default target cannot be chosen and the owner must add `impersonate`); that the names in the docs exist in 0.17.0; the keyword names `headers`, `impersonate`, `timeout`, `allow_redirects` on `curl_cffi.requests.get` (only `headers`, `impersonate` and `allow_redirects` appear in the snippets I saw; `timeout` is from memory); `response.status_code`, `.content`, `.headers.get`; that `.content` is the body after content-encoding decoding (docs say gzip/brotli/zstd are decoded natively); how duplicate or differently-cased header names merge with the impersonation defaults; header ORDER on the wire; how a timeout, DNS or connection error is raised (the fetcher classifies by exception name and message text, which is a guess); that an http (not https) localhost URL works with impersonation. The one real-library test (`test_the_real_curl_cffi_fetcher_returns_the_bytes_and_does_not_follow_redirects`) covers body bytes, the content type and "302 is returned, not followed" against the local server, and was SKIPPED here. If it fails on the owner's machine, that is real information about 0.17.0, not a reason to weaken it.
+- Real-site behavior: nothing was fetched from any real site. Which statuses a real site sends when it blocks (403, 429 and CAPTCHA words are only the rule set from the prompt) and whether real answers contain the CAPTCHA words by accident are unknown.
+- Windows: `time.sleep` being interrupted by Ctrl+C on Windows, the console encoding, the 200-character path check, PowerShell commands. Not run on Windows.
+- The notes and the guide were never read by the owner; the wording of "Windows power settings" is generic on purpose.
+
+### Decisions and assumptions
+1. **Names.** `<what>_poll_<YYYYMMDD-HHMMSS>[-<n>].<json|html|txt>`, UTC, the time the answer was received (taken from the injected clock after the fetch returns). The prompt writes `<YYYYMMDD-HHMMSS-UTC>`; as in A05 (and docs/06's own example) there is no literal "UTC" in the name, because `check` and `SAMPLE_NAME_RE` do not allow it. Unique names: if the name exists (earlier run, same second), `-2`, `-3` ... is added after the time (the same tie-break as `save`), created with exclusive create (`xb`), so a file is never overwritten; unlike `save` identical content is NOT skipped, every poll gets its own file. 99 names per second at most, then that poll's file is "not written" and recorded.
+2. **Extension.** From the response content type (json, html, other text); unknown, empty, `application/octet-stream` or binary types are saved as `.txt` (every response is saved; the bytes are not altered). The manifest records status and bytes, so a binary `.txt` can be spotted.
+3. **What is saved.** EVERY response that arrived: 2xx, blocks, 3xx, 4xx and 5xx. A poll with no response (timeout, connection error) has no file; the manifest line has the error text (never the URL).
+4. **Classification.** blocked = 403, 429, or a CAPTCHA-looking body (markers: captcha, turnstile, challenge-platform, "verify you are human", "are you a robot", "unusual traffic", "just a moment..."; searched in the first 64 KB of an html or text body, or of any body up to 20 KB, lower-cased; a false positive stops the run after 3, which is the safe mistake). ok = 2xx without those. failed = everything else (3xx, other 4xx, 5xx, timeouts, connection errors).
+5. **Back-off.** After the n-th block in a row the next wait is interval x 2^n (120 s, then 240 s for a 60 s interval), or the server's numeric `Retry-After` if that is longer, capped at 3600 s, and never shorter than the interval. The third block in a row stops the run (exit 1, message names D12 and the setup chat). Any non-blocked answer resets the block count. Failures (non-block) wait the normal interval and stop the run at 10 in a row; only an ok poll resets that count.
+6. **Never faster.** The next poll is due `wait` seconds after THIS poll started; the sleep is the time left, at most `wait`. If a poll took longer than `wait` there is no sleep, but never an extra poll to catch up, so two polls are always at least the planned wait apart (tested with answers that take 25 s and 45 s at a 30 s interval). There is no wait before the first poll. The interval minimum (30 s) is checked when the request file is read and cannot be overridden.
+7. **Redirects.** Not followed (`allow_redirects=False`). A 3xx answer is saved as received, counted as a failed poll, the manifest records only the host of the `Location` (a path or query might hold a secret), and the console says "redirect to <host> not followed". Only the one URL is ever requested.
+8. **Gap detection.** A gap is recorded when the time between the START of two consecutive polls is more than twice the PLANNED wait before that poll (so the deliberate 4x back-off is not reported as a gap, but a PC sleep is). The manifest gets a `gap` line (time, previous poll, seconds, expected wait), the console a WARNING, the notes block the count and times. After a gap the next poll happens at once and the rhythm continues normally.
+9. **Duration.** Polling stops when the next poll would be due at or after the planned end, so a 3-minute run at 60 s makes 3 polls, a 240-minute run 240. The request file's duration is only checked for being a whole number of at least 1; the effective duration (file or `--duration-min`) must be 1 to 240.
+10. **Write failures.** A failed file write is recorded (`write_error` in the manifest, console "FILE NOT WRITTEN"), counted in the notes, and the run continues; a half-written file is removed again. 5 failed writes in a row stop the run (exit 1). A failing manifest write prints one warning and the run continues.
+11. **Notes block.** One block per run appended to `_notes.md` (created from A05's skeleton if missing; existing text, including CRLF and a missing final newline, is never touched; tested). Heading `## Poll run <start stamp> (<what>)`. Contents: start, end, stop reason, URL (secret-looking query values and `user:pw@` withheld by A05's `mask_url`), headers used (suspicious names withheld), removed header NAMES only, target and how chosen, interval, planned duration, first and last file, counts, gaps, manifest name, match note, the body note, and an empty line for the owner's real minutes. The block is written on every end (duration, Ctrl+C, stop signal, blocks, failures, unexpected error). `check` finds no secret-like text in it (tested).
+12. **Match note.** Whitespace is collapsed to one line, at most 300 characters, and refused if A05's secret scan finds a cookie, token or password pattern in it.
+13. **Manifest.** `_poll_<what>_<start stamp>[-<n>].jsonl`, UTF-8, LF, one JSON object per line, appended and closed per line (survives a crash). Lines: `run_start`, one `poll` per poll, `gap` markers, `run_end`. The prompt asked for "one line per poll ... and gap markers"; `run_start` and `run_end` are my addition and are marked by `type`.
+14. **Loop style.** A plain synchronous loop (no asyncio): simple, reliable and interruptible on Windows. The real sleep is `time.sleep`; the real stop signal is Ctrl+C (`KeyboardInterrupt`); the injectable stop signal exists for tests and defaults to "never".
+15. **Injection.** `PollDeps` holds clock, sleep, fetch, stop signal, target lister and file writer. `real_dependencies()` builds the real ones; `execute(args, deps)` is the command body; the command line only knows `real_dependencies()`.
+16. **Memory.** A response body lives only inside one poll; it is written and dropped. Nothing is accumulated except counters and the gap list. A very large body would still be held once in memory while it is written.
+17. **Request timeout** 20 s per request (constant), always below the 30 s minimum interval.
+18. **Package boundary.** curl_cffi is never imported at module level (a test checks the poll modules import only the standard library and `fanfeed`), so importing the tools never needs it, and the service still never imports the tools.
+19. **`impersonate` field.** Optional, hand-added, documented in `request_cmd`'s docstring; `make-request` is unchanged and does not write it.
+
+### Doc edits (listed edits only)
+- `docs/06_SAMPLE_COLLECTION_GUIDE.md`, Tools section only: heading now "built in A05 and A05a"; first sentence mentions the sampler; the sentence saying the sampler comes in A05a was replaced by one pointing to the new sub-section; new sub-section "The sampler (`poll`), for item 7" with the exact PowerShell commands (make the request file, start before kickoff, `--duration-min`, `--match-note`, stop with Ctrl+C, `check`), what to write down while it runs, file names, rules, gaps, redirects and the bytes note.
+- `README.md`, "Sample tools" section only: intro sentence updated (it said `poll` comes in the next step); new "4. The sampler (`poll`)" with usage, options, rules, the target note and a worked example against the made-up request file (fake host `api.example.invalid`, runs about a minute, every poll fails with a connection error, nothing real is contacted).
+- No other foundation file and not `CLAUDE.md`. Not edited although stale: `docs/10_OWNER_ONLY_STEPS.md` rule 3 still says the sampler belongs to A05; `docs/07` A05a row is as the plan wants it.
+
+### Open problems
+- Everything marked NOT run (the next owner run is the first time ruff, ruff format, mypy and real pytest see this code; ruff format findings are likely small).
+- The default impersonation target depends on curl_cffi 0.17.0 listing its targets (`BrowserType`). If it does not, `poll` refuses to start until `impersonate` is added to the request file; fix would be a small A05a-fix1 once the owner shows what the library offers.
+- The block rules and the CAPTCHA word list are generic; real sites may need other rules (to be learned from the first live run).
+
+### Questions that block A06
+None. Useful to know before A06: the fetch client in A06 can reuse `poll_fetch.resolve_target` and the lessons about `headers` and `impersonate`, but only once the first run on a real machine has shown how curl_cffi 0.17.0 behaves.
+
+### Owner steps for next build
+None for this build. The sampler will be used at P0 on a real live match, guided by the setup chat after the HAR listings have been reviewed.
+
+(For the record, not a required step: the builder could not run the project checks. If you want them, run in PowerShell in the project folder:
+`uv sync --locked; uv run ruff check .; uv run ruff format --check .; uv run mypy .; uv run pytest`
+`uv run python -m fanfeed.tools.samples poll --help`
+`uv run python -m fanfeed.tools.samples check`
+Expected: all pass; the skipped count is 31 integration tests; the real-curl_cffi test runs instead of skipping.)
+
+
+## Build 11 (prompt label), A05a fix 1: three test findings from the owner's run
+
+### OWNER-RUN results of the A05a build (Windows, Python 3.13.18, CMD)
+- `uv sync --locked`: passed. `ruff check`: 1 error, UP012 in `tests/unit/test_samples_poll.py` (a `.encode()` on a literal). `ruff format --check`: `test_samples_poll_server.py` wanted three test signatures on one line. `mypy`: 1 error, `poll_cmd` does not explicitly export `curl_fetch` (`tests/unit/test_samples_poll.py`, line 1050).
+- `pytest`: 420 passed, 31 skipped (the integration tests). The real curl_cffi test (`test_the_real_curl_cffi_fetcher_returns_the_bytes_and_does_not_follow_redirects`) RAN and passed, so on curl_cffi 0.17.0: `BrowserType` lists a chrome target, `curl_fetch` returns the exact body bytes and the content type, and a 302 is returned and not followed. Header merging, header order and error classification stay unverified.
+
+### What changed (tests only, no tool behavior)
+- `test_samples_poll.py`: the notes bytes are a bytes literal; the real-dependencies test imports `curl_fetch` from `poll_fetch` instead of reading it through `poll_cmd`.
+- `test_samples_poll_server.py`: three signatures reformatted as ruff asked (two others stay on several lines, they do not fit on one).
+- Builder checks: the 81 poll tests pass under the stand-in. ruff, mypy and real pytest NOT run by the builder.
+
+### Owner steps for next build
+None.
+
+
+## Build 13, prompt A06: Shared fetch client (core)
+
+### Status
+BUILT, ONLY PARTLY PROVEN. Builder sandbox: I could run code (Python 3.12.3), I had NO internet from the shell, and curl_cffi, pydantic, structlog, pytest, ruff and mypy were NOT installed. I could read the official curl_cffi docs through the search and fetch tools. So `uv sync --locked`, ruff, ruff format, mypy, the real pytest run and the service start are NOT run, and nothing was run against the real curl_cffi.
+
+### What changed
+- New package `src/fanfeed/sources/fetch/` (shared, not inside a source folder): `models.py` (`FetchRequest`, `RawResponse`, header allowlist), `request_headers.py` (`clean_request_headers`, `ForbiddenHeaderError`), `impersonation.py` (`pick_impersonation_target`, `installed_impersonation_names`, `ImpersonationError`), `config.py` (`FetchConfig`), `protocol.py` (`Fetcher`), `urls.py` (log-safe URL parts, redirect target, same-host rule), `status_mapping.py` (status to typed error, `parse_retry_after`), `transport_errors.py` (sorts library exceptions), `curl_fetcher.py` (`CurlFetcher`), `__init__.py`.
+- Settings (`config/settings.py`, `.env.example`): `FANFEED_FETCH_TIMEOUT_SECONDS` (20, >0 to 120), `FANFEED_FETCH_CONNECT_TIMEOUT_SECONDS` (5, must not exceed the total), `FANFEED_FETCH_MAX_RESPONSE_BYTES` (8 MB, 1024 to 64 MB), `FANFEED_FETCH_MAX_REDIRECTS` (3, 0 to 10), `FANFEED_FETCH_IMPERSONATE` (optional name). `load_settings` now also handles an error that belongs to no single field (the connect-above-total rule).
+- Domain errors (`domain/errors.py`, `domain/__init__.py`): two NEW classes, `SourceUnavailableError(source, message, retryable=True, status=None)` and `SourceHttpStatusError(source, message, status)`. ONE DEVIATION to decide: to carry Retry-After, `SourceBlockedError` got two OPTIONAL fields (`status`, `retry_after_seconds`, both default None). The old two-argument form, message, `__str__` and pickling work as before (all old tests unchanged). Strictly "unchanged" would have needed a third new class; say so if you prefer that.
+- Tests: `tests/unit/test_fetch_pure.py`, `test_fetch_fake_session.py`, `test_fetch_local_server.py` (real curl_cffi, skipped with a reason when no chrome target is listed), `test_fetch_settings_and_errors.py`; `tests/integration/test_fetch_smoke.py` (opt-in). `tests/integration/conftest.py`: its "skip everything without TEST_DATABASE_URL" hook now exempts the smoke file (otherwise the smoke test could never run). Expected skipped count on the owner's machine: 31 + 1 (smoke) = 32.
+- Docs: `07_ROADMAP_AND_BUILD_PLAN.md` (A06 row rewritten, A06a and A06b added, inserted-step lists updated, A06b added to Needs of A07, A10, A13, A15, A17), `08_DECISIONS_LOG.md` (D20). Nothing else, CLAUDE.md untouched.
+- No new dependency; `pyproject.toml` and `uv.lock` unchanged. No change to the sample tools.
+
+### Behavior in short
+2xx is success; 204 gives an empty body (not read). Timeout (overall deadline, redirects and body included, or a library timeout) is `SourceTimeoutError`. Connect, DNS, TLS failures and 5xx are `SourceUnavailableError` (retryable). 403 and 429 are `SourceBlockedError` (with Retry-After seconds when usable). 404, other 4xx, 3xx not followed are `SourceHttpStatusError`. Redirects (301, 302, 303, 307, 308) are followed by the client itself (`allow_redirects=False` to the library), same host only, no https to http, at most the configured number; anything else is `SourceHttpStatusError`. A body over the limit is `SourceFormatError`: a declared length is checked first (only when there is no content encoding), then the streamed bytes are counted and the chunk that crosses the limit is never stored (the final join briefly doubles the memory, at most 2 x 8 MB). Errors never hold headers, cookies, body or the URL. Logs (`fetch`, `fetch_failed`) hold source, host, path, query KEYS, status, elapsed ms, bytes. `RawResponse` and `FetchRequest` hide url, headers and body in `repr`. Only content-type, retry-after, etag and last-modified are kept from the response. One session per fetcher, created at first use, `max_clients=2`, closed by `aclose()` or `async with`. No rate limit, retry, block-page detection (A06a).
+
+### Official documentation: what I checked and what it said
+Read: curl-cffi.readthedocs.io `stable/api.html` (opened in full) and search snippets of its source pages; Python's asyncio platform page. The "stable" page is not proven to describe 0.17.0 (locked), so every item is "documented for the stable docs", not tested on 0.17.0.
+- **Async session.** `curl_cffi.requests.AsyncSession(*, loop=None, async_curl=None, max_clients=10, curl_share=None, **session params)`; `async request(method, url, ...)`; usable with `async with`; "it is not required to use `with`".
+- **Timeouts.** `timeout: float | tuple[float, float] | None`, described only as "how many seconds to wait before giving up". The docs do NOT say what the two tuple numbers mean. I pass `(connect, total)` and ALSO enforce the total with `asyncio.timeout`, so the total does not depend on the tuple's meaning. UNVERIFIED: the tuple meaning.
+- **Redirects.** `allow_redirects` (bool, `CurlFollow` or "safe"), `max_redirects` (default 30, -1 unlimited). I follow redirects myself with `allow_redirects=False`, to check the host at every hop.
+- **Large responses.** `stream=True` on the request returns the response before the body; `await response.aiter_content(chunk_size=None)` yields chunks; `await response.aclose()` "close the streaming connection, only valid in stream mode". Also `max_recv_speed` (not used). UNVERIFIED: that aborting by `aclose()` stops the download at once, and what the library holds in memory while streaming.
+- **Cookies.** The session reuses cookies and connections; `discard_cookies` request flag exists (not used); `Response.cookies`. The client never reads them. UNVERIFIED: the exact cookie jar rules.
+- **Closing.** `await AsyncSession.close()`. `Response.headers` is a case-insensitive multi-dict whose `get` joins repeated headers with commas.
+- **Errors.** `curl_cffi.requests.exceptions`: `RequestException` (has `code`), `Timeout`, `ConnectionError`, `DNSError`, `SSLError`, `CertificateVerifyError`, `TooManyRedirects`, `ImpersonateError`, `SessionClosed`; `ConnectTimeout` and `ReadTimeout` are marked "not used". My sorter works on class names, the module name (`curl_cffi...`) and curl code 28; which class a real timeout raises in 0.17.0 is UNVERIFIED (the real-library tests will show).
+- **Windows event loop.** The source of `curl_cffi.aio` (older versions seen in snippets) says: on Windows with a ProactorEventLoop it registers an extra selector thread and warns, and the warning tells you to use the selector loop. Python's docs: ProactorEventLoop has no `add_reader`. So: the service already runs on `SelectorEventLoop` on Windows (`api/server.py` `loop_factory`, A04) and the tests and smoke test use `asyncio.run(..., loop_factory=asyncio.SelectorEventLoop)`. No guard code was added. UNVERIFIED: that 0.17.0 behaves the same.
+- **Impersonation names.** Unchanged from build 12: the list comes from `BrowserType` at run time; that enum was seen working on the owner's machine (A05a fix 1).
+
+### Real output of checks
+| Check | Result |
+|---|---|
+| `uv sync --locked` | NOT run (no internet) |
+| `uv run ruff check .` | NOT run (ruff not installed). I wrote for the rules in pyproject and scanned my files for lines over 100 columns, trailing spaces and def/call signatures ruff format would join: none left |
+| `uv run ruff format --check .` | NOT run. Expect small findings, as in earlier builds |
+| `uv run mypy .` | NOT run. Typed for `strict`; curl_cffi is loaded with `importlib` (untyped) |
+| `uv run pytest` | NOT run (real pytest) |
+| New tests under a homemade stand-in (a throw-away script in /tmp, not shipped, NOT real pytest; structlog stubbed; `fanfeed.domain` loaded without its pydantic models) | `test_fetch_pure.py` 69 passed; `test_fetch_fake_session.py` 59 passed; `test_fetch_local_server.py` 20 passed against a 60-line asyncio-streams STAND-IN for curl_cffi (NOT curl_cffi); the error half of `test_fetch_settings_and_errors.py` 7 passed; old `test_domain_errors.py` 22 passed. Skipped: 0. NOT run at all: the settings half of `test_fetch_settings_and_errors.py` (needs pydantic) |
+| Service starts and `/health` answers 200 | NOT run |
+| Smoke test | NOT run (needs the owner's request file and internet) |
+
+### What was NOT verified
+Everything NOT run above. The pydantic settings code (field constraints, the after-validator, the changed `load_settings` error path) was only read, never executed. The real curl_cffi 0.17.0: the tuple timeout, `stream=True` plus `aiter_content`/`aclose`, `max_clients`, exception classes, header merging with impersonation, that cancelling mid-transfer leaves the session usable (a failed fetch keeps the session; if the real tests show trouble, the fix is to recreate the session after a timeout). Real sites: nothing was fetched.
+
+### Decisions and assumptions
+1. Redirects are followed by the client, not curl, to keep the same-host rule at every hop. The redirect count is per fetch; the deadline covers all hops.
+2. `RawResponse.url` is the final URL; extra field `redirects`. Response header allowlist: content-type, retry-after, etag, last-modified.
+3. Oversized body is `SourceFormatError` (a surprise in the answer), not a new class (two-class limit).
+4. `FetchConfig` is a plain frozen dataclass built from `Settings` (`from_settings`); the fetcher is not wired into the service yet.
+5. A cookie, set-cookie or authorization header raises `ForbiddenHeaderError` (a ValueError, name only) before any network use.
+6. https to http redirects are refused (my addition, safer).
+7. Error text never includes the library's message (it can hold the URL); only the exception class name.
+
+### Open problems
+- The deviation on `SourceBlockedError` (see above).
+- A06a will need: 503 with Retry-After is not carried today (only 403/429).
+
+### Questions that block A06a
+None.
+
+### Owner steps for next build
+One step, in cmd, in the project folder:
+1. Extract `build_13.zip` over the project folder, then run:
+`uv sync --locked & uv run ruff check . & uv run ruff format --check . & uv run mypy . & uv run pytest`
+Optional smoke test (one real request, uses your request file), two separate lines, then clear it:
+`set FANFEED_SMOKE_REQUEST_FILE=samples_inbox\rubiscore_onair.request.json`
+`uv run pytest tests\integration -k smoke -v`
+`set FANFEED_SMOKE_REQUEST_FILE=`
+Then push to GitHub. Expected: all checks pass; skipped = 32 (31 database integration tests + the smoke test when the variable is not set).
+
+
+## Build 14, prompt A06-fix1: two tiny check failures
+
+### OWNER-RUN results of build 13 (Windows, Python 3.13.18)
+- `uv sync --locked`: OK.
+- `ruff check`: passed.
+- `ruff format --check`: FAILED on one file, `src/fanfeed/sources/fetch/transport_errors.py`: the docstring of `classify_transport_error` needs a space between the opening triple quotes and the first quote character.
+- `mypy`: FAILED with 1 error: `tests/unit/test_fetch_pure.py:290: Unused "type: ignore" comment [unused-ignore]`.
+- `pytest`: 597 passed, 32 skipped (31 database tests plus the opt-in smoke test), 0 failed.
+
+### What changed (formatting and typing only, no behavior)
+- `transport_errors.py`: first docstring line is now `""" "timeout", "unreachable" (connect, ...`.
+- `tests/unit/test_fetch_pure.py` line 290: removed the unused `# type: ignore[arg-type]` from `FetchConfig(**bad)` (mypy had shown the line already type-checks). The test is unchanged.
+- This entry. Nothing else.
+
+### Checks in this build
+- RAN: `py_compile` on the two changed Python files; file-by-file comparison with build 13 (only the three intended files differ).
+- NOT run: `uv sync --locked`, ruff check, ruff format --check, mypy, pytest (no internet, tools not installed here).
+
+A06 passes all checks once the owner confirms these two fixes.
+
+### Questions that block A06a
+None.
+
+### Owner steps for next build
+One step, in Command Prompt, in the project folder: extract `build_14.zip` over the project, then run:
+`uv sync --locked & uv run ruff check . & uv run ruff format --check . & uv run mypy . & uv run pytest`
+Expected: everything passes, 32 skipped. Then push to GitHub.

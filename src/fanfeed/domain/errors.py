@@ -27,7 +27,62 @@ class SourceTimeoutError(SourceError):
 
 
 class SourceBlockedError(SourceError):
-    """The source blocked the request: HTTP 403, HTTP 429 or a CAPTCHA page."""
+    """The source blocked the request: HTTP 403, HTTP 429 or a CAPTCHA page.
+
+    `status` is the HTTP status when there was one. `retry_after_seconds` is the wait the source
+    asked for in its Retry-After header, when it sent a usable one. Both are optional, so the
+    two-argument form `SourceBlockedError(source, message)` keeps working (added in A06).
+    """
+
+    def __init__(
+        self,
+        source: Source,
+        message: str,
+        status: int | None = None,
+        retry_after_seconds: float | None = None,
+    ) -> None:
+        super().__init__(source, message)
+        if retry_after_seconds is not None and retry_after_seconds < 0:
+            raise ValueError("retry_after_seconds cannot be negative")
+        # Passing every value keeps the error picklable and copyable.
+        self.args = (source, message, status, retry_after_seconds)
+        self.status = status
+        self.retry_after_seconds = retry_after_seconds
+
+
+class SourceUnavailableError(SourceError):
+    """The source could not be reached or answered with a server error (connect, DNS, TLS, 5xx).
+
+    `retryable` tells the caller whether trying again later can help. `status` is the HTTP status
+    when the source answered, None when there was no answer.
+    """
+
+    def __init__(
+        self,
+        source: Source,
+        message: str,
+        retryable: bool = True,
+        status: int | None = None,
+    ) -> None:
+        super().__init__(source, message)
+        # Passing every value keeps the error picklable and copyable.
+        self.args = (source, message, retryable, status)
+        self.retryable = retryable
+        self.status = status
+
+
+class SourceHttpStatusError(SourceError):
+    """The source answered with an HTTP status that is not a success and not a block.
+
+    Examples: 404, another 4xx, a redirect that was not followed or not allowed. `status` is the
+    HTTP status code.
+    """
+
+    def __init__(self, source: Source, message: str, status: int) -> None:
+        super().__init__(source, message)
+        # Passing every value keeps the error picklable and copyable.
+        self.args = (source, message, status)
+        self.status = status
 
 
 class SourceFormatError(SourceError):

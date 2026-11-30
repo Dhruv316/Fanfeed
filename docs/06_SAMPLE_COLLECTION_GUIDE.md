@@ -39,8 +39,8 @@ Next to each source's samples, add `_notes.md` with:
 - Do not save personal data, cookies or login tokens.
 - The owner reads the site's terms and robots rules before launch. Note anything relevant in `_notes.md`.
 
-## Tools (built in A05; they do the sorting for you)
-The tools turn a Chrome HAR export into correctly named sample files plus a `_notes.md`. The manual method above stays as the fallback. Windows PowerShell, in the project folder (details in README.md, "Sample tools"):
+## Tools (built in A05 and A05a; they do the sorting and the polling for you)
+The tools turn a Chrome HAR export into correctly named sample files plus a `_notes.md`, and the sampler (`poll`) saves a live match about every minute. The manual method above stays as the fallback. Windows PowerShell, in the project folder (details in README.md, "Sample tools"):
 ```powershell
 # 1. Save the HAR from Chrome into samples_inbox\ (git ignores that folder)
 uv run python -m fanfeed.tools.samples inspect samples_inbox\flashscore.har --out samples_inbox\flashscore_listing.txt
@@ -50,8 +50,27 @@ uv run python -m fanfeed.tools.samples make-request samples_inbox\flashscore.har
 uv run python -m fanfeed.tools.samples check
 ```
 - Labels come from a fixed list (`--what`, `--state`; see `--help`). Not given means `unlabeled` and a TODO in the notes. Two different bodies saved in the same second get `-2`, `-3` after the time.
-- The sampler (`poll`, item 7 above) comes in step A05a. It reads the request file from `make-request`.
+- The sampler (`poll`, item 7 above) reads the request file from `make-request`. See "The sampler" below.
 - A HAR may already have decoded a body, so DevTools "Copy response" stays the byte-exact fallback.
+
+### The sampler (`poll`), for item 7
+It polls ONE request about once a minute and saves every response, so you only start it and leave it running. Your own use only, never part of the live service. Windows PowerShell, in the project folder:
+```powershell
+# 1. Before the match: make the request file from the HAR entry that carries the live data (one-time).
+uv run python -m fanfeed.tools.samples make-request samples_inbox\flashscore.har --pick 3 --source flashscore --what match_detail --out samples_inbox\flashscore_match.request.json
+# 2. About 10 minutes before kickoff: keep the PC awake (plugged in, sleep off), then start it.
+#    --duration-min is optional (default: the request file, maximum 240). --match-note goes into the notes.
+uv run python -m fanfeed.tools.samples poll samples_inbox\flashscore_match.request.json --duration-min 150 --match-note "Team A v Team B, kickoff 15:00 UK"
+# 3. Stop early with Ctrl+C in that window. The summary and the notes block are written either way.
+# 4. Afterwards: the polled files are listed apart.
+uv run python -m fanfeed.tools.samples check
+```
+- While it runs, write down the REAL minute of every goal, card, substitution, half time and full time (paper or a text file). The adapters are written from the transitions, so these minutes are what the samples are checked against. After the run, add them to the last line of the block in `_notes.md`.
+- Files are `<what>_poll_<YYYYMMDD-HHMMSS>.<json|html|txt>` in `tests/fixtures/<source>/` (the time is UTC, when the answer arrived; `-2`, `-3` is added if that name is taken). Next to them: `_poll_<what>_<start time>.jsonl` (one line per poll: time, status, bytes, file or error, gap markers) and one appended block in `_notes.md` per run.
+- Never faster than once per 30 seconds. On 403, 429 or a CAPTCHA page the answer is saved, the sampler waits longer and stops after 3 in a row. After 10 failed polls in a row it stops too. It never tries to get around a block. If that happens, tell the setup chat.
+- A gap warning (more than twice the planned wait since the previous poll) means the PC slept or the network was down. Note it; it is also in the manifest.
+- Redirects are not followed. A redirect answer is saved and counted as a failed poll.
+- The bytes are written exactly as received, after curl_cffi's normal decoding of the transfer encoding.
 
 ## When P0 is "done"
 Each source has the samples above in the right folder with a `_notes.md`, and the owner has told the prompt generator which items could not be found.

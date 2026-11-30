@@ -92,9 +92,9 @@ docker stop fanfeed-pg; docker rm fanfeed-pg
 
 ## Sample tools (Windows PowerShell)
 
-Owner-side helpers that turn Chrome captures (HAR files) into the sample files the adapters need.
-They are not part of the live service. Run everything from the project folder. The sampler that
-polls a request during a match (`poll`) comes in the next step (A05a).
+Owner-side helpers that turn Chrome captures (HAR files) into the sample files the adapters need,
+and a sampler (`poll`) that saves a live match about every minute. They are not part of the live
+service. Run everything from the project folder.
 
 ### 1. Export a HAR from Chrome (one per source)
 
@@ -146,6 +146,44 @@ Remove-Item -Recurse -Force $demo
 
 The second `save` reports "skipped" for both entries. The hosts in the made-up HAR end in
 `.invalid` and its data is invented.
+
+### 4. The sampler (`poll`)
+
+`poll` reads a request file from `make-request` and polls its ONE URL about once a minute with
+curl_cffi browser impersonation, saving every response exactly as received (after curl_cffi's
+normal decoding of the transfer encoding) into `tests\fixtures\<source>\`:
+
+```powershell
+uv run python -m fanfeed.tools.samples poll samples_inbox\flashscore_match.request.json --duration-min 150 --match-note "Team A v Team B, kickoff 15:00 UK"
+```
+
+- Files: `<what>_poll_<YYYYMMDD-HHMMSS>.<json|html|txt>` (UTC time the answer arrived; `-2`, `-3`
+  if the name is taken, never overwritten). Next to them `_poll_<what>_<start>.jsonl` (one line
+  per poll, with gap markers) and one appended block per run in `_notes.md`.
+- The interval comes from the request file (default 60 s) and can never be below 30 s.
+  `--duration-min` defaults to the file's value and is at most 240.
+- Never bypasses blocks: a 403, 429 or CAPTCHA-looking page is saved, the next poll waits longer
+  (2x, then 4x the interval) and the run stops at the third block in a row. Timeouts and other
+  errors are retried on the next tick; 10 failures in a row stop the run. Redirects are not
+  followed (the answer is saved and counted as failed).
+- Start it before kickoff, keep the PC awake, write down the real minute of every goal, card,
+  substitution, half time and full time, stop with Ctrl+C (the summary is written either way).
+- The impersonation target: if the request file has no `"impersonate"` field, `poll` takes the
+  newest `chrome<number>` target that the installed curl_cffi lists. If curl_cffi cannot list
+  its targets, add `"impersonate": "<a target name from the curl_cffi docs>"` to the file.
+
+Worked example with the made-up request file. Its host is `api.example.invalid`, which never
+resolves, so every poll fails with a connection error and nothing real is contacted. It runs for
+about a minute and shows the console output, the manifest and the notes block:
+
+```powershell
+$demo = Join-Path $env:TEMP "fanfeed_poll_demo"; New-Item -ItemType Directory -Force "$demo\flashscore" | Out-Null
+uv run python -m fanfeed.tools.samples poll tests\fixtures\tool_tests\HANDMADE_poll.request.json --fixtures-dir $demo --match-note "made-up demo"
+Get-ChildItem $demo\flashscore
+Get-Content $demo\flashscore\_poll_*.jsonl
+uv run python -m fanfeed.tools.samples check --fixtures-dir $demo
+Remove-Item -Recurse -Force $demo
+```
 
 ## Deployment files
 

@@ -1,13 +1,13 @@
 """Command line for `python -m fanfeed.tools.samples`.
 
-A new command (the sampler's `poll` in A05a) is one module that exposes a `Command` plus one
-entry in `COMMANDS`. Nothing else here changes.
+A new command (like the sampler's `poll`, added in A05a) is one module that exposes a `Command`
+plus one entry in `COMMANDS`. Nothing else here changes.
 """
 
 import argparse
 from collections.abc import Sequence
 
-from fanfeed.tools.samples import check_cmd, inspect_cmd, request_cmd, save_cmd
+from fanfeed.tools.samples import check_cmd, inspect_cmd, poll_cmd, request_cmd, save_cmd
 from fanfeed.tools.samples.command import Command
 from fanfeed.tools.samples.console import make_console_safe
 
@@ -16,6 +16,7 @@ COMMANDS: tuple[Command, ...] = (
     save_cmd.COMMAND,
     request_cmd.COMMAND,
     check_cmd.COMMAND,
+    poll_cmd.COMMAND,
 )
 
 

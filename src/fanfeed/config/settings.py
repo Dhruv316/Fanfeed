@@ -2,10 +2,18 @@
 
 import os
 from collections.abc import Mapping
-from typing import Literal
+from typing import Literal, Self
 from urllib.parse import urlsplit
 
-from pydantic import BaseModel, ConfigDict, Field, SecretStr, ValidationError, field_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    SecretStr,
+    ValidationError,
+    field_validator,
+    model_validator,
+)
 
 ENV_PREFIX = "FANFEED_"
 
@@ -31,6 +39,18 @@ DEFAULT_DB_CONNECT_TIMEOUT_SECONDS = 5
 MIN_DB_CONNECT_TIMEOUT_SECONDS = 1
 MAX_DB_CONNECT_TIMEOUT_SECONDS = 30
 DATABASE_URL_SCHEMES = frozenset({"postgresql", "postgres"})
+
+# Shared fetch client (A06). Total timeout covers the whole fetch, redirects included. The
+# 8 MB size cap is the default from the A06 prompt: the host has 512 MB RAM and a response is held
+# in memory once. The values are plain numbers, never secrets.
+DEFAULT_FETCH_TIMEOUT_SECONDS = 20.0
+MAX_FETCH_TIMEOUT_SECONDS = 120.0
+DEFAULT_FETCH_CONNECT_TIMEOUT_SECONDS = 5.0
+DEFAULT_FETCH_MAX_RESPONSE_BYTES = 8 * 1024 * 1024
+MIN_FETCH_MAX_RESPONSE_BYTES = 1024
+MAX_FETCH_MAX_RESPONSE_BYTES = 64 * 1024 * 1024
+DEFAULT_FETCH_MAX_REDIRECTS = 3
+MAX_FETCH_MAX_REDIRECTS = 10
 
 LogLevel = Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"]
 
@@ -59,6 +79,31 @@ class Settings(BaseModel):
         ge=MIN_DB_CONNECT_TIMEOUT_SECONDS,
         le=MAX_DB_CONNECT_TIMEOUT_SECONDS,
     )
+    # Shared fetch client. Variables: FANFEED_FETCH_TIMEOUT_SECONDS and so on.
+    fetch_timeout_seconds: float = Field(
+        default=DEFAULT_FETCH_TIMEOUT_SECONDS,
+        gt=0,
+        le=MAX_FETCH_TIMEOUT_SECONDS,
+        allow_inf_nan=False,
+    )
+    fetch_connect_timeout_seconds: float = Field(
+        default=DEFAULT_FETCH_CONNECT_TIMEOUT_SECONDS,
+        gt=0,
+        le=MAX_FETCH_TIMEOUT_SECONDS,
+        allow_inf_nan=False,
+    )
+    fetch_max_response_bytes: int = Field(
+        default=DEFAULT_FETCH_MAX_RESPONSE_BYTES,
+        ge=MIN_FETCH_MAX_RESPONSE_BYTES,
+        le=MAX_FETCH_MAX_RESPONSE_BYTES,
+    )
+    fetch_max_redirects: int = Field(
+        default=DEFAULT_FETCH_MAX_REDIRECTS, ge=0, le=MAX_FETCH_MAX_REDIRECTS
+    )
+    # Optional curl_cffi impersonation target name. Blank or not set: the client picks the newest
+    # chrome target the installed curl_cffi lists. The name is checked against that list at
+    # run time.
+    fetch_impersonate: str | None = Field(default=None, pattern=r"^[A-Za-z0-9_]{1,40}$")
 
     @field_validator("environment", mode="before")
     @classmethod
@@ -79,6 +124,33 @@ class Settings(BaseModel):
     @classmethod
     def _normalise_whole_number(cls, value: object) -> object:
         return value.strip() if isinstance(value, str) else value
+
+    @field_validator(
+        "fetch_timeout_seconds",
+        "fetch_connect_timeout_seconds",
+        "fetch_max_response_bytes",
+        "fetch_max_redirects",
+        mode="before",
+    )
+    @classmethod
+    def _normalise_fetch_number(cls, value: object) -> object:
+        return value.strip() if isinstance(value, str) else value
+
+    @field_validator("fetch_impersonate", mode="before")
+    @classmethod
+    def _blank_impersonate_means_not_set(cls, value: object) -> object:
+        if isinstance(value, str):
+            return value.strip() or None
+        return value
+
+    @model_validator(mode="after")
+    def _connect_timeout_not_above_total(self) -> Self:
+        if self.fetch_connect_timeout_seconds > self.fetch_timeout_seconds:
+            raise ValueError(
+                "FANFEED_FETCH_CONNECT_TIMEOUT_SECONDS must not be larger than "
+                "FANFEED_FETCH_TIMEOUT_SECONDS"
+            )
+        return self
 
     @field_validator("database_url", mode="before")
     @classmethod
@@ -127,6 +199,10 @@ def load_settings(env: Mapping[str, str] | None = None) -> Settings:
     except ValidationError as exc:
         problems = []
         for error in exc.errors():
+            if not error["loc"]:
+                # A rule that compares several fields has no single field; its message names them.
+                problems.append(str(error["msg"]).removeprefix("Value error, "))
+                continue
             field_name = str(error["loc"][0])
             shown = "value hidden" if field_name in SECRET_FIELDS else f"got {error['input']!r}"
             problems.append(f"{variable_name(field_name)}: {error['msg']} ({shown})")

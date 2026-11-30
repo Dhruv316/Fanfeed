@@ -13,7 +13,9 @@ from fanfeed.domain.errors import (
     SourceEmptyResultError,
     SourceError,
     SourceFormatError,
+    SourceHttpStatusError,
     SourceTimeoutError,
+    SourceUnavailableError,
 )
 from fanfeed.domain.events import (
     CardEvent,
@@ -50,7 +52,9 @@ __all__ = [
     "SourceEmptyResultError",
     "SourceError",
     "SourceFormatError",
+    "SourceHttpStatusError",
     "SourceTimeoutError",
+    "SourceUnavailableError",
     "SubstitutionEvent",
     "Team",
     "parse_match_event",
