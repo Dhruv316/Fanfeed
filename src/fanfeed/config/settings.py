@@ -80,6 +80,22 @@ SOURCE_POLICY_FIELDS: tuple[str, ...] = tuple(
     f"{name}_{suffix}" for name in SOURCE_NAMES for suffix in _SOURCE_SETTING_SUFFIXES
 )
 
+# Per-source cool-down (A06a-2 part 1). Three more settings per source, named
+# FANFEED_<SOURCE>_COOLDOWN_AFTER_BLOCKS, ..._COOLDOWN_FIRST_SECONDS and ..._COOLDOWN_MAX_SECONDS.
+# The DEFAULTS are PROPOSALS (docs/BUILD_LOG.md, build 15): 3 blocks in a row open the cool-down,
+# the first one lasts 5 minutes and the longest one 1 hour. Kept apart from SOURCE_POLICY_FIELDS
+# (the six A06a-1 settings) so that tuple, and the tests that count it, stay as they were.
+DEFAULT_SOURCE_COOLDOWN_AFTER_BLOCKS = 3
+MAX_SOURCE_COOLDOWN_AFTER_BLOCKS = 20
+DEFAULT_SOURCE_COOLDOWN_FIRST_SECONDS = 300.0
+DEFAULT_SOURCE_COOLDOWN_MAX_SECONDS = 3600.0
+MAX_SOURCE_COOLDOWN_SECONDS = 86_400.0  # one day
+SOURCE_COOLDOWN_FIELDS: tuple[str, ...] = tuple(
+    f"{name}_{suffix}"
+    for name in SOURCE_NAMES
+    for suffix in ("cooldown_after_blocks", "cooldown_first_seconds", "cooldown_max_seconds")
+)
+
 LogLevel = Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"]
 
 
@@ -228,6 +244,52 @@ class Settings(BaseModel):
         le=MAX_SOURCE_DEADLINE_SECONDS,
         allow_inf_nan=False,
     )
+    # Cool-down per source (A06a-2 part 1): blocks in a row that open it, first length, longest.
+    flashscore_cooldown_after_blocks: int = Field(
+        default=DEFAULT_SOURCE_COOLDOWN_AFTER_BLOCKS, ge=1, le=MAX_SOURCE_COOLDOWN_AFTER_BLOCKS
+    )
+    flashscore_cooldown_first_seconds: float = Field(
+        default=DEFAULT_SOURCE_COOLDOWN_FIRST_SECONDS,
+        gt=0,
+        le=MAX_SOURCE_COOLDOWN_SECONDS,
+        allow_inf_nan=False,
+    )
+    flashscore_cooldown_max_seconds: float = Field(
+        default=DEFAULT_SOURCE_COOLDOWN_MAX_SECONDS,
+        gt=0,
+        le=MAX_SOURCE_COOLDOWN_SECONDS,
+        allow_inf_nan=False,
+    )
+    rubiscore_cooldown_after_blocks: int = Field(
+        default=DEFAULT_SOURCE_COOLDOWN_AFTER_BLOCKS, ge=1, le=MAX_SOURCE_COOLDOWN_AFTER_BLOCKS
+    )
+    rubiscore_cooldown_first_seconds: float = Field(
+        default=DEFAULT_SOURCE_COOLDOWN_FIRST_SECONDS,
+        gt=0,
+        le=MAX_SOURCE_COOLDOWN_SECONDS,
+        allow_inf_nan=False,
+    )
+    rubiscore_cooldown_max_seconds: float = Field(
+        default=DEFAULT_SOURCE_COOLDOWN_MAX_SECONDS,
+        gt=0,
+        le=MAX_SOURCE_COOLDOWN_SECONDS,
+        allow_inf_nan=False,
+    )
+    scores365_cooldown_after_blocks: int = Field(
+        default=DEFAULT_SOURCE_COOLDOWN_AFTER_BLOCKS, ge=1, le=MAX_SOURCE_COOLDOWN_AFTER_BLOCKS
+    )
+    scores365_cooldown_first_seconds: float = Field(
+        default=DEFAULT_SOURCE_COOLDOWN_FIRST_SECONDS,
+        gt=0,
+        le=MAX_SOURCE_COOLDOWN_SECONDS,
+        allow_inf_nan=False,
+    )
+    scores365_cooldown_max_seconds: float = Field(
+        default=DEFAULT_SOURCE_COOLDOWN_MAX_SECONDS,
+        gt=0,
+        le=MAX_SOURCE_COOLDOWN_SECONDS,
+        allow_inf_nan=False,
+    )
 
     @field_validator("environment", mode="before")
     @classmethod
@@ -276,7 +338,7 @@ class Settings(BaseModel):
             )
         return self
 
-    @field_validator(*SOURCE_POLICY_FIELDS, mode="before")
+    @field_validator(*SOURCE_POLICY_FIELDS, *SOURCE_COOLDOWN_FIELDS, mode="before")
     @classmethod
     def _normalise_source_policy_number(cls, value: object) -> object:
         return value.strip() if isinstance(value, str) else value
@@ -291,6 +353,19 @@ class Settings(BaseModel):
                 raise ValueError(
                     f"FANFEED_{variable}_BACKOFF_CAP_SECONDS must not be smaller than "
                     f"FANFEED_{variable}_BACKOFF_BASE_SECONDS"
+                )
+        return self
+
+    @model_validator(mode="after")
+    def _cooldown_max_not_below_first(self) -> Self:
+        for name in SOURCE_NAMES:
+            if getattr(self, f"{name}_cooldown_max_seconds") < getattr(
+                self, f"{name}_cooldown_first_seconds"
+            ):
+                variable = name.upper()
+                raise ValueError(
+                    f"FANFEED_{variable}_COOLDOWN_MAX_SECONDS must not be smaller than "
+                    f"FANFEED_{variable}_COOLDOWN_FIRST_SECONDS"
                 )
         return self
 

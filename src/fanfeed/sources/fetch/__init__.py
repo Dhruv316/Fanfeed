@@ -1,19 +1,35 @@
 """The shared fetch client (A06): one place that gets bytes from a source over HTTP.
 
 Adapters (A07 and later) use a `Fetcher`. They never talk to curl_cffi themselves.
-Rate limit and retry (A06a-1) are in `rate_limiter.py` and `retry.py`. Block detection, cool-down
-and the health snapshot (A06a-2) come next. The adapter contract is A06b.
+Rate limit and retry (A06a-1) are in `rate_limiter.py` and `retry.py`. Block detection, the
+cool-down breaker and the health snapshot (A06a-2 part 1) are in `block_detection.py`,
+`circuit_breaker.py` and `health.py`; they are not wired together yet (part 2). The adapter
+contract is A06b.
 """
 
+from fanfeed.sources.fetch.block_detection import check_response
+from fanfeed.sources.fetch.circuit_breaker import (
+    BreakerState,
+    BreakerStatus,
+    CircuitBreaker,
+    CoolDownPolicy,
+    Permit,
+)
 from fanfeed.sources.fetch.clock import Clock, SystemClock, TimeLimitReached, run_within
 from fanfeed.sources.fetch.config import FetchConfig
 from fanfeed.sources.fetch.curl_fetcher import CurlFetcher
+from fanfeed.sources.fetch.health import HealthSnapshot, SourceHealth
 from fanfeed.sources.fetch.impersonation import (
     ImpersonationError,
     installed_impersonation_names,
     pick_impersonation_target,
 )
-from fanfeed.sources.fetch.models import ALLOWED_RESPONSE_HEADERS, FetchRequest, RawResponse
+from fanfeed.sources.fetch.models import (
+    ALLOWED_RESPONSE_HEADERS,
+    Expect,
+    FetchRequest,
+    RawResponse,
+)
 from fanfeed.sources.fetch.policy import (
     SourcePolicy,
     source_policies_from_settings,
@@ -34,23 +50,32 @@ from fanfeed.sources.fetch.retry import (
 __all__ = [
     "ALLOWED_RESPONSE_HEADERS",
     "AttemptGate",
+    "BreakerState",
+    "BreakerStatus",
+    "CircuitBreaker",
     "Clock",
+    "CoolDownPolicy",
     "CurlFetcher",
+    "Expect",
     "FetchConfig",
     "FetchRequest",
     "Fetcher",
     "ForbiddenHeaderError",
+    "HealthSnapshot",
     "ImpersonationError",
+    "Permit",
     "RateLimitPolicy",
     "RateLimiter",
     "RawResponse",
     "RetryPolicy",
     "RetryingFetcher",
+    "SourceHealth",
     "SourcePolicy",
     "SystemClock",
     "TimeLimitReached",
     "backoff_ceiling",
     "backoff_delay",
+    "check_response",
     "clean_request_headers",
     "installed_impersonation_names",
     "pick_impersonation_target",

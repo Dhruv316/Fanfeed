@@ -1250,3 +1250,105 @@ None. Two to answer when convenient, with my default if you do not answer: (1) S
 One step, in Command Prompt, in the project folder: extract `build_14.zip` over the project folder, then run:
 `uv sync --locked & uv run ruff check . & uv run ruff format --check . & uv run mypy . & uv run pytest`
 Expected: everything passes, 32 skipped. Then push to GitHub.
+
+## Build 15, prompt A06a-2 part 1 of 2: cool-down settings, block detection, circuit breaker, health snapshot
+
+Four standalone, tested components. NOTHING is wired together: no `ResilientFetcher`, no factory (part 2). No new runtime dependency. No change to the sample tools, the database, the API, foundation files or CLAUDE.md. The decisions log entry and the roadmap row are part 2's job.
+
+### What changed
+New files under `src/fanfeed/sources/fetch/`:
+- `block_detection.py`: `check_response(response, expect)`, a pure function. Returns the typed error to raise, or None. It raises nothing itself.
+- `circuit_breaker.py`: `CoolDownPolicy`, `CircuitBreaker` (one per source), `Permit`, `BreakerStatus`, `BreakerState`.
+- `health.py`: `SourceHealth` (in-memory counters of one source) and `HealthSnapshot` (frozen dataclass of plain values).
+
+Changed files (each change listed, all backward-compatible):
+- `domain/errors.py`: ONE new class, `SourceCoolDownError(SourceBlockedError)`, with `retry_at` (UTC), `retry_after_seconds`, `probe_in_flight`. Picklable.
+- `sources/fetch/models.py`: `FetchRequest` got `expect: Literal["json", "html", "text", "any"] = "any"` (new last field with a default, validated; `Expect` and `EXPECT_VALUES` exported). **This is the small A06 change the prompt asked to list.** `CurlFetcher` ignores it; behavior of A06 and A06a-1 is unchanged.
+- `sources/fetch/policy.py`: `SourcePolicy` got a third field `cool_down: CoolDownPolicy` with a DEFAULT (the proposed numbers), so `SourcePolicy(rate_limit=..., retry=...)` as written in A06a-1 tests still works and equals the settings-built policy under default settings. **A06a-1 change, listed.** `source_policy_from_settings` fills it from settings.
+- `config/settings.py`: nine new fields (three per source), a new tuple `SOURCE_COOLDOWN_FIELDS`, trimming, and a rule "max not below first" naming both variables. `SOURCE_POLICY_FIELDS` is NOT changed (existing tests count its 18 entries).
+- `sources/fetch/__init__.py`: new exports. `.env.example`: nine new lines with comments.
+- Tests (all new, offline, a fake clock, nothing sleeps): `test_block_detection.py` (46), `test_circuit_breaker.py` (38), `test_source_health.py` (9), `test_cooldown_settings.py` (61). 154 in total. No earlier test was edited, weakened or deleted.
+
+### New settings (all PROPOSALS, the same for the three sources)
+Variable `FANFEED_<SOURCE>_<SETTING>` for FLASHSCORE, RUBISCORE and SCORES365.
+
+| Setting | Default | Allowed | Why this default |
+|---|---|---|---|
+| `COOLDOWN_AFTER_BLOCKS` | 3 | 1 to 20 whole number | One block can be a one-off (a 429 that clears); three in a row, after retry and spacing already ran, is a pattern. Low so we stop early |
+| `COOLDOWN_FIRST_SECONDS` | 300 (5 min) | more than 0 to 86400 | Long enough that a polite client clearly backs off, short enough that a one-off hiccup does not cost a match |
+| `COOLDOWN_MAX_SECONDS` | 3600 (1 hour) | more than 0 to 86400, not below the first | 300, 600, 1200, 2400, then 3600: a source that keeps blocking is asked about once an hour, never hammered. Must be at least the first length |
+
+Not final. The owner decides at A09 and A12 (live polling), when real numbers of requests per poll are known.
+
+### Block detection: the rule
+Checked only for a 2xx answer other than 204 and only when `expect` is not "any". A 204 is always valid (D20). Other statuses stay with `status_mapping.error_for_status`.
+- **`SourceBlockedError` (suspected block)**: an HTML page (HTML content type, or a body that starts with an HTML marker) where JSON or text was expected; or the documented Cloudflare challenge header. Reason: a data feed that answers with a web page is the usual look of a challenge or interstitial page. It is a SUSPICION; the message says "suspected block" and carries no status (the HTTP status was 200).
+- **`SourceFormatError` (the format changed)**: clearly wrong but not a page: JSON where HTML was expected; an HTML-expected answer with another content type and a non-HTML body; a non-JSON content type with a body that does not start like JSON where JSON was expected; a binary content type (image, audio, video, font) where text was expected; an empty 2xx body where JSON or HTML was expected.
+- **No error** when nothing clearly contradicts: a missing content type with a body that is not clearly wrong, a `text/plain` or `application/javascript` content type with a body that starts with `{` or `[` when JSON was expected, and everything for `expect="text"` that is not HTML or binary. Doubt means pass; the parser fails loudly later.
+- Only content type, the first 512 bytes of the body (after a BOM and spaces) and one header are looked at. The body is never parsed whole, logged, stored or put in a message (a test checks the message for a secret-looking body and URL).
+
+### Markers and what I checked in official docs
+- `cf-mitigated: challenge`: **VERIFIED** with Cloudflare's docs, page "Detect a Challenge Page response" (developers.cloudflare.com/cloudflare-challenges/challenge-types/challenge-pages/detect-response/). It says the header is present on responses from all Challenge Page types and that `challenge` is the only valid value. The page names no HTTP status. **Important: today this marker can never fire.** The A06 client keeps only `content-type`, `retry-after`, `etag`, `last-modified` (`ALLOWED_RESPONSE_HEADERS`), so `cf-mitigated` is dropped before any response reaches this function. I did NOT widen the allowlist (it is an A06 behavior, and a test caps and pins it). Whether any of our three sources sits behind Cloudflare is UNKNOWN.
+- `<!doctype html` and `<html`: the generic start of an HTML page (HTML syntax). It is UNVERIFIED whether any real source answers a block with HTML. No real sample exists.
+- Not used, on purpose: any block-page wording ("captcha", "just a moment", "access denied" ...). UNVERIFIED guesses are not in the code. A test checks the module has no such word marker.
+- All markers are in one block at the top of `block_detection.py`.
+
+### Circuit breaker: behavior and decisions
+- One `CircuitBreaker` per source, in memory, `Clock` injected for durations and a `utc_now` function injected for UTC values. No awaits inside it, so one event loop cannot interleave two decisions.
+- Use: `permit = breaker.check()` (raises `SourceCoolDownError` when cooling down, no network), then exactly one of `record_success`, `record_block`, `record_failure`, `abandon` with that permit.
+- Closed: blocks counted in a row; the Nth opens it for the first length. A success resets the count. Ordinary failures neither count nor reset (I read "any success resets" literally: only a success resets).
+- Open: `check()` fails at once; `retry_at` is UTC now plus the monotonic time left, so a jump of the wall clock cannot shorten a cool-down.
+- After the cool-down: ONE probe. Every other caller fails fast with `probe_in_flight=True`, `retry_after_seconds=0`, `retry_at` = now ("try again when the test request has ended"; the end is not known). Good probe closes it and the next cool-down starts from the first length again. Blocked probe doubles the cool-down, capped at the maximum.
+- **Probe that ends in a non-block failure (my choice):** the probe place is given back and the breaker stays half-open: the next caller may probe at once. No doubling, no restart of the cool-down, because a timeout says nothing about blocking. One request at a time still holds, and the rate limiter and retry layer in front limit the pace. A cancelled probe uses `abandon()` with the same result.
+- **Lost probe:** if a probe's result is never reported (a bug in the caller), the place is given up after `probe_lease_seconds` (default 120, a constructor argument, not a setting) and the late report is ignored. So the breaker cannot be stuck for ever.
+- **Stale permits:** a result from a request admitted before the state changed (an older "generation") is ignored. So a straggler that finishes during or after a cool-down can neither close it, extend it, nor count as a block.
+- `SourceCoolDownError` is a `SourceBlockedError` with `status=None`; `retry_reason` gives None, so the retry layer never retries it. Part 2 must NOT feed it back into `record_block` or into the health counters (the request was never sent).
+- State is in memory only: a restart resets it. Persisting it comes with the `source_health` table later.
+- Logging: `breaker_opened` (source, reason, cooldown), `breaker_probe_started`, `breaker_closed`, `breaker_probe_lost`. No URL, header or body.
+
+### Health snapshot
+`SourceHealth(source, breaker=None, utc_now=...)` with `record_ok / record_blocked / record_failed / record_retry`, and `snapshot()` returning a frozen `HealthSnapshot`: `source, taken_at, ok_count, blocked_count, failed_count, retried_count, consecutive_failures, last_success_at, breaker_state, cooldown_ends_at` (all plain values, timestamps timezone-aware UTC). The counters count whole fetches by final outcome; a retry is counted only in `retried_count`; blocks and failures both raise `consecutive_failures`; an ok resets it. A request refused by the cool-down is counted nowhere. With no breaker the state reads "closed". When the cool-down is over but nothing has closed it, the state reads "half_open" and `cooldown_ends_at` stays the (past) end. No database, no route.
+
+### Real output of checks (builder sandbox)
+| Check | Result |
+|---|---|
+| `uv sync --locked` | NOT run: no internet (`failed to lookup address information: Name or service not known`) |
+| `uv run ruff check .` | NOT run through uv. Ran `ruff check .` (ruff 0.16.9, may differ from the locked version): `All checks passed!` |
+| `uv run ruff format --check .` | NOT run through uv. Ran `ruff format --check .` (same ruff): `126 files already formatted` |
+| `uv run mypy .` | NOT run through uv or in full. Ran `mypy --ignore-missing-imports src tests` (mypy 2.3.1): 58 errors in 3 files, ALL in `src/fanfeed/db/repositories.py` and the two integration test files under `tests/integration/` (psycopg stubs missing here). NO error in any file of this build. It found two typing slips in my new test (a `str` passed where `Expect` is needed), fixed |
+| `uv run pytest` | NOT run (pytest-asyncio, structlog, curl_cffi, fastapi, psycopg missing). Ran `pytest tests/unit` with a throw-away stand-in for pytest-asyncio and structlog kept OUTSIDE the project (not shipped) and 9 test files that need fastapi or psycopg skipped: 780 passed, 1 skipped, 8 failed, 7 errors. The SAME command on the unchanged build_14 zip: 626 passed, 1 skipped, 8 failed, 7 errors. So +154 passed (my new tests) and the failing set is IDENTICAL (diffed: `test_logging_setup.py` needs the real structlog, `test_samples_boundary.py::test_importing_the_service_does_not_import_the_tools` needs fastapi). Nothing new fails |
+| Only the new tests | `test_block_detection.py` 46, `test_circuit_breaker.py` 38, `test_source_health.py` 9, `test_cooldown_settings.py` 61: 154 passed, 0 skipped |
+| Do the new tests catch real mistakes? | RAN, 16 deliberate breaks of my own code, each in turn, then restored: probe block not doubling, no maximum, many probes at once, a failure resetting the count, a failed probe keeping its place, a success not resetting the count, opening one block late, no probe lease, stale permits accepted, HTML-for-JSON classed as a format error, a 204 judged, an empty JSON body passing, the body leaked into the message, ok not resetting consecutive failures, the settings max-below-first rule removed, the policy ignoring the cool-down settings. All 16 made tests fail; the restored code passes all 154 |
+| Service starts, `/health` answers 200 | NOT run (fastapi missing here). This build does not touch the service |
+| `py_compile` on all files under src and tests | RAN, OK |
+| Expected on the owner's machine | all checks pass; skipped = 32 (31 database tests + the smoke test); about 948 passed (794 + 154) |
+
+### What was NOT verified
+- Everything marked NOT run above: the locked toolchain, the real pytest-asyncio and structlog (the breaker log events are tested only through a recording replacement of the module logger), mypy on the whole project, the service start.
+- Whether any real source answers a block with an HTML page, a challenge header or anything else: no real sample was used or invented. The generic HTML marker is a guess about what blocks look like, kept deliberately small.
+- Whether `cf-mitigated` ever reaches us: the header allowlist drops it (see Markers).
+- The proposed cool-down numbers against real behavior of the sources.
+- Memory and CPU on the 512 MB host. The breaker keeps a handful of numbers per source; no timers or tasks.
+
+### Decisions and assumptions
+1. The detection function RETURNS the error instead of raising it, like `error_for_status`, so part 2 chooses where to raise.
+2. A suspected block carries `status=None` (the HTTP status was 200), and is a plain `SourceBlockedError`; no extra class.
+3. `SourceCoolDownError` is a subclass of `SourceBlockedError` so existing "blocked" handling and fallbacks (D12) also cover it.
+4. The cool-down settings are separate from `SOURCE_POLICY_FIELDS` and `SourcePolicy.cool_down` has a default, so no earlier test had to change.
+5. The default numbers exist twice (settings constants and `CoolDownPolicy` defaults, because the fetch package must not import settings at run time); a test keeps them equal.
+6. `expect="text"` flags only HTML and binary types; an empty body is allowed there. `expect="html"` accepts any HTML-looking body, so a challenge page that IS HTML cannot be told apart from a good page without a verified marker.
+7. A 429 that was retried after Retry-After and then succeeded is not a block for the breaker (the owner's default from build 14, question 1, not answered; kept).
+8. Probe lease 120 s is my number, not a setting. It is longer than the 20 s fetch deadline.
+
+### Open problems
+- Nothing builds a breaker from `Settings`, and nothing calls `check_response` yet; that is part 2.
+- `cf-mitigated` is inert until `ALLOWED_RESPONSE_HEADERS` is extended.
+- The breaker is per instance; part 2's factory must make exactly one per source and share it.
+
+### Questions that block part 2
+None. To answer when convenient, with my default: (1) Should part 2 add `cf-mitigated` to the kept response headers so the verified marker can fire? Default: no, not without evidence that a source uses Cloudflare. (2) Should a `SourceCoolDownError` count in the health counters? Default: no, the request was never sent.
+
+### Owner steps for next build
+One step, in Command Prompt, in the project folder: extract `build_15.zip` over the project folder, then run:
+`uv sync --locked & uv run ruff check . & uv run ruff format --check . & uv run mypy . & uv run pytest`
+Expected: everything passes, 32 skipped. Then push to GitHub.

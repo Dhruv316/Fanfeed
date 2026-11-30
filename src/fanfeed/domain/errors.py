@@ -1,5 +1,7 @@
 """Typed errors. Source errors carry which source failed and a clear message."""
 
+from datetime import datetime
+
 from fanfeed.domain.enums import Source
 
 
@@ -57,6 +59,33 @@ class SourceBlockedError(SourceError):
         self.args = (source, message, status, retry_after_seconds)
         self.status = status
         self.retry_after_seconds = retry_after_seconds
+
+
+class SourceCoolDownError(SourceBlockedError):
+    """The source is cooling down after repeated blocks, so NO request was sent (A06a-2 part 1).
+
+    `retry_at` is the UTC moment the source will be tried again. `retry_after_seconds` is the wait
+    that is left. `probe_in_flight` is True when the cool-down is over but a single test request
+    is already running: the wait is then 0 and the answer comes when that test request ends.
+    It is a `SourceBlockedError` (so "blocked" handling still applies) with no HTTP status, and
+    the retry layer never retries it because it has no 429 status.
+    """
+
+    def __init__(
+        self,
+        source: Source,
+        message: str,
+        retry_at: datetime,
+        retry_after_seconds: float,
+        probe_in_flight: bool = False,
+    ) -> None:
+        if retry_at.tzinfo is None or retry_at.utcoffset() is None:
+            raise ValueError("retry_at must be timezone-aware (UTC)")
+        super().__init__(source, message, status=None, retry_after_seconds=retry_after_seconds)
+        # Passing every value keeps the error picklable and copyable.
+        self.args = (source, message, retry_at, retry_after_seconds, probe_in_flight)
+        self.retry_at = retry_at
+        self.probe_in_flight = probe_in_flight
 
 
 class SourceUnavailableError(SourceError):

@@ -3,6 +3,7 @@
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import datetime
+from typing import Literal
 from urllib.parse import urlsplit
 
 from fanfeed.domain.enums import Source
@@ -11,17 +12,29 @@ from fanfeed.domain.enums import Source
 ALLOWED_RESPONSE_HEADERS: tuple[str, ...] = ("content-type", "retry-after", "etag", "last-modified")
 
 
+# What the caller expects the answer to be (A06a-2 part 1). "any" (the default) means no check.
+Expect = Literal["json", "html", "text", "any"]
+EXPECT_VALUES: tuple[str, ...] = ("json", "html", "text", "any")
+
+
 @dataclass(frozen=True)
 class FetchRequest:
-    """One GET request. `headers` are the owner's request headers before cleaning."""
+    """One GET request. `headers` are the owner's request headers before cleaning.
+
+    `expect` says what kind of body a good answer has. The fetcher itself ignores it; the block
+    detection (`block_detection.py`) compares a response with it.
+    """
 
     # repr=False: a printed request must never show a URL with secret-looking query values or
     # header values.
     source: Source
     url: str = field(repr=False)
     headers: Mapping[str, str] = field(default_factory=dict, repr=False)
+    expect: Expect = "any"
 
     def __post_init__(self) -> None:
+        if self.expect not in EXPECT_VALUES:
+            raise ValueError('expect must be "json", "html", "text" or "any"')
         try:
             parts = urlsplit(self.url)
             _ = parts.port  # raises ValueError for a port that is not a number in range
