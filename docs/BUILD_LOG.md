@@ -1454,3 +1454,80 @@ The owner's run of build 16 (ruff check, ruff format --check and pytest all gree
 One step, in Command Prompt: extract `build_16_fix1.zip` over the project folder, then run:
 `uv sync --locked & uv run ruff check . & uv run ruff format --check . & uv run mypy . & uv run pytest`
 Expected: all green, 979 passed, 32 skipped. Then push to GitHub.
+
+## Build 15 (prompt label), prompt A06b-1 (part 1 of 2): samples skim, source records, parser contract, adapter capabilities
+
+BUILT, ONLY PARTLY PROVEN. Where I worked: I could run Python 3.13 (ruff 0.16.9, mypy, pytest, pydantic 2.13.5) but had NO internet. `uv sync --locked` failed (cannot download packages). structlog, pytest-asyncio, curl_cffi, fastapi and psycopg were not installed. The input zip is named `build_16_fix1.zip` (the prompt names the output `build_15.zip`; the log numbers already used 15 and 16 for A06a, so this label repeats); it was used as the base.
+
+### The samples are missing (important)
+`fixtures_samples.zip` was NOT attached to this build. `tests/fixtures/flashscore`, `rubiscore` and `scores365` contain only `.gitkeep`. So nothing was skimmed and the record fields come from docs/02 and docs/04 alone. Nothing below was observed in a real sample.
+
+### What the samples show
+| Item | Flashscore | Rubiscore | 365Scores |
+|---|---|---|---|
+| Match identifier | NOT OBSERVED (no samples) | NOT OBSERVED | NOT OBSERVED |
+| League / competition id and name | NOT OBSERVED | NOT OBSERVED | NOT OBSERVED |
+| Kickoff time format | NOT OBSERVED | NOT OBSERVED | NOT OBSERVED |
+| Team names and ids | NOT OBSERVED | NOT OBSERVED | NOT OBSERVED |
+| Status values | NOT OBSERVED | NOT OBSERVED | NOT OBSERVED |
+| Minute | NOT OBSERVED | NOT OBSERVED | NOT OBSERVED |
+| Scores | NOT OBSERVED | NOT OBSERVED | NOT OBSERVED |
+| Events (goals, assists, cards, substitutions) | NOT OBSERVED | NOT OBSERVED | NOT OBSERVED |
+| Lineups | NOT OBSERVED | NOT OBSERVED | NOT OBSERVED |
+| Player ratings | NOT OBSERVED | NOT OBSERVED | NOT OBSERVED |
+
+Redo this table when the samples are attached (observed by skimming, not parsed).
+
+### What changed
+New files in `src/fanfeed/sources/`:
+- `records.py`: `SourceMatchRef`, `SourceRecord`/`MatchRecord` bases, `FixtureRecord`, `LiveStateRecord`, `GoalRecord`/`CardRecord`/`SubstitutionRecord` (union `EventRecord`), `LineupEntryRecord`, `PlayerRatingRecord`. Pydantic v2, frozen, unknown fields refused, UTC-aware datetimes (naive and bare numbers refused), strict integers (a string or bool is refused), non-empty text. Every record has `source`, `fetched_at` and the source's own `match_id` as text.
+- `parsing.py`: the parser contract (module text), `ParseResult[R]` (source, fetched_at, `body_sha256`, tuple of records), `Parser` type, `Capability`, the empty-answer table, `build_result`, `empty_result`, `answer_is_empty`, `changed_format`, `body_sha256`.
+- `capabilities.py`: async `runtime_checkable` protocols `FixturesProvider`, `LiveStateProvider`, `MatchDetailProvider`, `LineupsProvider`, `RatingsProvider` (all extend `SourceAdapter`, which has a `source` property).
+- `fetch_and_parse.py`: `parse_response(raw, parse)` (sync, pure) and `fetch_and_parse(fetcher, request, parse)`.
+- `sources/__init__.py` got a docstring only (it was empty).
+New tests in `tests/unit/`: `test_source_records.py`, `test_parse_contract.py`, `test_fetch_and_parse.py` (116 tests, all made-up data).
+Docs edited: `docs/07_ROADMAP_AND_BUILD_PLAN.md` (only the A06b row: split into two builds) and this file. No other foundation file, no CLAUDE.md.
+No change to A06 or A06a behavior. No new dependency. No file under `tests/fixtures/` added or changed (checksums of the files in the input zip are identical to the final project: `FIXTURES_UNCHANGED`). No file renamed, moved or deleted.
+
+### Real output of checks
+| Check | Result |
+|---|---|
+| `uv sync --locked` | NOT run successfully (no internet: download of ruff failed, DNS error) |
+| `uv run ruff check .` | NOT run through uv. Plain `ruff check .` (0.16.9; the lock has 0.17.6): `All checks passed!` |
+| `uv run ruff format --check .` | NOT run through uv. Plain `ruff format --check .`: `136 files already formatted` |
+| `uv run mypy .` | NOT run on the whole project (missing third-party packages). `mypy src/fanfeed/sources` plus the 3 new test files with `--ignore-missing-imports`: `Success: no issues found in 30 source files` |
+| `uv run pytest` | NOT run. With stand-ins for structlog and pytest-asyncio (outside the zip): the 3 new files `116 passed`. The whole `tests/unit` folder: `927 passed, 1 skipped, 1 failed, 10 errors`. The 10 errors are test files that cannot be imported here (fastapi, psycopg, curl_cffi, real structlog missing) and the 1 failure is `test_importing_the_service_does_not_import_the_tools` (it imports fastapi). Integration tests not run. |
+| `uv run python -m fanfeed.tools.samples check` | NOT run (no toolchain) |
+| Sample checksums vs `fixtures_samples.zip` | NOT possible: the zip was not attached. Files already in the project are byte-identical before and after this build. |
+Expected on the owner's machine (my estimate, NOT verified): 979 + 116 = 1095 passed, 32 skipped.
+
+### What was NOT verified
+- Everything marked NOT run above, above all the locked toolchain, mypy over the whole project, ruff 0.17.6, the real pytest-asyncio run and the earlier tests that need fastapi, psycopg, curl_cffi.
+- Whether the records can represent what the real sources give: no sample was seen.
+- Whether the tests are accepted by mypy strict over the whole project (only the new files were checked).
+
+### Decisions and assumptions
+1. Records reuse the domain's base (`DomainModel`), types (`UtcDatetime`, `NonEmptyStr`), enums and `RATING_RANGE`; the domain does not import sources, so the layering holds.
+2. Source ids (league, team, match) are text; `match_id` is required on every record, so a parser that cannot find it in the body gets it from a bound `SourceMatchRef` (`functools.partial`). That keeps parsers pure and takes only a response.
+3. `raw_status` is optional because a fixtures list may carry no status text; without samples I did not want to force it.
+4. Not modelled (no evidence): own goals, penalties, second yellow, source player ids, home/away side on events, injury time of the match. Events carry a team NAME, as the prompt says.
+5. Scores both-or-neither; a missing score is never 0. Rating range 0 to 10 is the domain's unverified range.
+6. Empty-answer rule: 204 or whitespace-only body is a valid empty result for live state, match detail, lineups, ratings and a typed `SourceEmptyResultError` for fixtures. Proposal, to be revised with samples. A well-formed body with zero items is always valid.
+7. `parse_response` turns `ValueError` (includes pydantic and JSON errors), `KeyError`, `IndexError`, `TypeError`, `AttributeError` from a parser into `SourceFormatError` with the exception type and, for validation errors, field names and error kinds only. The cause is not chained (pydantic errors repeat input values). Other exceptions pass. A non-2xx answer reaching a parser is a `SourceHttpStatusError`.
+8. Capability methods have no league or date arguments; fixtures and live state are list-style; events, lineups and ratings take a `SourceMatchRef`.
+9. Parsing runs on the event loop (bodies are capped at 8 MB); moving it to a thread would change only `fetch_and_parse.py`.
+10. Nothing is re-exported from `sources/__init__.py`.
+
+### Open problems
+- Redo the samples skim and revisit decisions 3, 4, 6 and 8 when the samples are attached.
+- The A06a roadmap row is still waiting for the owner's green run.
+
+### Questions that block part 2
+1. Please attach `fixtures_samples.zip` (part 2 and A07 need the real files). 2. Should the A06a row be marked done after the green run? (default: yes)
+
+### Owner steps for next build
+One step, in Command Prompt: extract `build_15.zip` over the project folder, then in the project folder run:
+`uv sync --locked & uv run ruff check . & uv run ruff format --check . & uv run mypy . & uv run pytest & uv run python -m fanfeed.tools.samples check`
+Expect no rule violations from the last command. If `ruff format --check` lists a file, run `uv run ruff format .` and tell the builder chat.
+
+Note on the zip: it keeps `tests/fixtures/tool_tests/HANDMADE_small.har` (made-up, used by the earlier sample-tool tests) although the rule says no `*.har`; removing it would break those tests. No real HAR is included.
