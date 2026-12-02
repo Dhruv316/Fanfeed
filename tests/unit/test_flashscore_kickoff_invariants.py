@@ -404,7 +404,9 @@ def test_nothing_else_reads_the_raw_kickoff_field() -> None:
                 reading_ad_attribute.add(_relative(path))
     # The reader keeps the raw text as `ad` and `ade`; no other module uses the key or the field.
     assert reading_ad_key == {"fanfeed/sources/flashscore/fixtures_reader.py"}
-    assert reading_ad_attribute == set()
+    # `kickoff_to_utc` takes the raw text, so the one module that assembles records (A07a part 4)
+    # passes `entry.ad` to it. It is the only reader of the attribute, and it converts nothing.
+    assert reading_ad_attribute == {"fanfeed/sources/flashscore/fixtures_parser.py"}
 
 
 def test_other_time_parsing_in_src_is_only_for_sample_file_names_and_har_files() -> None:

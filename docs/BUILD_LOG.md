@@ -558,7 +558,46 @@ Environment: Python 3.13.18, ruff 0.16.9 (installed here; the version in `uv.loc
 - Whether `NonEmptyStr` stripping of record names is acceptable for the assembly build.
 - The toolchain checks of builds 16 to 23 and of all A07a parts have still not run together on the real locked toolchain.
 
+### A07a part 4: the parse function (build_17_4)
+
+**What changed.** New `src/fanfeed/sources/flashscore/fixtures_parser.py`: `parse_fixtures(raw, league_key, config=FLASHSCORE_FIXTURES_CONFIG) -> ParseResult[FixtureRecord]` and the typed error `FixtureEntryError` (`position`, `step`). New `tests/unit/test_flashscore_fixtures_parser.py` (39 test cases). One guard test changed (see "Changes to earlier tests"). This section and the owner step. No change to the reader, the status mapping, the kickoff conversion, the field mapping, the configuration, any sample, any foundation file, CLAUDE.md or the dependencies.
+
+**How the pieces are assembled.** `read_raw_fixture_entries` gives the entries. For each, in this order: `map_entry_fields` (id, names, team ids, league key), `map_raw_status(entry.ab)`, `kickoff_to_utc(entry.ad)`, then one `FixtureRecord`. The result comes from `build_result`, so `source`, `fetched_at` (from the raw response, never the clock) and the SHA-256 of the raw body follow the A06b contract. No mapping logic is added: the assembly test compares every record of both samples with the pieces called directly. The league is bound by the caller (`functools.partial(parse_fixtures, league_key=...)` is an A06b `Parser`).
+Record fields no piece fills: `source_league_id` = the configuration's `tournament_id` (observed as `ZE`); `league_name` = our league key (see the open question); scores stay empty; the round has no field.
+
+**The failure rule.** First failing entry stops the parse; nothing is dropped and no partial result is returned. Reader errors (`SourceFormatError`), `UnknownLeagueError` and `FieldValueError` (already names position and field) pass through unchanged. `FixtureEntryError` (a `SourceFormatError` and `ValueError`) names the entry position and the step: `status` (raw status not in the table, or missing), `kickoff` (any `KickoffValueError`, its text is kept), `record` (the record model refused the values; only field names are shown). Messages never hold the body.
+
+**UNKNOWN STATUS: not expressible, so it raises.** `FixtureRecord.status` is required and `MatchStatus` has no unknown member. No value was invented. The task asked for an unknown status to be "expressed as unknown, not crash": that cannot be done without a model change. So it raises `FixtureEntryError` (step `status`). The real samples contain no such entry (all 230 are `1`).
+
+**Real samples.** EPL 110 records and La Liga 120 (independent count with `str.count("~AA÷")`), every one `NOT_STARTED` with raw `1`. Six records are checked by hand in full (EPL entries 0, 1, 109; La Liga 0, 1, 119) from the raw `AA/AD/AE/AF/PX/PY` fields, UTC from `date -u -d @value` (e.g. `1795953600` = 2026-11-29 12:00:00 UTC; zone evidence: A07a part 2.1).
+
+**Changes to earlier tests.** `test_nothing_else_reads_the_raw_kickoff_field` (kickoff invariants) said that no module reads the attribute `ad`. The pieces take raw text, so the assembling module must pass `entry.ad`. The test now says that `fixtures_parser.py` is the only reader of the attribute (still strict, not removed). Nothing else was changed.
+
+**Checks run in this build.** Environment: Python 3.13.18, ruff 0.16.9, mypy and pytest installed here; NO internet, so `uv sync --locked` FAILED (DNS), and `structlog`, `fastapi`, `curl_cffi`, `selectolax`, `psycopg`, `tenacity`, `pytest-asyncio` are NOT installed.
+- `uv sync --locked`: NOT run successfully (fails, no internet).
+- `ruff check .`: passed. `ruff format .` run; `ruff format --check .`: passed (167 files already formatted). `tests/contract_kit/runner.py` untouched.
+- `mypy`: no error in the new files; the full `mypy .` is NOT run as such (91 errors here, all missing third-party packages in other files).
+- pytest: new file 39 passed, 0 skipped. Flashscore, samples-unchanged, parse contract and source records tests together: 530 passed, 2 failed; the 2 are `test_real_sample_through_the_replay_fetcher` (async, need `pytest-asyncio`), not affected. Run with a throwaway `structlog` stand-in kept outside the project. The full `uv run pytest`: NOT run. With the league name made upper case in a throw-away change, 11 of the new tests failed (then restored).
+- `python -m fanfeed.tools.samples check`, service start and `/health`: NOT run (need the dependencies).
+- Sample checksums before and after (`sha256sum -c`): all five files OK.
+
+**A07a as a whole.** Part 1: status table (`1` to NOT_STARTED, `3` seen in `results` but unmapped). Part 2: kickoff `AD` is a UTC epoch (10 digits), typed errors, invariants. Part 3: id, names, team ids and league key. Part 4: assembly into `FixtureRecord`s. Result: both real fixtures pages parse to 110 and 120 records.
+
+**What was NOT verified.** The rule 4 line on the locked toolchain; real pytest counts; `/health`; live pages; which side is home; that `1` really means not started; behavior with live, finished, postponed codes (none in the samples); a name with an HTML entity.
+
+**Decisions and assumptions.**
+- Unknown status raises (above). `league_name` = our league key and `source_league_id` = `tournament_id`: UNVERIFIED choices, because the record needs a league name and no piece gives one.
+- Order of steps: fields, status, kickoff, record.
+- `NonEmptyStr` strips spaces on the record; no sample name has any.
+
+**Open problems and questions for A07b / A07c.**
+1. Owner decision: how should an unknown status be expressed? (a) add an unknown member to `MatchStatus` (foundation change), or (b) keep the loud error for the whole page.
+2. What should `league_name` hold: our key (now), the source text from the `ZA` header (`ENGLAND: EPL`, needs the reader to expose it), or a display name added to the configuration?
+3. Should `3` map to `FINISHED` (only matters if `results` is read)?
+4. A07b: duplicate ids, truncation, many bad entries at once, contract kit run. A07c: adapter, registry, smoke test.
+5. The full toolchain line has still not run together on the real locked toolchain.
+
 ## Owner steps for next build
-One step, in Command Prompt (cmd): extract `build_17_3.zip` over the project folder, then in the project folder run the full check line, then push to GitHub:
+One step, in Command Prompt (cmd): extract `build_17_4.zip` over the project folder, then in the project folder run the full check line, then push to GitHub:
 `uv sync --locked && uv run ruff check . && uv run ruff format --check . && uv run mypy . && uv run pytest && uv run python -m fanfeed.tools.samples check`
 If `ruff format --check` fails, run `uv run ruff format .` and run the whole line again.
