@@ -430,7 +430,61 @@ The source gives a UTC epoch (see the evidence in the A07a part 2.1 section), no
 - Whether the floor should be tightened (see decisions).
 - docs/BUILD_LOG.md is the only doc changed; the roadmap still shows A07a part 2 as not done.
 
+### A07a part 2.3: kickoff invariants over every real sample, closing checks, A07a-2 summary (build_17_2_3)
+
+**What changed.** New `tests/unit/test_flashscore_kickoff_invariants.py` (46 test cases in the stand-in run). This section and the owner step. No change under `src/`: the invariants found no bug, so there is no fix and no regression test. No change to the status mapping, the reader, the configuration, any earlier test, any sample, any foundation file, CLAUDE.md, the roadmap or the dependencies.
+
+**Real output of checks.** No internet, no ruff, no mypy, no pytest in this build container (Python 3.12.3; the project needs 3.13; `uv sync --locked` fails with a DNS error). NOT run: `uv sync --locked`, `ruff check`, `ruff format .`, `ruff format --check`, `mypy`, the real `pytest` (so there are no official passed or skipped counts), `samples check`, the service start and `/health`. What did run: `python3 -m py_compile` on the new file (OK); the 46 cases in a throwaway stand-in runner outside the project (real `kickoff.py`, `fixtures_reader.py`, `config.py`, `enums.py`, `errors.py` loaded from the project; stand-ins for `pytest` and the pydantic-based `records` module): 46 passed, 0 failed, 0 skipped (NOT the real pytest). Three deliberate breaks of `kickoff.py` (result shifted by one hour, result rounded down to a 30-minute grid, naive result) were each caught (26, 24 and 25 failures) and the file was restored byte for byte. No line of the new file is over 100 characters; I wrote it in ruff style by hand and could not run the formatter, so the format check is NOT run. Sample checksums (SHA-256, `sha256sum -c`) of all four `fixtures_*` files and `_notes.md`, before and after: OK, identical.
+
+#### Invariant results per sample (the `fixtures` feed of each HTML page)
+
+| | EPL `fixtures_na_20261129-091451.html` | La Liga `fixtures_na_20261130-202219.html` |
+|---|---|---|
+| Entries (reader = independent count) | 110 | 120 |
+| Different raw `AD` values | 62 | 41 |
+| First and last kickoff (UTC) | 2026-11-29 12:00 to 2027-01-30 17:30 | 2026-12-02 18:00 to 2027-02-28 16:00 |
+| Hours (UTC) | 12 to 20 | 13 to 20 |
+
+All of these held on both samples: every raw value converts; the converted count equals the independent count; no value is naive and every offset is zero; every value is after the capture time and inside the season stage window; every value reads back to its raw value (`calendar.timegm`, 10-digit zero-padded text); equal raw values give equal UTC values and different raw values give different UTC values (62 and 41 distinct on each side); the order of different raw values is the order of the converted values.
+
+**Counts.** How: `str.count("~AA÷")`, `str.count("¬AD÷")` and a regular expression over the feed text found by a plain `find` (not the reader), written into the test with a comment; they equal the numbers of A07 step 1.
+
+**Date range.** `_notes.md` and the A07 section of this log state NO date range (only rounds: EPL 12 to 23, La Liga 15 to 26, and that every fixture is after capture). What the samples do state: the JSON data files of the same leagues hold `stageStartEstimated` and `stageEndEstimated` (EPL 1787338800 to 1811689200 = 2026-08-21 19:00 to 2027-05-30 15:00 UTC; La Liga 1786815000 to 1811689200 = 2026-08-15 17:30 to 2027-05-30 15:00 UTC). The fixtures must lie inside that window; a test re-reads the JSON to prove the numbers in the test are the sample's. The exact first and last kickoffs in the table are WORKED OUT from the raw values (not stated), and they equal the entries 0 and last that A07 step 4 and A07a part 2.1 recorded by hand.
+
+**Unusual values found (listed by position and tested by position).**
+- Odd minute (:05 or :15, not :00 or :30): EPL positions 1, 2, 3, 4 (14:05 on 2026-11-29), 11, 12, 13, 14 (20:15 on 2026-12-02), 58 (2026-12-29), 64, 65 (2026-12-30), 80 (2027-01-05), 84 (2027-01-06), all 20:15; La Liga positions 4, 8, 14, 18, 23, 27 (15:15 on 2026-12-05, 06, 12, 13, 19, 20). Each raw value and expected UTC time (from `date -u -d @value`) is in the test.
+- Shared latest value: La Liga positions 110 to 119 all have 1803830400 (the final round on one instant); EPL's latest is the single position 109.
+- Not found: no boundary hour (none before 12:00 or after 20:59 UTC, none at midnight), no second other than :00, and no kickoff on a European clock-change day (2026-10-25, 2027-03-28 and the other two checked in A07a part 2.2). So no sample covers a daylight-saving change; the epoch needs none (see A07a part 2.1).
+
+**Closing checks (tests).**
+- One place: no module of `src` calls `fromtimestamp`, `utcfromtimestamp` or `timegm`; `kickoff_to_utc` is defined only in `kickoff.py`; the raw key `AD`/`ADE` is read only in `fixtures_reader.py` and nothing reads the `ad` or `ade` field. The only `strptime`/`fromisoformat` calls in `src` are the three that read sample file names and HAR times (`sources/sample_listing.py`, `tools/samples/naming.py`, `tools/samples/har.py`); the test names them, so a new one fails until a person looks.
+- Independence: from the imports (read with `ast`, followed through every `fanfeed` module they reach), `status_mapping.py` does not reach `kickoff.py` and `kickoff.py` does not reach `status_mapping.py`, and neither imports the package `fanfeed.sources.flashscore`.
+- Samples unchanged: a test hashes every file of `tests/fixtures/flashscore` before and after converting every entry of both leagues; the existing session guard in `tests/unit/conftest.py` also checks the `fixtures_*` files and `_notes.md` after the whole session.
+- Skips: every test that needs a sample skips with a reason when the file is absent. With the samples present the stand-in run skipped 0; the real pytest count is NOT known.
+
+#### A07a-2 as a whole (builds 17_2_1, 17_2_2, 17_2_3)
+
+- 17_2_1: the format and the evidence. `AD` is 10 digits, a UTC Unix epoch (page `tudate` is midnight UTC of the capture day, the page's `"from"` clock agrees with the capture time, feed boundary at the capture). `kickoff_to_utc` returns an aware UTC datetime and needs no time zone.
+- 17_2_2: `KickoffValueError` (a `SourceFormatError` and a `ValueError`) with six reasons (missing, empty, wrong_type, negative, not_10_digits, out_of_range); a ceiling at 2100-01-01 (assumption); the clock-change rule (no local time is ever read); edge cases (midnight, day edges, leap day, year edges, ceiling).
+- 17_2_3: the invariants over all 230 real entries (110 + 120), the unusual-value list and the closing checks above.
+- No bug was found in the kickoff conversion at any step.
+
+**What was NOT verified.** The whole rule 4 line (see above), real pytest counts, `/health`. That the new file passes real ruff, mypy strict and pytest (the stand-in run is not the same; the parts most likely to need a look are the `ast` helper code and the `zip(..., strict=...)` calls). That the site shows kickoff times equal to `AD` in UTC. Behavior in a real daylight-saving period of the live site. That a live page keeps the same form.
+
+**Decisions and assumptions.**
+- The stated outer window comes from the JSON samples, because `_notes.md` and this log give none; the exact first and last values are worked out and marked so.
+- Odd minutes are listed by position; the test also fails if a new odd-minute entry appears or one moves.
+- A brittle test of the exact source text of `kickoff.py` was NOT used; the one-place check looks at calls and definitions only.
+- The unknown-status question and the floor of the ceiling check (1970 is still accepted) stay open as before.
+- Zip named `build_17_2_3.zip` as the prompt says.
+
+**Open problems.**
+- The toolchain checks of builds 16 to 23 and of all A07a parts have still not run together on the real locked toolchain.
+- Still open from A07a part 1: what happens to an entry with an unknown status, and whether `3` is mapped to `FINISHED`.
+- Whether the floor should be tightened (1970).
+- docs/BUILD_LOG.md is the only doc changed; the roadmap still shows A07a part 2 as not done.
+
 ## Owner steps for next build
-One step, in Command Prompt (cmd): extract `build_17_2_2.zip` over the project folder, then in the project folder run the full check line, then push to GitHub:
+One step, in Command Prompt (cmd): extract `build_17_2_3.zip` over the project folder, then in the project folder run the full check line, then push to GitHub:
 `uv sync --locked && uv run ruff check . && uv run ruff format --check . && uv run mypy . && uv run pytest && uv run python -m fanfeed.tools.samples check`
 If `ruff format --check` fails, run `uv run ruff format .` and run the whole line again.
