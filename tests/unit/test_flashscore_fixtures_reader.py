@@ -363,3 +363,202 @@ async def test_real_sample_through_the_replay_fetcher(league_key: str) -> None:
     result = read_raw_fixture_entries(response)
     assert len(result.entries) == expected
     assert result.skipped_markers == 2
+
+
+# ---------------------------------------------------------------------------------------------
+# A07 step 4: every chosen real sample, and entries checked by hand.
+# ---------------------------------------------------------------------------------------------
+
+
+def test_the_chosen_samples_are_every_fixtures_page_of_both_leagues() -> None:
+    # No chosen sample may be left out: both leagues are listed, and every `fixtures_*.html` page
+    # that sits in the samples folder is one of the chosen files.
+    if not SAMPLES.is_dir():
+        pytest.skip("tests/fixtures/flashscore is absent")
+    assert set(CHOSEN) == {PREMIER_LEAGUE_KEY, LA_LIGA_KEY}
+    present = {path.name for path in SAMPLES.glob("fixtures_*.html")}
+    if not present:
+        pytest.skip("no real fixtures page is present in tests/fixtures/flashscore")
+    assert present == {name for name, _count in CHOSEN.values()}
+
+
+def _expected(
+    position: int,
+    match_id: str,
+    kickoff: str,
+    round_label: str,
+    home: tuple[str, str, str, str, str],
+    away: tuple[str, str, str, str, str],
+) -> RawFixtureEntry:
+    """The entry as written in the sample. `home` and `away` are (name, team id, code, slug, J id).
+
+    Where the sample shows the same text in several keys (AD and ADE, AB and AC and CR, the name in
+    AE and FH and CX, the name in AF and FK) it was read in each key of the record; the shared
+    value is only written once here to keep the test short.
+    """
+    home_name, home_id, home_code, home_slug, home_j = home
+    away_name, away_id, away_code, away_slug, away_j = away
+    return RawFixtureEntry(
+        position=position,
+        aa=match_id,
+        ad=kickoff,
+        ade=kickoff,
+        ab="1",
+        ac="1",
+        cr="1",
+        er=round_label,
+        ae=home_name,
+        fh=home_name,
+        cx=home_name,
+        px=home_id,
+        wm=home_code,
+        wu=home_slug,
+        ja=home_j,
+        af=away_name,
+        fk=away_name,
+        py=away_id,
+        wn=away_code,
+        wv=away_slug,
+        jb=away_j,
+    )
+
+
+# Every value below was read by eye from the raw text of the real sample, not taken from the
+# reader. Where: the sample file named in each comment. The page has the `fixtures` feed on line
+# 922 (marker `cjs.initialFeeds['fixtures']` on line 921; the whole feed is one line). "Entry N"
+# is the N-th match record of that feed, counted from 0 (records starting `AA÷`, after the two
+# records `SA÷1` and `ZA÷...`); "offset" is the character offset of `AA÷` from the first character
+# after the opening backtick.
+HAND_CHECKED = {
+    PREMIER_LEAGUE_KEY: (
+        # fixtures_na_20261129-091451.html, entry 0 (first), offset 261: Everton v Liverpool.
+        _expected(
+            0,
+            "U5EV20Ls",
+            "1795953600",
+            "Round 12",
+            ("Everton", "KluSTr9s", "EVE", "everton", "CrwBgL1E"),
+            ("Liverpool", "lId4TMwf", "LIV", "liverpool", "K8tJiaWQ"),
+        ),
+        # Same file, entry 1, offset 1488: Brighton v Newcastle. The away slug is `newcastle-utd`
+        # while the name is `Newcastle`.
+        _expected(
+            1,
+            "6TzEpJ5D",
+            "1795961100",
+            "Round 12",
+            ("Brighton", "2XrRecc3", "BHA", "brighton", "lU7xh8Q9"),
+            ("Newcastle", "p6ahwuwJ", "NEW", "newcastle-utd", "KGU9ZaAr"),
+        ),
+        # Same file, entry 55 (middle), offset 42896: Crystal Palace v Arsenal. A two-word name.
+        _expected(
+            55,
+            "GEQx986L",
+            "1798398000",
+            "Round 17",
+            ("Crystal Palace", "AovF1Mia", "CRY", "crystal-palace", "j3sqS9rK"),
+            ("Arsenal", "hA1Zm19f", "ARS", "arsenal", "MoYEMm6s"),
+        ),
+        # Same file, entry 108 (second to last), offset 71629: Newcastle v Brighton.
+        _expected(
+            108,
+            "biuwrlLl",
+            "1801321200",
+            "Round 23",
+            ("Newcastle", "p6ahwuwJ", "NEW", "newcastle-utd", "E9SLwVI5"),
+            ("Brighton", "2XrRecc3", "BHA", "brighton", "K6VTy9mI"),
+        ),
+        # Same file, entry 109 (last), offset 72177: Chelsea v Nottingham. After it the feed holds
+        # only the empty records of its end.
+        _expected(
+            109,
+            "Y7dcVAyq",
+            "1801330200",
+            "Round 23",
+            ("Chelsea", "4fGZN2oK", "CHE", "chelsea", "h2n1EEkf"),
+            ("Nottingham", "UsushcZr", "NOT", "nottingham", "0Sk9ChK6"),
+        ),
+    ),
+    LA_LIGA_KEY: (
+        # fixtures_na_20261130-202219.html, entry 0 (first), offset 259: Real Sociedad v Real
+        # Madrid. Round 23 on the first line, a date months before the rest of Round 23.
+        _expected(
+            0,
+            "SYXHE5ln",
+            "1796234400",
+            "Round 23",
+            ("Real Sociedad", "jNvak2f3", "RSO", "real-sociedad", "0AtwzTal"),
+            ("Real Madrid", "W8mj7MDD", "RMA", "real-madrid", "8zpoY6U0"),
+        ),
+        # Same file, entry 1, offset 1501: Barcelona v Atl. Madrid (the name has a full stop).
+        _expected(
+            1,
+            "4v9a9AC6",
+            "1796243400",
+            "Round 23",
+            ("Barcelona", "SKbpVP5K", "BAR", "barcelona", "MPA4YFOq"),
+            ("Atl. Madrid", "jaarqpLQ", "ATM", "atl-madrid", "UkECWggd"),
+        ),
+        # Same file, entry 60 (middle), offset 34136: Rayo Vallecano v Sevilla.
+        _expected(
+            60,
+            "pGggprMt",
+            "1800201600",
+            "Round 20",
+            ("Rayo Vallecano", "8bcjFy6O", "RAY", "rayo-vallecano", "vmdl84hl"),
+            ("Sevilla", "h8oAv4Ts", "SEV", "sevilla", "ppad6rN0"),
+        ),
+        # Same file, entry 119 (last), offset 58509: Real Sociedad v Elche. The same home team
+        # (id jNvak2f3) as entry 0, with a different `JA` value.
+        _expected(
+            119,
+            "GWTmfgPh",
+            "1803830400",
+            "Round 26",
+            ("Real Sociedad", "jNvak2f3", "RSO", "real-sociedad", "2gssBep2"),
+            ("Elche", "4jl02tPF", "ELC", "elche", "8jUSYbx9"),
+        ),
+    ),
+}
+HAND_CHECKED_PARAMS = [pytest.param(key, id=key) for key in sorted(HAND_CHECKED)]
+
+
+@pytest.mark.parametrize("league_key", HAND_CHECKED_PARAMS)
+def test_real_sample_entries_checked_by_hand(league_key: str) -> None:
+    _skip_without_sample(league_key)
+    result = read_raw_fixture_entries(_response(_sample_path(league_key).read_bytes()))
+    expected = HAND_CHECKED[league_key]
+    assert len(expected) >= 3
+    # At least one from the start and one from the end of the sample.
+    assert expected[0].position == 0
+    assert expected[-1].position == len(result.entries) - 1
+    for entry in expected:
+        assert result.entries[entry.position] == entry
+
+
+@pytest.mark.parametrize("league_key", REAL)
+def test_real_sample_hand_checked_entries_sit_at_the_hand_read_offsets(league_key: str) -> None:
+    # The hand-read position of each entry in the sample text (not the reader's order): the
+    # records before an `AA÷` id, counted with a plain count, give the entry number.
+    _skip_without_sample(league_key)
+    feed = _real_feed_text(league_key)
+    for entry in HAND_CHECKED[league_key]:
+        at = feed.index(f"~AA÷{entry.aa}¬")
+        assert feed[:at].count("~AA÷") == entry.position
+        assert feed.count(f"AA÷{entry.aa}¬") == 1
+
+
+@pytest.mark.parametrize("league_key", REAL)
+def test_real_sample_reading_never_touches_the_network(league_key: str) -> None:
+    # The same guard as the made-up test, for the real page of each league.
+    _skip_without_sample(league_key)
+    body = _sample_path(league_key).read_bytes()
+    fetcher = _FailingFetcher()
+    with (
+        patch.object(socket, "socket", side_effect=AssertionError("network used")),
+        patch.object(socket, "getaddrinfo", side_effect=AssertionError("network used")),
+        patch.object(socket, "create_connection", side_effect=AssertionError("network used")),
+    ):
+        result = read_raw_fixture_entries(_response(body))
+    assert len(result.entries) == CHOSEN[league_key][1]
+    assert fetcher.calls == 0

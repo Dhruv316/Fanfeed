@@ -238,7 +238,199 @@ All four were found via HAR export, status 200, GET. All decode as strict UTF-8 
 
 **Open problems.** The toolchain checks of builds 16 to 22 have still not run together on the real toolchain. docs/07 still says A07 is not built (roadmap edit forbidden in this step). The open owner decision from build 17 (rule 3) is unchanged.
 
+### A07 step 4: reader tests on all samples and roadmap (build 23)
+
+**What changed.** `tests/unit/test_flashscore_fixtures_reader.py` got 7 more test cases (34 in all; nothing earlier was changed, weakened or deleted): a check that the chosen samples are every `fixtures_*.html` page in the folder and cover both leagues; the reader checked against entries read by hand (one case per league, 5 EPL entries and 4 La Liga entries); a check of the hand-read positions with a plain `count`; and the "never touches the network" check on the real page of each league. `docs/07_ROADMAP_AND_BUILD_PLAN.md`: the A07 row lost the old "NOT built yet" note (its title and "done when" text were already the wanted ones). The rows A07a, A07b and A07c, the Part A list of inserted steps and A08 "needs A07c" were already in the file from an earlier build and already match this prompt, so nothing else was changed there. This section, "A07 summary" and new owner steps in docs/BUILD_LOG.md. No change under `src/`: the new tests found no bug. No sample, no CLAUDE.md, no other doc and no dependency was touched.
+
+**The entry count check on every chosen sample.** Step 3 already compared the reader's count with independent counts (`str.count("~AA÷")`, `str.count("¬AD÷")` and a regular expression) for both chosen pages: EPL 110, La Liga 120. I did not duplicate it. The new test `test_the_chosen_samples_are_every_fixtures_page_of_both_leagues` closes the gap "no chosen sample left out": it checks that both leagues are in the list and that the set of `fixtures_*.html` files in the folder equals the chosen files (the `.json` files hold no match, as step 1 showed, so they are not chosen).
+
+**Hand-checked entries (read by eye from the raw text, then written into the test).** All 20 fields of each entry are checked. In every case the whole feed is on line 922 of the page (the marker `cjs.initialFeeds['fixtures']` is on line 921). "Entry N" counts the match records of that feed from 0; "offset" is the character offset of `AA÷` after the opening backtick.
+- EPL, `fixtures_na_20261129-091451.html`: entry 0 (first), offset 261, `U5EV20Ls`, Everton v Liverpool, Round 12, `AD` 1795953600. Entry 1, offset 1488, `6TzEpJ5D`, Brighton v Newcastle (away slug `newcastle-utd`), `AD` 1795961100. Entry 55 (middle), offset 42896, `GEQx986L`, Crystal Palace v Arsenal, Round 17, `AD` 1798398000. Entry 108, offset 71629, `biuwrlLl`, Newcastle v Brighton, Round 23. Entry 109 (last), offset 72177, `Y7dcVAyq`, Chelsea v Nottingham, Round 23, `AD` 1801330200.
+- La Liga, `fixtures_na_20261130-202219.html`: entry 0 (first), offset 259, `SYXHE5ln`, Real Sociedad v Real Madrid, Round 23, `AD` 1796234400. Entry 1, offset 1501, `4v9a9AC6`, Barcelona v Atl. Madrid, `AD` 1796243400. Entry 60 (middle), offset 34136, `pGggprMt`, Rayo Vallecano v Sevilla, Round 20, `AD` 1800201600. Entry 119 (last), offset 58509, `GWTmfgPh`, Real Sociedad v Elche, Round 26, `AD` 1803830400.
+- Each expected value (ids, codes, slugs, `JA`, `JB`) is written in the test, with a comment naming the file and the position. A second test finds each match id in the sample text and counts the `~AA÷` records before it, so the position does not rest on the reader.
+
+**Real output of checks.** See the report in the reply. In this build container: Python 3.13.18, ruff 0.16.9, mypy 2.3.1 and pytest were installed outside the project; there was no internet, so `uv sync --locked` FAILED (DNS error, `pycparser` could not be downloaded) and the project environment (structlog, tenacity, curl_cffi, selectolax, psycopg, fastapi, pytest-asyncio) was NOT installed.
+- `ruff format .` (installed ruff, not `uv run`): 157 files left unchanged. `ruff check .`: All checks passed. `ruff format --check .`: 157 files already formatted.
+- `mypy` on `src/fanfeed/sources/flashscore` and the reader test file: Success, no issues in 4 source files. Full `mypy .`: NOT run to a clean result (91 errors, all from the missing packages, such as `structlog` and `psycopg`).
+- `pytest`: with throwaway stand-ins for structlog and pytest-asyncio kept outside the project, the reader, configuration and unchanged-samples test files ran: 52 passed, 0 skipped. All of `tests/`, with collection errors allowed: 1100 passed, 3 skipped, 1 failed, 50 errors. The errors and the one failure come from the missing packages and my stand-ins (for example `psycopg`, `fastapi`, the sample tools tests), not from this step. This is NOT the real `uv run pytest`: no official passed or skipped counts exist.
+- Two deliberate breaks of the reader (`jb` read from `JA`; leading zeros stripped from `AD`) were caught by the new and old tests (3 and 2 failures); the reader was restored byte for byte.
+- `python -m fanfeed.tools.samples check`, run with the stand-ins: "No rule violations". The real `uv run` version: NOT run.
+- Service start and `/health`: NOT run (fastapi, uvicorn and psycopg are not installed).
+- Sample checksums before and after (`sha256sum -c`): all four `fixtures_*` files OK, same values as in the build 20 section; `_notes.md` was not touched.
+
+**What was NOT verified.** The full rule 4 check line as `uv run` on the locked environment; whether ruff 0.16.9 and mypy 2.3.1 here equal the locked versions; the real pytest counts; `/health`; that the reader works on a live page (nothing was fetched); that `AD` is a Unix timestamp, what `AB` value `1` means, what `JA` and `JB` mean, and which side is home.
+
+**Decisions and assumptions.**
+- The "entry count equals an independent count" test was extended by a folder-coverage test, not duplicated.
+- Five EPL and four La Liga entries were checked: the first two, the middle, and the last (EPL also the second to last), to include both ends of each sample.
+- The expected `AD`/`ADE`, `AB`/`AC`/`CR` and name keys that always agree in the samples are written once per entry in the test (a helper), after reading each key in the sample.
+- Roadmap: only the A07 row needed an edit; the rest already matched the prompt.
+- The zip is named `build_16.zip` as the prompt says.
+
+**Open problems.** The toolchain checks of builds 16 to 23 have still not run together on the real locked toolchain (no network here). The open owner decision from build 17 (rule 3) is unchanged.
+
+### A07 summary
+
+**What A07 built (steps 1 to 4).**
+1. Sample study ("What the fixtures samples show") and the unchanged-samples test with a session guard.
+2. Flashscore league configuration (`config.py`): page URLs, headers, league and stage ids, `build_fixtures_url`.
+3. Raw entry reader (`fixtures_reader.py`): the `fixtures` feed of the HTML page to `RawFixtureEntry` values, text as in the sample, markers counted.
+4. Reader tests on every chosen sample of both leagues with hand-checked entries, and the roadmap rewrite.
+
+**What the samples showed (five lines).**
+- Chosen kind: the HTML fixtures page for both leagues (the JSON data file has no matches); the feed named `fixtures` (110 EPL, 120 La Liga entries).
+- Fields: `AA` id, `AD` kickoff, `AB`/`AC`/`CR` status, `ER` round, home `AE`/`PX`/`WM`/`WU`, away `AF`/`PY`/`WN`/`WV`, inside text records (`~`, `¬`, `÷`).
+- Time: `AD` is a 10-digit number, read as a Unix timestamp in seconds (UNVERIFIED); no zone is named on the page.
+- Status: only `1` in `fixtures` and only `3` in `results`; no live, postponed or cancelled value seen.
+- Odd: the feed is a window, not the season; 3 La Liga matches are in neither feed; two La Liga "Round 23" matches are on 2026-12-02; the `fixtures` page also carries a `results` feed.
+
+**Everything still UNVERIFIED.**
+- The full check line on the real locked toolchain (builds 16 to 23), `/health`, and the real pytest counts.
+- That a plain request (fewer headers) returns the page; whether any header, cookie or region matters; how long ids stay stable.
+- That `AD` is a true Unix timestamp and the display zone of the page.
+- The meaning of status `1` (and `3`), of `JA` and `JB`, and that the first team group is home.
+- That a live page keeps the `cjs.initialFeeds['fixtures']` single-quote form, and has no backtick inside the data.
+- How live, finished, postponed or cancelled matches look in the `fixtures` feed.
+
+**Open questions for A07a.**
+- Which status codes may A07a map, given only `1` was seen? (Proposed: `1` to "scheduled", every other value an explicit "unknown" result, not a guess.)
+- Is `AD` read as UTC seconds? Nothing in the samples contradicts it, but nothing confirms it. Can the owner confirm one match kickoff against the live page?
+- Fixtures page versus `results` feed: should A07a also read `results`, or only the `fixtures` feed?
+- The two La Liga "Round 23" matches on 2026-12-02: keep them as given?
+- Is the home side the first group? Can the owner confirm with one match page?
+
+### A07a part 1: status table
+
+**What changed.** New `src/fanfeed/sources/flashscore/status_mapping.py`: the table `FIXTURE_STATUS_TABLE` (the one place), the list `SEEN_BUT_UNMAPPED_RAW_STATUSES`, the frozen dataclass `MappedStatus` (`status`, `raw_status`, `is_known`) and the pure function `map_raw_status(raw_status: str | None) -> MappedStatus`. New `tests/unit/test_flashscore_status_mapping.py` (32 test cases, 2 of them read this file). This section and the owner step at the end. No change to the reader, the configuration, the records, the enums, any sample, any foundation file, CLAUDE.md or the roadmap. No new dependency. No change to A06 to A07 behavior.
+
+**The status table, with evidence.** Raw values read from the real samples of both leagues. The reader (`read_raw_fixture_entries`) reads the `fixtures` feed only; the other feeds were counted by plain string methods (by a throwaway script and by the tests). "Entry" is the position among the match records of that feed, from 0. In every record `AB`, `AC` and `CR` carry the same value. No other value occurs in any feed of either page. The two `.json` samples hold no match, so no status.
+
+| Raw value | Mapped to | Seen in (sample file, feed, count) | Example (feed, entry, match id) |
+|---|---|---|---|
+| `1` | `MatchStatus.NOT_STARTED` (meaning inferred, UNVERIFIED) | EPL `fixtures_na_20261129-091451.html`: `fixtures` 110 (read by the reader), `summary-fixtures` 22. La Liga `fixtures_na_20261130-202219.html`: `fixtures` 120 (read by the reader), `summary-fixtures` 16 | EPL `fixtures` entry 0 `U5EV20Ls` (Everton v Liverpool, Round 12) and entry 109 `Y7dcVAyq`; La Liga `fixtures` entry 0 `SYXHE5ln` (Real Sociedad v Real Madrid, Round 23) and entry 119 `GWTmfgPh` |
+| `3` | not mapped: unknown on purpose | EPL page: `results` 108, `summary-results` 19. La Liga page: `results` 107, `summary-results` 15. Never in a `fixtures` feed | EPL `results` entry 0 `rTKoaIK6` (Ipswich v Aston Villa, Round 12) and entry 107 `ILLvry8r`; La Liga `results` entry 0 `lfJ3IJEt` (Real Sociedad v Sevilla, Round 14) and entry 106 `Au6uQzs2` |
+
+**Seen by the reader (what A07a part 2 will get).** Distinct raw status values of the reader's entries: only `1`. EPL 110 of 110, La Liga 120 of 120. So in the real samples every reader entry maps to `NOT_STARTED` and nothing is unknown.
+
+**Distinct raw values seen and deliberately left unknown: `3`.** Why: (1) it is not in the `fixtures` feed, the only feed the reader reads and the one step 1 chose, so no reader entry carries it; (2) the only hint for "finished" is that it sits in the `results` feed, which is a guess from a feed name, not a statement by the page; (3) a `3` inside the `fixtures` feed would be surprising (a finished match in the upcoming list), and silently calling it FINISHED could hide a page change. If the owner wants `3` mapped to `FINISHED` (for example when A07 reads `results` too), it is one table row plus one test.
+
+**Not mapped, because never seen:** live, half time, postponed, cancelled, abandoned. No code for them appears in the samples. They stay unknown until a sample shows them (A10 live samples).
+
+**How an unknown status is expressed.** The A06b `FixtureRecord.status` is a required `MatchStatus`, and `MatchStatus` has no "unknown" member (`not_started`, `live`, `half_time`, `finished`, `postponed`, `cancelled`, `abandoned`). The record model therefore CANNOT express "unknown". I did not add a member (that is a foundation file) and did not guess. `map_raw_status` returns `status=None` with the raw text, and the caller must decide. Options for A07a part 2 and A07b: (a) skip the entry (but the contract says a parser never returns half of a response, so this would be a loud error, `SourceFormatError`, for the whole page), (b) add an explicit unknown member to `MatchStatus`. This is a decision for the owner, see "Open problems". Note: the A06b section named in the prompt is not in this project's BUILD_LOG.md (the file has no A06b section); the rules above are read from `records.py` and `enums.py`.
+
+**Behavior of `map_raw_status`, as tested.** The value must be exactly a key: `01`, ` 1`, `1 `, `LIVE`, `1.0` and a non-ASCII digit are all unknown (nothing is trimmed or lower-cased). `raw_status` is the text exactly as given (including spaces); it is None when there is no text to keep (None, empty or blank), because `FixtureRecord.raw_status` is `NonEmptyStr`. It never raises and does not change the table (a read-only `MappingProxyType`).
+
+**Tests (32 cases).** Offline. One test for the mapped value `1` with a made up entry, and a guard test that fails if a row is added without a test. Ten unknown values and four "no usable text" values (made up, labeled, plus the seen `3`), plus odd input (`\x00`, 10,000 characters, separators). Per league (both samples): every reader entry's status is mapped or listed unknown; all entries map to `NOT_STARTED` with raw `1`; `AB`, `AC` and `CR` agree; every status in all four feeds of the page is mapped or listed (the test lists `3` explicitly); the per-value counts equal the numbers in the table above (132 and 127 for EPL, 136 and 122 for La Liga, counting the `summary-*` subsets). Two tests read this section: the values in the table's first column must equal the values read from the samples, and must equal the table keys plus the unmapped list, so table, code and samples cannot drift. A last test compares the hashes of the real samples before and after reading them. Tests that need a sample skip with a reason when it is absent.
+
+**Real output of checks.** I could run code but NOT the project toolchain, and I had no internet. The container has Python 3.12.3 only (the project needs 3.13); `uv sync --locked` FAILED (DNS error while downloading Python 3.13.14); ruff, mypy, pytest, pydantic and structlog are not installed. So these are all NOT run: `uv sync --locked`, `ruff check .`, `ruff format .`, `ruff format --check .`, `mypy .`, `pytest` (no official passed or skipped counts exist), `python -m fanfeed.tools.samples check`, the service start and `/health`. What I did run: `python3 -m py_compile` on both new files (OK); a check that no line is over 100 characters (none); the new test file under a throwaway harness outside the project (stand-ins for pytest and for the pydantic and structlog imports, the real `enums.py`, `fixtures_reader.py` and `status_mapping.py` loaded by path): before this section existed, 30 passed and exactly the 2 documentation tests failed (no section yet); after, see the final report for the number. This is NOT the real pytest. I wrote the new files in ruff style by hand and could not run the formatter, so `ruff format --check` may still need `uv run ruff format .`.
+Sample checksums (SHA-256) before and after, `sha256sum -c`: all four `fixtures_*` files and `_notes.md` OK, equal to the build 20 values (`4bd8a987...5076`, `08a2adca...aeee`, `a5da13d2...fc74`, `c1bd6426...76ce`, `b26ce948...10db`). No sample was edited, and nothing was added under `tests/fixtures`.
+
+**What was NOT verified.** The full rule 4 check line on the real locked toolchain, ruff formatting, mypy strict on the new files (the `# type: ignore[index]` and `[misc]` comments are from memory of the style in the reader tests; an unused ignore would be an error under strict), the real pytest counts, `/health`. What `1` and `3` mean (inferred from the feed name only). That a live page uses the same codes. That any live, half time, postponed or cancelled code exists or looks different. Whether a `3` can appear in a `fixtures` feed.
+
+**Decisions and assumptions.**
+- Only `1` is mapped, to `NOT_STARTED`. The proposal of the A07 summary ("`1` to scheduled, every other value unknown") is followed; `scheduled` does not exist, `NOT_STARTED` is the matching member.
+- `3` is seen but unmapped, with the reasons above. This goes slightly beyond "map what you saw": the value was seen, but not by the reader.
+- The unknown result is `status=None`, not an invented member and not an exception, so the caller (A07a part 2/A07b) chooses the policy.
+- Input is `entry.ab`; `AC` and `CR` equal it in all samples and are not used.
+- The documentation test reads the first column of the one table above; keep that table's first column to raw values in backticks.
+- Zip named `build_17_1.zip` as the prompt says.
+
+**Open problems.**
+- Owner decision (blocks A07a part 2): what happens to an entry with an unknown status, given `FixtureRecord.status` cannot hold "unknown" (skip the whole page loudly, or add an unknown member to `MatchStatus`)?
+- Should `3` be mapped to `FINISHED` (only needed if `results` is ever read)?
+- The toolchain checks of builds 16 to 23 and of this build have still not run together on the real locked toolchain.
+
+### A07a part 2.1: kickoff time format, time-zone evidence and core conversion (build_17_2_1)
+
+**What changed.** New `src/fanfeed/sources/flashscore/kickoff.py` (the one function `kickoff_to_utc(raw_kickoff: str) -> datetime`) and new `tests/unit/test_flashscore_kickoff.py` (24 test cases in a stand-in run, see below). This section and the owner step at the end. No change to the reader, the status mapping, the configuration, any sample, any foundation file, CLAUDE.md, the roadmap or the dependencies. No change to A06 to A07 behavior.
+
+**Real output of checks.** I had no internet and no `uv` network access (`uv sync --locked` fails with a DNS error), Python here is 3.12.3, and ruff, mypy, pytest, pydantic and structlog are NOT installed. So these are all NOT run: `uv sync --locked`, `ruff check`, `ruff format .`, `ruff format --check`, `mypy`, the real `pytest` (no official passed or skipped counts exist), `samples check`, the service start and `/health`. What did run: `python3 -m py_compile` on both new files (OK); the 24 test cases of the new file in a throwaway stand-in for pytest outside the project, with `pydantic`-based modules replaced by small stand-ins and the real `config.py`, `fixtures_reader.py` and `kickoff.py` loaded by path: 24 passed, 0 failed, 0 skipped (NOT the real pytest); a check that no line of the new files is over 100 characters (not the same as `ruff format --check`; the code was written in ruff style by hand). Sample checksums (SHA-256) of every file in `tests/fixtures/flashscore/` before and after: identical (`diff` shows no difference).
+
+#### Kickoff time format and time-zone evidence
+
+**Format.** `AD` (raw entry field `ad`) is 10 ASCII digits: seconds since 1970-01-01 00:00:00 UTC (a Unix epoch). A Unix epoch has no zone of its own, so no local-time conversion and no `zoneinfo` is needed. The proof that it is a true UTC epoch and not "local time written as an epoch" is the page's own clock values, which I compared with the capture time that `_notes.md` records (UTC):
+- `tudate = <value>;` in the page script. EPL page `fixtures_na_20261129-091451.html`: `tudate = 1795910400`, which is 2026-11-29 00:00:00 UTC (the capture day, captured 09:14:51 UTC). La Liga page `fixtures_na_20261130-202219.html`: `tudate = 1795996800`, which is 2026-11-30 00:00:00 UTC (captured 20:22:19 UTC). If the page used a local zone such as IST (+5:30), midnight would not be a multiple of 86400.
+- The first `"from":<value>` in the page data (a server clock). EPL: 1795943505 = 2026-11-29 09:11:45 UTC, 186 s before the capture. La Liga: 1796070141 = 2026-11-30 20:22:21 UTC, 2 s after the capture time of the page. Both agree with the capture time in UTC, so the server's epoch values are UTC.
+- All kickoffs of the `fixtures` feed are after the capture time and all kickoffs of the `results` feed are before it (EPL 110 and 108, La Liga 120 and 107 entries). The EPL boundary is the sharpest: the first fixture is 12:00 UTC on a capture at 09:14 UTC; a +5:30 shift would put it at 06:30, before the capture, which the samples contradict.
+- Nothing in either page names a zone (no `timezone`, `gmt`, `offset` or `utc` setting found in the data; the `toUTCString` hit is a cookie helper).
+
+**Entries worked out (raw value, read by hand with the A07 reader's field `ad`; UTC from `date -u -d @value`, and for the first, from `tudate` + 43200 s):**
+- EPL `fixtures_na_20261129-091451.html`, entry 0, `U5EV20Ls` (Everton v Liverpool, Round 12): `AD÷1795953600` = 2026-11-29 12:00:00 UTC (tudate 1795910400 + 43200).
+- EPL, entry 1, `6TzEpJ5D` (Brighton v Newcastle): `1795961100` = 2026-11-29 14:05:00 UTC (tudate + 50700).
+- EPL, entry 109, `Y7dcVAyq` (Chelsea v Nottingham, Round 23): `1801330200` = 2027-01-30 17:30:00 UTC.
+- La Liga `fixtures_na_20261130-202219.html`, entry 0, `SYXHE5ln` (Real Sociedad v Real Madrid, Round 23): `1796234400` = 2026-12-02 18:00:00 UTC (tudate 1795996800 + 237600).
+- La Liga, entry 1, `4v9a9AC6` (Barcelona v Atl. Madrid): `1796243400` = 2026-12-02 20:30:00 UTC (tudate + 246600).
+- La Liga, entry 119, `GWTmfgPh` (Real Sociedad v Elche, Round 26): `1803830400` = 2027-02-28 16:00:00 UTC.
+
+**What the evidence does NOT prove.** It proves the page's clock values are UTC epochs. It does not prove, by a statement of the page, that `AD` itself is in the same epoch; that is shown only indirectly (the feed boundary at the capture time, EPL sharp, La Liga weak because its nearest fixture is two days after the capture). The hours of the kickoffs (for example La Liga 16:00 UTC in 89 of 120 fixtures) look like plausible local times for Spain in winter (UTC+1), which is consistent, not proof. No fixture in the samples lies in a daylight saving period, so a summer behavior is UNVERIFIED (and not needed for an epoch). The time shown on screen for the `.in` site: UNVERIFIED, nothing was rendered.
+
+**The `zoneinfo` check.** Because the source gives an epoch, the conversion does not use `zoneinfo`. For the record: on this host (Linux) `zoneinfo.ZoneInfo("Europe/London")` and `("Asia/Kolkata")` load (TZPATH `/usr/share/zoneinfo`). Windows has no system time-zone data and the project has no `tzdata` dependency: not checked there and not needed now. If a later build needs a zone, that question comes back then.
+
+**The conversion.** `kickoff_to_utc(raw_kickoff)`: exactly 10 ASCII digits are required; the value is read as seconds and returned as `datetime.fromtimestamp(value, UTC)`. The result is always aware with offset zero. A value of another form (empty, letters, 9 or 11 digits, spaces, non-ASCII digits) raises a plain `ValueError`: it never guesses and never returns a wrong value. This is a placeholder: the typed errors and the handling of missing (None), empty and unparseable values come in the next build. Passing None gives a Python `TypeError` for now.
+
+**What was NOT verified.** The full rule 4 check line (every part), the real pytest counts, `/health`. That the tests pass under real ruff, mypy strict and pytest (the stand-in run is not the same). Anything about a live page. That the displayed kickoff on the site equals `AD` in UTC. Behavior in a daylight-saving period (no sample covers it).
+
+**Decisions and assumptions.**
+- The conversion needs no zone: epoch seconds are UTC. This follows from the evidence above; if the owner sees the site show times that differ from the UTC values, tell me.
+- Only 10 digits are accepted (what all 230 entries show). Longer values (for example milliseconds) are refused, not guessed.
+- Plain `ValueError` is used for now so that nothing is silently wrong; it will be replaced by the typed errors of the next build.
+- The tests compare the documented evidence (`tudate`, `from`) with the samples, and check that every real fixture is after its capture time.
+- Zip named `build_17_2_1.zip` as the prompt says.
+
+**Open problems.**
+- The toolchain checks of builds 16 to 23, of A07a part 1 and of this build have still not run together on the real locked toolchain.
+- Still open from A07a part 1: what happens to an entry with an unknown status (`FixtureRecord.status` cannot hold "unknown"), and whether `3` is mapped to `FINISHED`.
+- docs/BUILD_LOG.md is the only doc changed here; the roadmap still shows A07a part 2 as not done.
+
+### A07a part 2.2: typed errors and edge cases for the kickoff conversion (build_17_2_2)
+
+**What changed.** `src/fanfeed/sources/flashscore/kickoff.py` hardened (same function name and result for every valid value) and new `tests/unit/test_flashscore_kickoff_hardening.py` (144 test cases in the stand-in run). This section and the owner step. No change to the reader, the status mapping, the configuration, any sample, `tests/unit/test_flashscore_kickoff.py` (unchanged, still passes), any foundation file, CLAUDE.md, the roadmap or the dependencies. No change to A06 to A07 behavior. No bug found in the earlier code.
+
+**Real output of checks.** Same situation as the last builds: no internet, `uv sync --locked` fails with a DNS error (it wants to download Python 3.13), Python here is 3.12.3, and ruff, mypy, pytest, pydantic and structlog are NOT installed. NOT run: `uv sync --locked`, `ruff check`, `ruff format .`, `ruff format --check`, `mypy`, the real `pytest` (so there are no official passed or skipped counts), `samples check`, the service start and `/health`. What did run: `python3 -m py_compile` on both files (OK); a throwaway stand-in runner outside the project (real project modules loaded by path, tiny stand-ins for `pytest` and for the pydantic-based `records` module): `test_flashscore_kickoff.py` plus the new file, 168 passed, 0 failed, 0 skipped; `test_flashscore_fixtures_reader.py`, 34 passed, 0 failed, 0 skipped. This is NOT the real pytest. The status mapping and configuration tests could not be loaded without pydantic: NOT run (their code is unchanged). Four deliberate breaks of `kickoff.py` were each caught (naive result: 82 failures; `>` instead of `>=` at the ceiling: 2; negative check removed: 4; result shifted by one hour: 45) and the file was then restored byte for byte. No line of the new or changed files is over 100 characters; I wrote in ruff style by hand and could not run the formatter, so the format check is NOT run. Sample checksums (SHA-256) of every file in `tests/fixtures/flashscore/` before (original zip) and after: identical.
+
+#### Error rules (single value only)
+
+`kickoff_to_utc(raw_kickoff: str | None)` raises `KickoffValueError` and returns nothing, for each of these. The message always says what was wrong and what is expected (10 ASCII digits); `error.reason` holds the short name.
+- `missing`: the value is None (the reader gives None for an absent `AD` key).
+- `empty`: empty text or only whitespace (including a non-breaking space).
+- `wrong_type`: not text (int, float, bytes, bool, list). Never converted.
+- `negative`: text that starts with `-`.
+- `not_10_digits`: any other text that is not exactly 10 ASCII digits (letters, 9 or 11 or 13 digits, spaces or a newline around the value, a decimal point, an exponent, a plus sign, non-ASCII digits, ISO text). Nothing is trimmed or guessed.
+- `out_of_range`: 10 digits but at or after 2100-01-01 00:00:00 UTC (4102444800). This is my ASSUMPTION, not from the samples (they span 2026 to 2027): a kickoff of 2100 or later is a data fault, not a fixture. The value is shown in the message (at most 30 characters of any bad text are shown).
+Error type: `KickoffValueError`, a new small class in `kickoff.py` that is BOTH a `SourceFormatError` (the existing type that fits: the source's data is not in the expected form; source is always `flashscore`) and a `ValueError`. The second base is the reason it is new: the build_17_2_1 test `test_made_up_values_in_another_form_are_not_guessed` expects a `ValueError` whose message contains `10 ASCII digits`, and I must not weaken it, so it passes unchanged. `domain/errors.py` is not changed. The error survives `pickle` and `copy` (tested).
+"Parses but cannot be a real date": with exactly 10 digits every value is a valid calendar date (the largest, 9999999999, is year 2286), so the only way to be unreal is the ceiling above. I did not add an unreachable `except` branch. The conversion now uses `1970-01-01 UTC + timedelta(seconds)` instead of `datetime.fromtimestamp`, so it does not depend on the platform clock functions (same results; the earlier tests pass).
+
+#### Ambiguous and missing hour rule
+
+The source gives a UTC epoch (see the evidence in the A07a part 2.1 section), not a local time. So the conversion never reads a local time, and the missing hour of spring and the repeated hour of autumn cannot occur in it. The rule for every place in the code: a kickoff is converted only from the epoch, and no local-time conversion exists. If a later source gives a local time without an offset, that build must decide the rule again (and would need a time-zone database; Windows has none and the project has no `tzdata`); until then a local wall time is never guessed. The tests prove what can be proved: at the UTC instants where the clocks of Europe change (the last Sunday of March and of October at 01:00 UTC: 2026-03-29, 2026-10-25, 2027-03-28, 2027-10-31, each checked to be a Sunday and the last of its month), the second before, the instant and the second after are one second apart, and the hours before and after are exactly one hour apart: no gap, no repeat. That England and Spain change at those instants is general knowledge, UNVERIFIED in the samples (no sample is in a clock-change period); the assertions do not depend on it. Both leagues are covered by the same instants for that reason.
+
+#### Edge-case results (all values MADE UP, expected values worked out by hand and checked with `date -u -d`)
+
+- Midnight 2026-12-02 00:00:00 UTC = 1796169600 (La Liga `tudate` 1795996800 + 2 x 86400); the minute before, the second before, the second after and the minute after convert to 23:59:00, 23:59:59, 00:00:01 and 00:01:00. Passed.
+- UTC day versus another day: 23:30 UTC on 1 December stays 1 December and 00:30 UTC on 2 December stays 2 December; a viewer at a made-up fixed offset of one hour would see another day, but the function never applies an offset. Passed.
+- First second (1796169600) and last second (1796255999) of a day, then the next day. Passed.
+- Leap day: 2028-02-28 23:59:59 to 2028-02-29 00:00:00, noon, 23:59:59 and 2028-03-01; and 2027 (no leap day) goes from 28 February straight to 1 March. Passed.
+- 2026-12-31 23:59:59 to 2027-01-01 00:00:00, and 2027-12-31 to 2028-01-01. Passed.
+- Last accepted value 4102444799 (2099-12-31 23:59:59) and first refused 4102444800. Passed.
+- Every made-up pair is also checked with `calendar.timegm` (not the code under test), and no converted value is ever naive (offset zero, `tzinfo is UTC`).
+- The real samples are not changed by the tests (hash comparison); the test skips with a reason when no real page is present.
+
+**What was NOT verified.** Everything listed under "Real output of checks" as NOT run (the whole rule 4 line, real pytest counts, `/health`). That the tests pass under real ruff, mypy strict and pytest (the stand-in is not the same; one `Any` use in tests and the `Literal` alias are the parts most likely to need a look under mypy). Behavior in a real daylight-saving period of the live site. That the date shown on the site equals `AD` in UTC. That the 2100 ceiling is right for every future use.
+
+**Decisions and assumptions.**
+- One error class for all single-value problems, with a `reason` field, so callers and tests can tell them apart without reading the text.
+- Nothing is trimmed: a value with a space around it is refused, not repaired.
+- The 2100 ceiling is an assumption (see above). The floor is NOT tightened: `0000000000` (1970) is still accepted because the build_17_2_1 test `test_made_up_epoch_zero_is_utc_midnight_of_1970` requires it. A real kickoff in 1970 is not plausible; the owner can decide later whether to refuse it and change that earlier made-up test.
+- Wrong types are refused rather than converted, because the reader always gives text.
+- Zip named `build_17_2_2.zip` as the prompt says.
+
+**Open problems.**
+- The toolchain checks of builds 16 to 23, of A07a part 1, part 2.1 and this build have still not run together on the real locked toolchain.
+- Still open from A07a part 1: what happens to an entry with an unknown status, and whether `3` is mapped to `FINISHED`.
+- Whether the floor should be tightened (see decisions).
+- docs/BUILD_LOG.md is the only doc changed; the roadmap still shows A07a part 2 as not done.
+
 ## Owner steps for next build
-One step, in Command Prompt: extract `build_16.zip` over the project folder, then in the project folder run the full check line, then push to GitHub:
+One step, in Command Prompt (cmd): extract `build_17_2_2.zip` over the project folder, then in the project folder run the full check line, then push to GitHub:
 `uv sync --locked && uv run ruff check . && uv run ruff format --check . && uv run mypy . && uv run pytest && uv run python -m fanfeed.tools.samples check`
 If `ruff format --check` fails, run `uv run ruff format .` and run the whole line again.
