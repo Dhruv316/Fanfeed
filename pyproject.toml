@@ -38,6 +38,10 @@ src = ["src", "tests"]
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B", "SIM", "ASYNC"]
 
+[tool.ruff.lint.isort]
+# The contract test kit is imported as `tests.contract_kit` (A06b-2b), so `tests` is ours too.
+known-first-party = ["fanfeed", "tests"]
+
 [tool.mypy]
 python_version = "3.13"
 strict = true
@@ -48,5 +52,7 @@ exclude = ["^\\.venv/", "^build/", "^dist/"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+# The project folder is on the import path, so a test can `from tests.contract_kit import ...`.
+pythonpath = ["."]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"

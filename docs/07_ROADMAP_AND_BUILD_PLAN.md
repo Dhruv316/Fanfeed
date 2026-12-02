@@ -5,7 +5,7 @@ The project has two parts, built one after the other:
 - **Part A: data source and pipeline.** Setup, first deployment, database, scrapers, matching, validation, scheduling, fallback.
 - **Part B: API infrastructure.** REST API, access rules, Realtime, load testing, app contract, hand-off.
 
-Part A is A01 to A20 plus the inserted steps A02a, A05a, A06a, A06b, A13a, A14a and A14b. Part B is B01 to B20 plus B06a. The count is a plan, not a cap. Inserted steps use letter suffixes and existing IDs never change.
+Part A is A01 to A20 plus the inserted steps A02a, A05a, A06a, A06b, A07a to A07c, A13a, A14a and A14b. Part B is B01 to B20 plus B06a. The count is a plan, not a cap. Inserted steps use letter suffixes and existing IDs never change.
 
 Why two parts and not "all parts growing together": the builder does one kind of work at a time, which keeps quality high. The owner decided this and it replaced the earlier vertical-slice idea.
 
@@ -18,7 +18,7 @@ Rules for the planned prompts:
 
 P0 is the owner saving real samples (06_SAMPLE_COLLECTION_GUIDE.md). It runs in parallel with A01 to A06. The helper tool built in A05 makes P0 small for the owner.
 
-## Part A: Data source and pipeline (A01 to A20 plus A02a, A05a, A06a, A06b, A13a, A14a, A14b)
+## Part A: Data source and pipeline (A01 to A20 plus A02a, A05a, A06a, A06b, A07a, A07b, A07c, A13a, A14a, A14b)
 | ID | Step | Needs | Done when |
 |---|---|---|---|
 | A01 | Project skeleton and tooling: pyproject, lockfile, ruff, mypy, pytest, folder structure, settings loader, logging | none | Install, lint, typecheck and tests pass, with real output |
@@ -30,15 +30,18 @@ P0 is the owner saving real samples (06_SAMPLE_COLLECTION_GUIDE.md). It runs in 
 | A05a | Sampler: polls one known request about once a minute and saves every response | A05 | Tested against a local test server for success, blocks, failures and gaps. A request file from `make-request` works |
 | A06 | Shared fetch client core: curl_cffi wrapper, timeouts, typed errors, status mapping, header cleaning, impersonation selection | A02 | Offline tests pass for success, 204, timeout, block, bad status and oversized body |
 | A06a | Resilience, split into TWO builds. A06a-1: per-source settings, rate limiter, retry with backoff and jitter. A06a-2: block detection, cool-down, health snapshot, `ResilientFetcher` | A06 | Tests pass for spacing, retries, blocks and cool-down. Build 16: code and tests written and passing in the builder's limited run; the builder could NOT run uv, ruff, mypy or the full pytest. Mark DONE after the owner's check run is green |
-| A06b | Adapter contract, source records and replay test double. Split into TWO builds. A06b-1: samples skim, source records, parser contract, adapter capabilities, `fetch_and_parse`. A06b-2 is split again into A06b-2a (source registry, replay fetcher, sample listing) and A06b-2b (contract test kit, adapter-contract docs) | A06a | The contract test kit passes on a made-up parser and the replay fetcher serves saved samples unchanged. A06b-1 is accepted. A06b-2a is built; waiting for the owner's green check run. A06b-2b is next |
-| A07 | Flashscore fixtures adapter | A06, A06b, P0 (fixtures samples) | Offline tests pass on every saved fixtures sample |
-| A08 | Team alias matching, normalize and validate fixtures, save to `matches` | A04, A07 | Real fixtures of both leagues land in the database. Unknown teams are flagged. Repeat runs create no duplicates |
+| A06b | Adapter contract, source records and replay test double. Split into TWO builds. A06b-1: samples skim, source records, parser contract, adapter capabilities, `fetch_and_parse`. A06b-2 is split again into A06b-2a (source registry, replay fetcher, sample listing) and A06b-2b (contract test kit, adapter-contract docs) | A06a | The contract test kit passes on a made-up parser and the replay fetcher serves saved samples unchanged. A06b-1 and A06b-2a are accepted. A06b-2b (parts 1 to 3: the contract kit with five rules, the "Adapter contract" docs) is built in build 17 (three prompts); the builder could NOT run uv, ruff, mypy or the full pytest. Mark DONE after the owner's check run is green |
+| A07 | Flashscore fixtures part 1: sample study, league configuration, raw entry reader | A06, A06b, P0 (fixtures samples) | Offline tests pass on every saved fixtures sample; the entry count matches an independent count. NOT built yet: the real samples were missing from build 18 (see docs/BUILD_LOG.md) |
+| A07a | Flashscore fixtures part 2: raw entries to fixture records (status mapping, UTC kickoff) | A07 | Offline tests pass on every saved fixtures sample with hand-checked records |
+| A07b | Flashscore fixtures part 3: parser hardening and contract kit | A07a | Error cases, truncation tests and the contract kit pass |
+| A07c | Flashscore fixtures part 4: adapter, registry, smoke test | A07b | Adapter tests pass and the smoke test returns fixtures for both leagues |
+| A08 | Team alias matching, normalize and validate fixtures, save to `matches` | A04, A07c | Real fixtures of both leagues land in the database. Unknown teams are flagged. Repeat runs create no duplicates |
 | A09 | Scheduler core: fixture refresh, watch windows per match, no overlapping polls, restart-safe startup | A08 | Tests pass for windows, overlap prevention and a simulated restart |
 | A10 | Flashscore live adapter: score, status, minute | A06, A06b, P0 (live samples in every state) | Offline tests pass for not started, live, half time, finished, postponed |
 | A11 | Live normalize and validate: status and score rules, flags, confirm by second poll, change detection | A10 | Edge-case tests pass (score down, status backwards, impossible minute, empty result) |
 | A12 | Live save pipeline: write-only-on-change, idempotent, wired to the scheduler. THIRD DEPLOYMENT | A09, A11 | A real or replayed match updates the database correctly. Resource use recorded |
 | A13 | Flashscore match detail adapter: goals, assists, cards, substitutions (required; if the samples do not show them, the builder asks) | A06, A06b, P0 (match detail samples) | Offline tests pass on real samples |
-| A13a | Flashscore lineups adapter: starting 11 and bench per team, with shirt number and position if present | A06, P0 (lineup samples) | Offline tests pass on every saved lineup sample including the not-yet-published case |
+| A13a | Flashscore lineups adapter: starting 11 and bench per team, with shirt number and position if present | A06, A06b, P0 (lineup samples) | Offline tests pass on every saved lineup sample including the not-yet-published case |
 | A14 | Events pipeline: `match_events` (substitutions required), dedupe keys, voided goals and corrections | A12, A13 | Tests pass incl. a disallowed goal. Score and goal events stay consistent. Duplicates rejected |
 | A14a | Lineups storage: migration for `match_lineups`, dedupe, handling lineup changes before kickoff | A13a, A14 | Real samples land in the database, repeat runs create no duplicates and a changed lineup updates correctly |
 | A14b | Lineup polling window in the scheduler, wired to the pipeline | A12, A14a | Tests pass for the window, no overlapping polls and a simulated restart |

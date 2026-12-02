@@ -1,8 +1,12 @@
-"""Fixtures for the sample tool tests. Everything here is MADE UP (hosts end in .invalid)."""
+"""Fixtures for the sample tool tests. Test data is MADE UP (hosts end in .invalid).
 
+The one exception is `real_sample_guard`, which only READS the real Flashscore samples.
+"""
+
+import hashlib
 import json
 import shutil
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
 
@@ -10,9 +14,47 @@ import pytest
 
 FIXTURES = Path(__file__).resolve().parents[1] / "fixtures"
 HANDMADE_HAR = FIXTURES / "tool_tests" / "HANDMADE_small.har"
+FLASHSCORE_SAMPLES = FIXTURES / "flashscore"
 
 HarFactory = Callable[[list[dict[str, Any]]], Path]
 EntryFactory = Callable[..., dict[str, Any]]
+SampleHasher = Callable[[Path], dict[str, str]]
+
+
+def hash_real_samples(folder: Path) -> dict[str, str]:
+    """File name -> SHA-256 of every `fixtures_*` file and `_notes.md` in `folder`.
+
+    A folder that does not exist gives an empty result. The files are only read.
+    """
+    if not folder.is_dir():
+        return {}
+    paths = [path for path in folder.glob("fixtures_*") if path.is_file()]
+    notes = folder / "_notes.md"
+    if notes.is_file():
+        paths.append(notes)
+    return {path.name: hashlib.sha256(path.read_bytes()).hexdigest() for path in sorted(paths)}
+
+
+@pytest.fixture(scope="session", autouse=True)
+def real_sample_guard() -> Iterator[dict[str, str]]:
+    """Hash the real Flashscore fixtures samples before the session, check them after it.
+
+    Yields the hashes taken before. No tests in this project may change a real sample.
+    """
+    before = hash_real_samples(FLASHSCORE_SAMPLES)
+    yield before
+    after = hash_real_samples(FLASHSCORE_SAMPLES)
+    if after != before:
+        every_name = before.keys() | after.keys()
+        names = sorted(name for name in every_name if before.get(name) != after.get(name))
+        message = "a test changed the real samples in tests/fixtures/flashscore: "
+        pytest.fail(message + ", ".join(names))
+
+
+@pytest.fixture
+def sample_hasher() -> SampleHasher:
+    """The hashing function, for tests that check it with MADE UP files."""
+    return hash_real_samples
 
 
 @pytest.fixture
