@@ -165,7 +165,39 @@ All four were found via HAR export, status 200, GET. All decode as strict UTF-8 
 
 **Open problems.** The toolchain checks of builds 16 to 18 and of this build have still never run on the real toolchain. docs/07 still says the A07 row is "NOT built yet"; I was told not to edit it in this step. The open decision from build 17 (rule 3) is still open.
 
+### Build 21, prompt A07 step 2 of 4: Flashscore league configuration
+
+**What changed.** New `src/fanfeed/sources/flashscore/config.py` (frozen dataclasses `FlashscoreLeague` and `FlashscoreFixturesConfig`, the constant `FLASHSCORE_FIXTURES_CONFIG`, the pure function `build_fixtures_url(league_key)` and `UnknownLeagueError`). New `tests/unit/test_flashscore_config.py` (14 tests). This section. No change to A06 to A06b code, the sample tools, the roadmap, CLAUDE.md or any sample. No adapter, reader, mapping or registry entry. No new dependency.
+
+**The configuration, and where each value came from.** Sample kind used: the HTML fixtures page, for both leagues (chosen in A07 step 1).
+- League keys: `premier-league` and `la-liga`. Source: the seed rows of `supabase/migrations/20261128120000_create_core_tables.sql` (the Python domain has no league constants; see decisions).
+- Base URL `https://www.flashscore.in`: observed in samples (both page URLs in `_notes.md`).
+- Path pattern `/football/{country_slug}/{league_slug}/fixtures/`: observed in samples. EPL `england` / `epl`, La Liga `spain` / `laliga` (observed in samples).
+- Request URLs: `https://www.flashscore.in/football/england/epl/fixtures/` and `https://www.flashscore.in/football/spain/laliga/fixtures/`. A test compares them with the URLs in `_notes.md`.
+- Tournament and stage ids, kept as the source's own ids and not used to build the page URL: EPL `SY30SsKF` / `CfoA8Dmm`, La Liga `QeI1Oeyi` / `dWdJXP6U`. Observed in samples (the JSON data URLs in `_notes.md`, and `ZE`/`ZC` in the pages, step 1).
+- Method GET: observed in samples.
+- Headers (5): `accept`, `cache-control: no-cache`, `pragma: no-cache`, `priority: u=0, i`, `upgrade-insecure-requests: 1`. Observed in samples: the value is identical in both chosen page requests, and A06 cleaning leaves them unchanged. Left out: `accept-encoding`, `user-agent`, `sec-*` (A06 drops them, impersonation sets them), `accept-language` (differs between the samples, it is the owner's browser setting), `referer` (differs; the La Liga one is a match page of another league, so it is not a rule). UNVERIFIED: that the site needs any of the five (the "Headers that were needed" field in `_notes.md` is empty and nothing was fetched).
+- No cookie, set-cookie or authorization exists in the notes for the chosen samples. No header of the two chosen requests looks like a token or session value.
+
+**Real output of checks.** See the report in the reply; the numbers are copied here by hand in the owner's next build. Summary of what ran in the build container: Python 3.13.18, ruff 0.16.9 and mypy 2.3.1 were present; `uv sync --locked` FAILED (no network: DNS error), so the project environment (curl_cffi, selectolax, psycopg, structlog, tenacity, fastapi, pytest-asyncio) was not installed.
+- `ruff format .`: ran, 155 files left unchanged. `ruff check .`: All checks passed.
+- `mypy` on the new files: the only errors are `structlog` not installed (in A06a files imported by the config). No error in the new files. Full `mypy .`: NOT run.
+- `pytest`: the new file and the step 1 test file ran with throwaway stand-ins for structlog and tenacity (outside the project): 18 passed, 0 skipped. A wider run of 11 test files: 308 passed, 32 failed, all failures being async tests that need `pytest-asyncio` (not installed here), not caused by this step. Full `uv run pytest`: NOT run.
+- `samples check`, service start and `/health`: NOT run.
+- Sample checksums before and after: all four `fixtures_*` files match (`sha256sum -c`: OK), and `_notes.md` was not touched.
+
+**What was NOT verified.** The full rule 4 check line; whether a request with these headers returns the page; whether the site needs any header; whether the URL pattern holds for other seasons or leagues; whether the ids stay stable; that the config works with `ReplayFetcher` or `ResilientFetcher` in a real fetch (nothing was fetched).
+
+**Decisions and assumptions.**
+- League keys: the domain has no Python league constants, only the database seed ids `premier-league` and `la-liga`. I used those (no new keys) and the test checks they are in the migration and accepted by the `League` model.
+- The headers are limited to values identical in both chosen requests, to avoid copying one owner's browser settings.
+- The tournament and stage ids are stored but unused by the URL; they belong to the JSON data kind and later steps may use them. They are public ids.
+- `x-fsign` and `x-signature` appear in notes entries for other kinds (match feed) and look like a session or signature value. They were not copied and are out of scope here.
+- Zip named `build_16.zip` as this prompt says.
+
+**Open problems.** All toolchain checks of builds 16 to 21 have still not run together on the real toolchain. docs/07 still says A07 is not built (roadmap edit forbidden here).
+
 ## Owner steps for next build
-One step, in Command Prompt: extract `build_20.zip` over the project folder, then in the project folder run the full check line, then push to GitHub:
+One step, in Command Prompt: extract `build_16.zip` over the project folder, then in the project folder run the full check line, then push to GitHub:
 `uv sync --locked && uv run ruff check . && uv run ruff format --check . && uv run mypy . && uv run pytest && uv run python -m fanfeed.tools.samples check`
 If `ruff format --check` fails, run `uv run ruff format .` and run the whole line again.
