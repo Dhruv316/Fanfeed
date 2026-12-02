@@ -484,7 +484,81 @@ All of these held on both samples: every raw value converts; the converted count
 - Whether the floor should be tightened (1970).
 - docs/BUILD_LOG.md is the only doc changed; the roadmap still shows A07a part 2 as not done.
 
+### A07a part 3: mapping of the other fields (build_17_3)
+
+**What changed.** New `src/fanfeed/sources/flashscore/fields.py`: the frozen dataclass `MappedFields` (`match_id`, `home_team_name`, `away_team_name`, `home_source_team_id`, `away_source_team_id`, `league_key`), the typed error `FieldValueError` and the pure function `map_entry_fields(entry, league_key, config=FLASHSCORE_FIXTURES_CONFIG) -> MappedFields`. New `tests/unit/test_flashscore_fields.py` (110 test cases). This section and the owner step. No change to the reader, the status mapping, the kickoff conversion, the configuration, any earlier test, any sample, any foundation file, CLAUDE.md, the roadmap or the dependencies. No change to A06 to A07 behavior. It does NOT build the `FixtureRecord` (next build).
+
+**Real output of checks.** See "Checks run in this build" below. Short version: I could run Python 3.13, ruff 0.16.9, mypy and pytest here, but NOT the locked project toolchain (`uv sync --locked` fails: no internet, DNS error), so the rule 4 line did not run as a whole.
+
+#### Field locations (evidence)
+
+Read with the A07 reader on the real HTML pages, and checked again by hand with plain string methods on the text of the `fixtures` feed (records split on `~`, fields on `¬`, `KEY÷value`). "Position" is the index among the records that start with `AA÷`, from 0. Both samples: 8 characters for every match id and team id (letters and digits only), no id is all digits.
+
+| Value | Raw key / reader field | EPL `fixtures_na_20261129-091451.html` | La Liga `fixtures_na_20261130-202219.html` |
+|---|---|---|---|
+| match id | `AA` / `aa` | position 0 `U5EV20Ls`, 1 `6TzEpJ5D`, 109 `Y7dcVAyq` | position 0 `SYXHE5ln`, 1 `4v9a9AC6`, 119 `GWTmfgPh` |
+| home name | `AE` / `ae` (equal to `FH` and `CX` in all 230 entries) | position 0 `Everton`, 2 `Crystal Palace`, 54 `Manchester Utd` | position 0 `Real Sociedad`, 1 `Barcelona`, 54 `Betis` |
+| away name | `AF` / `af` (equal to `FK` in all 230 entries) | position 0 `Liverpool`, 5 `Manchester City`, 109 `Nottingham` | position 1 `Atl. Madrid`, 3 `Dep. A Coruna`, 119 `Elche` |
+| home team id | `PX` / `px` | position 0 `KluSTr9s` (Everton), 109 `4fGZN2oK` (Chelsea) | position 0 `jNvak2f3` (Real Sociedad), 119 `jNvak2f3` |
+| away team id | `PY` / `py` | position 0 `lId4TMwf` (Liverpool), 109 `UsushcZr` (Nottingham) | position 0 `W8mj7MDD` (Real Madrid), 119 `4jl02tPF` (Elche) |
+| round | `ER` / `er` | position 0 `Round 12`, 109 `Round 23` | position 0 `Round 23`, 2 `Round 15`, 119 `Round 26` |
+| league | NOT in the entry | from the configuration (`premier-league`) | from the configuration (`la-liga`) |
+
+Present in every entry of both samples (none missing, none empty): `AA`, `AE`, `AF`, `PX`, `PY`, `ER`. Match ids are unique inside each sample (110 and 120) and the two samples share none. Each team id goes with exactly one name and each league has 20 team ids and 20 names; `PX` is never equal to `PY` in one entry. Home is still "the first group": UNVERIFIED (inferred from order, as in A07).
+
+**Fields the A06b `FixtureRecord` cannot hold, or the samples do not show.**
+- Round or stage (`ER`, `Round N`): the record has NO field for it. It is NOT mapped and NOT added (a field must not be added to the record). The reader still holds it as `er`.
+- Our league key: the record has `league_name` and `source_league_id`, but no field for our league key (`premier-league`, `la-liga`). `MappedFields.league_key` carries it; how it reaches the record (and what goes into `league_name`, `source_league_id`) is for the assembly build. The league header `ZA÷ENGLAND: EPL` / `ZE÷SY30SsKF` is not read by the reader.
+- Not shown by the samples: a numeric match id, an HTML entity, an extra space or an odd character in any name or id. Nothing to convert.
+- The record's `NonEmptyStr` strips surrounding spaces when a record is built. `map_entry_fields` does not strip; no sample name has a surrounding space, so no real case is affected. The assembly build must keep this in mind.
+
+#### Name-handling rule (one rule, applied everywhere)
+
+Text is returned exactly as the raw entry holds it: no trimming, no case change, no translation, no HTML entity decoding, no matching to our teams (A08). Samples: all 40 team names (20 per league) are plain ASCII, no entity, no `&` or `;`, no surrounding or double space; the odd-looking ones are `Atl. Madrid`, `Dep. A Coruna` (with a dot, La Liga) and `Manchester Utd`, and the longest are `Racing Santander` and `Manchester City`; all are kept whole. Because nothing in the samples needs decoding, no decoding is done (decoding a name that has no entity would only risk changing real text). If a later sample shows an entity, that is a new decision.
+The name comes from `ae` (home) and `af` (away); `fh`, `cx` and `fk` carry the same text in every entry of both samples and are not read.
+
+#### Error rules (single entry only)
+
+`FieldValueError` (a `SourceFormatError` and a `ValueError`; attributes `field`, `position`, `reason`, `source`). The field is named as in `MappedFields`. Reasons: `missing` (None), `empty` (empty or only whitespace), `wrong_type` (not text: an int, float, bool, bytes or list). The message names the entry position, the field and the raw key and says what was wrong; it holds at most 30 characters of the bad value and no body. The first problem found is reported, in this order: match id, home name, away name, home team id, away team id. A match id given as a NUMBER is `wrong_type`, not converted: the samples show no numeric form (every real id is 8 letters and digits), so there is nothing to convert. Source team ids are required (error when missing), although the record allows `None`: the samples show them in all 230 entries, and a missing one would mean the page changed. An unknown league key raises the existing `UnknownLeagueError` (a wiring mistake, not a data problem). The round is not checked at all. Many bad entries, duplicate ids and truncation: A07b.
+
+#### Invariants over the real samples (both pages, 230 entries)
+
+All held: mapped count equals the independent count (`str.count("~AA÷")` on the feed text, found with `find`): EPL 110, La Liga 120; every id, name and team id is non-empty text; every match id is unique in its sample (no duplicate found); the league key is the expected one; every mapped value equals the raw field; home and away differ in name and in id. Entries listed by position and tested: first and last (0 and 109, 0 and 119), longest names (EPL 5, La Liga 3), the 23 La Liga entries with a dot in a name (1, 3, 10, 17, 18, 27, 30, 33, 38, 44, 45, 52, 54, 64, 72, 78, 85, 91, 93, 102, 104, 114, 115; EPL has none), La Liga entries 0 and 1 are `Round 23` while entry 2 is `Round 15` (round is not mapped). Ten entries (five per league) are checked in full against values read by hand.
+
+#### Closing checks (tests)
+
+- `fields.py` reaches `fixtures_reader` and `config` only (followed through every `fanfeed` import); it does not reach `status_mapping` or `kickoff`, and those two do not reach `fields`.
+- No module of `src` other than `fixtures_reader.py` holds the keys `AA`, `AE`, `AF`, `PX`, `PY`; no module reads the attributes `aa`, `ae`, `af`, `px`, `py`; `map_entry_fields` is defined only in `fields.py`.
+- Samples unchanged: the test hashes every file of `tests/fixtures/flashscore` before and after mapping all entries of both leagues; the session guard in `tests/unit/conftest.py` checks again at the end.
+
+#### Checks run in this build
+
+Environment: Python 3.13.18, ruff 0.16.9 (installed here; the version in `uv.lock` was not compared), mypy and pytest installed here, no internet. The packages `structlog`, `curl_cffi`, `selectolax`, `psycopg`, `fastapi`, `tenacity` and `pytest-asyncio` are NOT installed, so `uv sync --locked` fails (DNS) and the project is not fully importable.
+- `uv sync --locked`: NOT run (fails, no internet).
+- `ruff check .` (whole project): passed ("All checks passed!").
+- `ruff format --check .` (whole project, after `ruff format .`): passed, 165 files already formatted. `tests/contract_kit/runner.py` was not touched.
+- `mypy` on the two new files with strict settings from `pyproject.toml`: no error in them; the only errors left are `structlog` not installed in other files. The full `mypy .`: NOT run.
+- pytest: the new file alone, 110 passed, 0 skipped. The Flashscore and sample test files together (config, reader, status mapping, kickoff x3, samples unchanged, fields), run with a throwaway stand-in for `structlog` kept outside the project: 406 passed, 2 failed. The 2 failures are `test_real_sample_through_the_replay_fetcher` (both leagues), which are async tests that need `pytest-asyncio` (not installed here); they are not affected by this build. The complete `uv run pytest` with real counts: NOT run. Skipped in the new tests: 0 (the samples were present).
+- Checks that the new tests can fail: with `fields.py` changed to strip names, 2 of the new tests failed; with it changed to read `fh` instead of `ae`, 55 failed (then restored).
+- `uv run python -m fanfeed.tools.samples check`: NOT run (needs the project dependencies). Service start and `/health` 200: NOT run (needs `fastapi`).
+- Sample checksums (SHA-256 of the 5 files in `tests/fixtures/flashscore`, before and after, `sha256sum -c`): see the report; the files are unchanged.
+
+**What was NOT verified.** The whole rule 4 line on the locked toolchain; real pytest counts; the project-wide `mypy .`; `/health`. That the live Flashscore page keeps these keys and these name spellings. Which side is home. That a name never carries an HTML entity on another day or in another league (none in 230 entries).
+
+**Decisions and assumptions.**
+- `ae` and `af` are the name fields (see above); `px` and `py` the team ids.
+- Team ids are required, a numeric match id is refused, a surrounding space in a name is kept (see above).
+- The function takes the league key as an argument (the league of the sample), checks it against the configuration and returns the configuration's own key.
+- The result is a small dataclass, not a pydantic model, to match the reader and the status mapping holders.
+- Zip named `build_17_3.zip` as the prompt says.
+
+**Open problems.**
+- How the league key and round reach the `FixtureRecord` (league name, `source_league_id`) is open for the assembly build; the round has no place.
+- Still open from A07a part 1: what happens to an entry with an unknown status (the record cannot express "unknown"), and whether `3` becomes `FINISHED`.
+- Whether `NonEmptyStr` stripping of record names is acceptable for the assembly build.
+- The toolchain checks of builds 16 to 23 and of all A07a parts have still not run together on the real locked toolchain.
+
 ## Owner steps for next build
-One step, in Command Prompt (cmd): extract `build_17_2_3.zip` over the project folder, then in the project folder run the full check line, then push to GitHub:
+One step, in Command Prompt (cmd): extract `build_17_3.zip` over the project folder, then in the project folder run the full check line, then push to GitHub:
 `uv sync --locked && uv run ruff check . && uv run ruff format --check . && uv run mypy . && uv run pytest && uv run python -m fanfeed.tools.samples check`
 If `ruff format --check` fails, run `uv run ruff format .` and run the whole line again.
