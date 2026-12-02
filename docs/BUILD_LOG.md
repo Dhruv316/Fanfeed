@@ -197,6 +197,47 @@ All four were found via HAR export, status 200, GET. All decode as strict UTF-8 
 
 **Open problems.** All toolchain checks of builds 16 to 21 have still not run together on the real toolchain. docs/07 still says A07 is not built (roadmap edit forbidden here).
 
+### A07 step 3: Flashscore raw entry reader (build 22)
+
+**What changed.** New `src/fanfeed/sources/flashscore/fixtures_reader.py`: the pure function `read_raw_fixture_entries(raw: RawResponse) -> RawFixtureEntries`, the frozen dataclasses `RawFixtureEntry` and `RawFixtureEntries`, and a few constants. New `tests/unit/test_flashscore_fixtures_reader.py` (27 test cases). This section. No change to A06 to A06b code, the step 2 configuration, the sample tools, the roadmap, CLAUDE.md or any sample. No adapter, mapping, status or time conversion, registry entry or new dependency.
+
+**What the reader does.** Input: the HTML fixtures page (the sample kind chosen in step 1), as a `RawResponse`. It looks for `cjs.initialFeeds['fixtures']` in the body bytes, then `=`, `{`, `data:` and the opening backtick (spaces and line breaks between them are allowed), and takes the text up to the next backtick. Only the text of that feed is decoded (strict UTF-8), not the page. It splits the feed into records at `~`. A record that starts with `AA÷` is a fixture entry; any other non-empty record is a skipped marker and is only counted; empty records are nothing. No regex is used in the reader (only `find`, `split`, `partition`), so large input cannot blow up.
+
+**The raw fields and where each sits.** Every value is text exactly as in the sample (no trim, no case change, no number or time conversion; `AD` stays text). A field is `KEY÷value` inside a match record; the Python name is the key in lower case. A key missing from a record is None (an empty value stays empty text). If a key repeats in one record the first is kept. All keys below were present, and non-empty, in all 110 EPL and 120 La Liga records (checked by the tests and by a throwaway script).
+- `position`: index among the fixture entries in source order (observed: a made-up position, not a sample field).
+- `aa` (`AA`) match id: observed in samples.
+- `ad` (`AD`) kickoff, 10 digits as text; `ade` (`ADE`) same value in every record: observed in samples. That `AD` is a Unix timestamp in seconds: inferred, UNVERIFIED, not converted.
+- `ab` (`AB`), `ac` (`AC`), `cr` (`CR`) status code, the same value in every record: observed in samples. Only `1` appears in this feed; its meaning is UNVERIFIED and not mapped.
+- `er` (`ER`) round label, for example `Round 12`: observed in samples.
+- Home: `ae`, `fh`, `cx` (`AE`, `FH`, `CX`) name; `px` team id; `wm` 3-letter code; `wu` url slug; `ja` (`JA`) a further id, meaning UNVERIFIED. Away: `af`, `fk` (`AF`, `FK`) name; `py` team id; `wn` code; `wv` slug; `jb` (`JB`) a further id, meaning UNVERIFIED. The keys are observed in samples; that the first group is "home" is inferred from the order, UNVERIFIED.
+- Not kept (in the samples, not needed for fixtures, meaning UNVERIFIED): `AL`, `BGS`, `MW`, `QQ`, `HMC`, `RW`, `BW`, `BX`, `AX`, `AW`, `GRA`, `GRB`, `OA`, `OB`, `WL`. The league header record `ZA÷` (league label, tournament and stage ids) is counted as a skipped marker and its values are not kept.
+
+**Markers.** Observed in samples: each `fixtures` feed has exactly two non-fixture records, `SA÷1` and the league header `ZA÷...`, so `skipped_markers` is 2 for both pages. The round label is a field of each match record (`ER`), not a separate record, so there are no round-title records in these samples. The feed ends with `~` (La Liga) or `~~` (EPL); the empty records that this gives are not counted.
+
+**When it raises.** `SourceFormatError` through `changed_format` (source and a short description, never the body) only when the structure is not recognised: no feed marker, no data start, no data end, data that is not valid UTF-8, or data with no `KEY÷value` field at all. The error is raised `from None` so no exception chain carries the bytes. A feed with markers and zero fixture entries is a valid empty result (the adapter step decides what that means). Single broken entries, truncation and partial results are NOT handled here (A07b): a record with `AA÷` but no other key still gives an entry with None values.
+
+**Real output of checks.** The build container had Python 3.12.3 only (the project needs 3.13), no `uv` network access, no internet, and NO ruff, mypy, pytest, pydantic or structlog installed. So these are all NOT run: `uv sync --locked`, `ruff check`, `ruff format --check`, `ruff format .`, `mypy`, the real `pytest` (no official passed or skipped counts exist), `samples check`, the service start and `/health`. What did run:
+- `python3 -m py_compile` on both new files: OK.
+- The 27 new test functions, run with a throwaway harness outside the project (a tiny stand-in for `pytest` plus the real project modules loaded by path, with `parsing.py` reduced to its real `safe_description` and `changed_format` source): 27 passed, 0 failed, 0 skipped, including both real samples of both leagues and the `ReplayFetcher` test. This is NOT the real pytest.
+- Three deliberate breaks of the reader (count empty records as markers; last key wins; strip values) were each caught by the tests (7, 1 and 1 failures); the reader was then restored byte for byte.
+- No line is over 100 characters in the new files. That is not `ruff format --check`: I wrote in ruff style by hand and could not run the formatter.
+- Real sample counts from the tests: EPL 110 entries and 2 markers, La Liga 120 entries and 2 markers, equal to the independent `str.count('~AA÷')` and `¬AD÷` counts of the feed and to the step 1 counts.
+- Sample checksums before and after: `md5sum -c` OK for all four `fixtures_*` files and `_notes.md`; the SHA-256 values equal those recorded in the build 20 section above. No sample was edited.
+
+**What was NOT verified.** The full rule 4 check line, every part. That the new test file passes under real pytest, mypy strict and ruff (the `# type: ignore[misc]` comments copy the style of `test_parse_contract.py`). That the reader works on a live page: nothing was fetched, and a live page may differ (quote style of the feed name, other seasons, a live or finished state). That `AD` is a Unix timestamp; the meaning of the status code, `JA`, `JB`, and which side is home. Whether all other earlier tests still pass: none were run in this environment, and no earlier file was changed.
+
+**Decisions and assumptions.**
+- Only the `fixtures` feed is read, not `results` or the two `summary-*` feeds (step 1 chose the `fixtures` feed). The single-quote form of the name is what is looked for, as observed; a double-quoted `"fixtures"` would raise the format error (a loud failure, not a guess).
+- The first backtick after the opening one ends the data. Neither sample has a backtick or escape of one inside the data. Values keep their JS escapes as they are (for example `\\/` in `AL`, which is not kept anyway).
+- Entries hold only the 20 listed keys; other keys are ignored. Everything is `str | None` except `aa` (always present, since it is what makes a record an entry) and `position`.
+- A repeated key keeps the first value; neither sample has one. This is a choice, covered by a made-up test.
+- Records that are not entries are counted without looking at them, so a garbage record counts as one skipped marker; telling markers from garbage is A07b.
+- The result has no `source`, `fetched_at` or body hash: the adapter step builds the `ParseResult` from the response.
+- The reader takes no fetcher, so the "never touches the network" test holds a fetcher that fails if called, shows it was not called, and also makes any socket use fail while the reader runs.
+- Zip named `build_16.zip` as the prompt says.
+
+**Open problems.** The toolchain checks of builds 16 to 22 have still not run together on the real toolchain. docs/07 still says A07 is not built (roadmap edit forbidden in this step). The open owner decision from build 17 (rule 3) is unchanged.
+
 ## Owner steps for next build
 One step, in Command Prompt: extract `build_16.zip` over the project folder, then in the project folder run the full check line, then push to GitHub:
 `uv sync --locked && uv run ruff check . && uv run ruff format --check . && uv run mypy . && uv run pytest && uv run python -m fanfeed.tools.samples check`
