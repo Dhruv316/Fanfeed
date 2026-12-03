@@ -24,8 +24,8 @@ UNKNOWN STATUS. `FixtureRecord.status` is a required `MatchStatus` with no "unkn
 the record cannot say "unknown". No member and no value is invented: an entry whose raw status
 is not in the table raises `FixtureEntryError` (step `status`), and no result is returned.
 
-FAILURES (single entry; bulk handling, duplicates and truncation are A07b). Never a dropped entry,
-never a partial result. All errors are `SourceFormatError`s:
+FAILURES (single entry). Never a silently dropped entry, never a partial result. These errors are
+`SourceFormatError`s:
 - the reader's own `SourceFormatError` (structure not recognised) passes through unchanged;
 - `UnknownLeagueError` (a wiring mistake) passes through unchanged;
 - `FieldValueError` from the field mapping passes through unchanged (it names position and field);
@@ -33,6 +33,34 @@ never a partial result. All errors are `SourceFormatError`s:
   which names the entry position and the step (`status`, `kickoff`, `record`).
 The first failing entry stops the parse. Steps run in this order for each entry: fields, status,
 kickoff, record.
+
+A07b PART 1 RULES (checks run in this order, before and around the entry work; decided in
+docs/BUILD_LOG.md, "A07b part 1"):
+1. EMPTY ANSWER. HTTP 204 (with or without a body) raises `SourceEmptyResultError`: the A06b table
+   says a fixtures answer with no data is NOT a valid empty result (`answer_is_empty`). A 200 answer
+   whose body is empty or only whitespace raises `SourceFormatError` (the changed-format error),
+   as rule 3 of the contract kit and docs/04 require. The text never holds body content.
+2. CONTENT TYPE. The page is HTML. If the response has a `content-type` header and its media type
+   (the part before `;`, lower case) is not `text/html` or `application/xhtml+xml`, a
+   `SourceFormatError` is raised. A missing header, or one with no media type, is accepted (the
+   same rule as the fetcher's block detection for an HTML answer); the reader's structure check
+   still applies. The text does not repeat the header value.
+3. ZERO FIXTURES. A well-formed `fixtures` feed with no match record is a VALID EMPTY RESULT
+   (A06b: "a well-formed body that lists zero matches is a valid empty result: it was understood").
+   The real samples (110 and 120 entries) do NOT show this state, so this follows the contract and
+   is tested with a made-up page only. A feed with no `KEY÷value` field at all is not well-formed
+   and stays the reader's `SourceFormatError`.
+4. DUPLICATE MATCH IDS. The same match id (`AA`, compared as exact text) more than once in one
+   response: the FIRST entry is kept, each later one is dropped, and one warning per dropped entry
+   is added to `ParseResult.warnings`: `duplicate match id '<id>': kept the entry at position
+   <first>, dropped the entry at position <later>`. Positions are the reader's entry positions.
+   Every entry is mapped and checked BEFORE the duplicate test, so a broken later copy of an id is
+   an error as for any entry (never dropped silently). Only the match id is shown (cut at 30
+   characters), no other body text.
+5. SKIPPED ENTRIES. Records of the feed that are not fixtures (observed: `SA÷1` and the `ZA÷`
+   league header) are skipped by the reader; their number is `ParseResult.skipped`. Duplicates are
+   not counted there (they are fixtures, and have a warning).
+Mapping behavior (status, kickoff, fields) is unchanged from A07a.
 """
 
 from typing import Final, Literal
@@ -40,19 +68,20 @@ from typing import Final, Literal
 from pydantic import ValidationError
 
 from fanfeed.domain.enums import Source
-from fanfeed.domain.errors import SourceFormatError
+from fanfeed.domain.errors import SourceEmptyResultError, SourceFormatError
 from fanfeed.sources.fetch.models import RawResponse
 from fanfeed.sources.flashscore.config import FLASHSCORE_FIXTURES_CONFIG, FlashscoreFixturesConfig
 from fanfeed.sources.flashscore.fields import map_entry_fields
 from fanfeed.sources.flashscore.fixtures_reader import RawFixtureEntry, read_raw_fixture_entries
 from fanfeed.sources.flashscore.kickoff import KickoffValueError, kickoff_to_utc
 from fanfeed.sources.flashscore.status_mapping import map_raw_status
-from fanfeed.sources.parsing import ParseResult, build_result
+from fanfeed.sources.parsing import ParseResult, build_result, changed_format, is_empty_answer
 from fanfeed.sources.records import FixtureRecord
 
 EntryStep = Literal["status", "kickoff", "record"]
 
 _SHOWN_CHARS: Final = 30
+_HTML_MEDIA_TYPES: Final = frozenset({"text/html", "application/xhtml+xml"})
 
 
 class FixtureEntryError(SourceFormatError, ValueError):
@@ -119,6 +148,22 @@ def _record(
         raise _entry_error(entry, "record", f"the record was refused (fields: {names})") from error
 
 
+def _check_answer(raw: RawResponse) -> None:
+    """Rules 1 and 2: empty answers and the content type. Raises; the text holds no body."""
+    if is_empty_answer(raw):
+        if raw.status == 204:
+            raise SourceEmptyResultError(
+                raw.source, "the answer was empty (HTTP 204) but fixtures needs data"
+            )
+        raise changed_format(raw.source, "the body is empty where a fixtures page was expected")
+    value = next((v for name, v in raw.headers.items() if name.lower() == "content-type"), None)
+    if value is None:
+        return
+    media = value.split(";", 1)[0].strip().lower()
+    if media and media not in _HTML_MEDIA_TYPES:
+        raise changed_format(raw.source, "the content type is not HTML")
+
+
 def parse_fixtures(
     raw: RawResponse,
     league_key: str,
@@ -127,9 +172,26 @@ def parse_fixtures(
     """Parse a Flashscore fixtures page into fixture records, in page order. Pure.
 
     Raises `SourceFormatError` (or a subclass: see the module text) and never returns a partial
-    result. Bind the league with `functools.partial(parse_fixtures, league_key=...)` to get an A06b
-    `Parser`.
+    result; raises `SourceEmptyResultError` for an HTTP 204 answer. Duplicate match ids and
+    skipped entries are reported in the result (`warnings`, `skipped`). Bind the league with
+    `functools.partial(parse_fixtures, league_key=...)` to get an A06b `Parser`.
     """
-    entries = read_raw_fixture_entries(raw).entries
+    _check_answer(raw)
+    read = read_raw_fixture_entries(raw)
     config.league(league_key)
-    return build_result(raw, (_record(raw, entry, league_key, config) for entry in entries))
+    records: list[FixtureRecord] = []
+    first_position: dict[str, int] = {}
+    warnings: list[str] = []
+    for entry in read.entries:
+        # Every entry is checked in full, so a broken copy of an id is an error, never dropped.
+        record = _record(raw, entry, league_key, config)
+        kept_at = first_position.get(record.match_id)
+        if kept_at is not None:
+            warnings.append(
+                f"duplicate match id {_shown(record.match_id)}: kept the entry at position "
+                f"{kept_at}, dropped the entry at position {entry.position}"
+            )
+            continue
+        first_position[record.match_id] = entry.position
+        records.append(record)
+    return build_result(raw, records, skipped=read.skipped_markers, warnings=warnings)

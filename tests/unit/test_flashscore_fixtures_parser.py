@@ -342,7 +342,7 @@ def test_no_partial_result_is_returned_on_failure() -> None:
     with pytest.raises(SourceFormatError):
         _parse(page)
     # An exception leaves nothing to use; and the good entries alone still parse fine.
-    assert len(_parse(_page(_entry_text(), _entry_text())).records) == 2
+    assert len(_parse(_page(_entry_text(), _entry_text(match_id="MADEUP02"))).records) == 2
 
 
 def test_reader_failures_keep_their_own_error() -> None:

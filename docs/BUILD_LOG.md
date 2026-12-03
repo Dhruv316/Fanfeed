@@ -597,7 +597,41 @@ Record fields no piece fills: `source_league_id` = the configuration's `tourname
 4. A07b: duplicate ids, truncation, many bad entries at once, contract kit run. A07c: adapter, registry, smoke test.
 5. The full toolchain line has still not run together on the real locked toolchain.
 
+### A07b part 1: duplicates, skipped entries, zero fixtures, empty answers and content type (build_18_1)
+
+**What changed.** `src/fanfeed/sources/parsing.py`: `ParseResult` got two optional fields, `skipped: int = 0` and `warnings: tuple[str, ...] = ()` (checked in `__post_init__`), and `build_result` got matching optional arguments. `src/fanfeed/sources/flashscore/fixtures_parser.py`: the rules below (module text updated). New tests: `tests/unit/test_flashscore_fixtures_hardening.py` and `tests/unit/test_parse_result_notes.py`. One earlier test got different made-up data (see "Change to an earlier test"). No new dependency, no foundation file, no CLAUDE.md, no sample, no sample tool, no change to the status table, the kickoff conversion or the field mapping.
+
+**Parse result had no room for warnings or a skipped count (A06b `ParseResult` had four fields).** Smallest clean extension: two new fields at the END with defaults, so every earlier call with four values and every earlier test still works. `skipped` is a whole number >= 0. `warnings` is a tuple of short text lines, never body text. The contract kit walks dataclass fields; a tuple of text and an int need no kit change (the kit was not run in this build, that is part 4).
+
+**The rules (also in the parser's module text).**
+1. HTTP 204 raises `SourceEmptyResultError` (the A06b table: a fixtures answer with no data is NOT a valid empty result).
+2. A 200 answer whose body is empty or only whitespace raises `SourceFormatError` (the changed-format error). This follows rule 3 of the contract kit and docs/04 ("an empty body ... raises `SourceFormatError`").
+3. A `content-type` header whose media type (before `;`, lower case) is not `text/html` or `application/xhtml+xml` raises `SourceFormatError`. A missing header, or one with no media type, is accepted (the same rule as the fetcher's block detection for an HTML answer). The text never repeats the header value or any body text.
+4. A well-formed `fixtures` feed with zero match records is a valid EMPTY RESULT (no error). Evidence: the A06b text in `parsing.py` ("a well-formed body that lists zero matches is a valid empty result: it was understood") and the A07 reader text. The real samples do NOT show this state (110 and 120 entries), so it is tested only with a MADE UP page. A feed with no `KEY÷value` field at all stays the reader's `SourceFormatError`.
+5. Duplicate match id (exact text of the mapped `match_id`): the first entry is kept, each later one is dropped, and one warning per dropped entry is added: `duplicate match id '<id>': kept the entry at position <first>, dropped the entry at position <later>`. Positions are the reader's entry positions (0, 1, 2...). The id is cut at 30 characters; no other body text is shown. Every entry is mapped and checked BEFORE the duplicate test, so a broken later copy of an id is an error like any broken entry, never dropped silently.
+6. Skipped non-fixture entries (observed: `SA÷1` and the `ZA÷` league header, 2 in each sample) are counted by the A07 reader and shown as `ParseResult.skipped`. Duplicates are not counted there. Empty records are not counted.
+Order of the checks: empty answer, content type, reader structure, then entry by entry in page order. The first failing entry still stops the parse (A07a rule).
+
+**Where the A06b contract has two statements about an empty 200 body.** `answer_is_empty` (parsing.py) says an empty or whitespace body, at any status, is `SourceEmptyResultError` for fixtures. The contract kit rule 3 and docs/04 say an empty body on a 200 answer is `SourceFormatError`. They cannot both hold for a 200 answer. Decision: 204 follows `answer_is_empty` (empty-result error); an empty or whitespace 200 body follows the kit and docs/04 (changed-format error), because part 4 will run the kit on this parser and rule 3 would fail otherwise. See the question in "Open problems".
+
+**What the real samples showed.** Both pages (EPL 110 entries, La Liga 120) have no duplicate match id, 2 skipped records each (`SA÷1`, `ZA÷`), and the saved content type is `text/html`. The replay fetcher serves them as `text/html`, and a test proves they pass the content-type rule through it.
+
+**Tests (offline, `tests/unit/`).** Duplicates on a real copy in memory, for BOTH leagues: one entry duplicated (first kept, later dropped, warning text exact, record count = independent entry count + 1 - 1, records equal the unmutated parse); a copy placed BEFORE entry 0 (the first on the page wins); the same entry twice; two different entries once each. Skipped count equals an independent regex count on both pages (comment says how it was counted). Zero fixtures: made-up page. Empty body, 204, wrong content type: one group each, exact error type (`type(error) is ...`), no body text and no header text in the message. A07a unchanged: the SHA-256 of the records of both pages equals a digest taken with the unchanged build_17_4 code before any change in this build. Samples unchanged: hashes before and after (also the existing session guard).
+
+**Change to an earlier test (no test weakened or deleted).** In `test_flashscore_fixtures_parser.py`, `test_no_partial_result_is_returned_on_failure` parsed two made-up entries with the SAME id and expected two records. Under the new rule the second is a duplicate. Its data now gives the second entry its own id (`MADEUP02`); the assertion and the intent are unchanged. All other earlier tests pass unchanged.
+
+**Checks run in this build (this sandbox had no internet).** See the reply for the real output. `uv sync --locked` could NOT run (DNS failure), so `uv run ...` was not used: `ruff check .` (ruff 0.16.9, the lockfile has 0.17.6) passed and `ruff format --check .` passed; the full `mypy .` and the full `pytest` could not run on the locked toolchain because curl_cffi, selectolax, structlog, tenacity, psycopg, fastapi and pytest-asyncio were not installed. The pure-parser tests were run with a local stand-in for the missing packages kept outside the project. NOT run: `uv sync --locked`, `uv run mypy .`, `uv run pytest` (full, with async tests), the service start and `/health` check, the contract kit on the new parser (part 4).
+
+**Not verified.** That the rules hold on the real locked toolchain; the async tests; `/health` after this change; that an empty-feed page (zero fixtures) exists on the real site; that real responses always carry `text/html` (only the saved header of two samples is known).
+
+**Decisions and assumptions.** Duplicates are compared on the exact mapped id text (no trimming). A missing content-type header is accepted. `warnings` are plain text lines (no code field) to keep the extension small. Skipped entries are shown in `skipped`, not as warnings, so a normal page gives no warnings.
+
+**Open problems / questions.**
+1. Empty 200 body for fixtures: keep the kit's changed-format error (done here) or change the kit and docs/04 to follow `answer_is_empty` (empty-result error)? A06b contradicts itself; needs an owner decision before part 4.
+2. Should a whitespace-only 200 body be the same case as an empty one (done here) or an empty-result?
+3. Earlier open items (the `league_name` value, the status `3`) are unchanged.
+
 ## Owner steps for next build
-One step, in Command Prompt (cmd): extract `build_17_4.zip` over the project folder, then in the project folder run the full check line, then push to GitHub:
+One step, in Command Prompt (cmd): extract `build_18_1.zip` over the project folder, run the full check line in the project folder, then push to GitHub:
 `uv sync --locked && uv run ruff check . && uv run ruff format --check . && uv run mypy . && uv run pytest && uv run python -m fanfeed.tools.samples check`
-If `ruff format --check` fails, run `uv run ruff format .` and run the whole line again.
+If `ruff format --check` fails, run `uv run ruff format .` and run the whole line again. Then: `git add -A && git commit -m "A07b part 1" && git push`

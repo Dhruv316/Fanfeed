@@ -1,4 +1,5 @@
 """The parser contract (A06b-1): what a parse function takes, returns and raises.
+(A07b part 1 added two optional result fields, `skipped` and `warnings`: see `ParseResult`.)
 
 THE CONTRACT
 A parser is a plain function `parse(raw: RawResponse) -> ParseResult[R]`.
@@ -80,12 +81,24 @@ def body_sha256(body: bytes) -> str:
 @dataclass(frozen=True, slots=True)
 class ParseResult[R: SourceRecord]:
     """What a parser returns. `body_sha256` ties the records to the exact bytes they came from
-    (the same body always gives the same hash; a changed body gives another one)."""
+    (the same body always gives the same hash; a changed body gives another one).
+
+    `skipped` and `warnings` (added in A07b part 1) say what the parser left out, so nothing is
+    dropped silently. Both are optional and default to "nothing", so earlier code and tests that
+    build a result with four values keep working.
+    - `skipped`: how many entries of the body were clearly not records and were left out
+      (for example headers and round titles). Never negative.
+    - `warnings`: one short line per thing the parser did that the caller may want to know (for
+      example a duplicate that was dropped). A line may name an id and positions but never holds
+      body text. Order is the order of the body.
+    """
 
     source: Source
     fetched_at: datetime
     body_sha256: str
     records: tuple[R, ...]
+    skipped: int = 0
+    warnings: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         if self.fetched_at.tzinfo is None or self.fetched_at.utcoffset() is None:
@@ -94,6 +107,12 @@ class ParseResult[R: SourceRecord]:
             raise ValueError("body_sha256 must be 64 lower-case hex characters")
         if not isinstance(self.records, tuple):
             raise TypeError("records must be a tuple")
+        if isinstance(self.skipped, bool) or not isinstance(self.skipped, int) or self.skipped < 0:
+            raise ValueError("skipped must be a whole number that is not negative")
+        if not isinstance(self.warnings, tuple) or not all(
+            isinstance(line, str) for line in self.warnings
+        ):
+            raise TypeError("warnings must be a tuple of text lines")
         for record in self.records:
             if record.source is not self.source:
                 raise ValueError("every record must have the source of the result")
@@ -109,13 +128,21 @@ class ParseResult[R: SourceRecord]:
 type Parser[R: SourceRecord] = Callable[[RawResponse], ParseResult[R]]
 
 
-def build_result[R: SourceRecord](raw: RawResponse, records: Iterable[R]) -> ParseResult[R]:
-    """The result for `raw`: its source, its fetched_at, the hash of its body and the records."""
+def build_result[R: SourceRecord](
+    raw: RawResponse,
+    records: Iterable[R],
+    skipped: int = 0,
+    warnings: Iterable[str] = (),
+) -> ParseResult[R]:
+    """The result for `raw`: its source, its fetched_at, the hash of its body and the records,
+    plus how many entries were skipped and the warnings (both default to nothing)."""
     return ParseResult(
         source=raw.source,
         fetched_at=raw.fetched_at,
         body_sha256=body_sha256(raw.body),
         records=tuple(records),
+        skipped=skipped,
+        warnings=tuple(warnings),
     )
 
 
