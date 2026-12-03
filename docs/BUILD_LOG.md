@@ -706,7 +706,114 @@ Order of the checks: empty answer, content type, reader structure, then entry by
 3. Earlier open items (empty 200 body, `league_name`, status `3`, far kickoff as warning or error, a record without `AA` counted as skipped) are unchanged.
 4. Part 4 (contract kit run, size and memory) is still to do.
 
+### A07b part 4.1: contract kit run on `parse_fixtures` (build_18_4_1)
+
+**What changed.** New `tests/unit/test_flashscore_contract_kit.py` (8 test cases) and this section. No change to `src/`, to `tests/contract_kit/` (read only, `runner.py` untouched), to any real sample, to CLAUDE.md or to any foundation file. No parser bug was found, so no parser change. No new dependency.
+
+**Wiring.** The kit had no pytest entry point on a real parser (`test_contract_kit.py` proves the kit with MADE UP parsers only), so the new file is the entry point: it calls `check_parser_contract(partial(parse_fixtures, league_key=...), Capability.FIXTURES, [sample])`. It is a normal test file under `tests/unit/`, so `uv run pytest` (rule 4 line) runs it.
+
+**Chosen samples.** The two real HTML fixtures pages: `fixtures_na_20261129-091451.html` (Premier League, 110 fixtures) and `fixtures_na_20261130-202219.html` (La Liga, 120). The two JSON data files are not fixtures pages (no match in them, see Build 20), so `parse_fixtures` is not run on them. Each page is its own test id (the file name), so a failure names the sample.
+
+**Kit results by check name** (5 rules x 2 samples = 10 checks, from the run in this build, see below):
+- rule 1 `same-input-same-output`: passed on both pages.
+- rule 2 `no-network`: passed on both pages.
+- rule 3 `malformed-input-is-changed-format`: passed on both pages for the sub-cases "empty body" and "wrong content type". Sub-case "truncated JSON": NOT APPLICABLE (see below).
+- rule 4 `no-naive-datetimes`: passed on both pages.
+- rule 5 `records-validate`: passed on both pages.
+
+**Not applicable: rule 3, sub-case "truncated JSON".** Why: the kit builds this sub-case only when the sample's extension is `json` (`_truncated_json_body` in `tests/contract_kit/rules.py`), and the chosen samples are `.html`. The JSON samples cannot be used instead because they are not fixtures pages. Evidence: the test `test_every_defined_rule_runs_and_the_not_applicable_case_is_listed` records the sub-cases the kit really built for each page (exactly "empty body" and "wrong content type") and compares them with the three sub-cases the kit knows minus the listed one. The nearest real behavior for an HTML page, a page cut off, is covered by the A07b-3 tests (`test_flashscore_fixtures_truncation.py`), not by the kit.
+
+**Tests.** (1) The kit on each real page, separate ids. (2) Both leagues covered, `checks == rules x samples`. (3) The kit's rules equal the five expected (number and name): a rule added or dropped fails the test. (4) A recording copy of every rule shows each rule ran once on each page, and the not-applicable list is explicit with a reason. (5) MADE UP check of the check: a run with a rule dropped is detected. (6) The real `fixtures_*` files have the same hashes before and after the kit run, and equal to the SHA-256 recorded in Build 20. Tests skip with a reason if a real page is absent; in this build 0 skipped.
+
+**Real output of checks.** Environment: Python 3.13 and `ruff 0.16.9` were available; NO internet, so `uv sync --locked` failed (DNS error) and the locked packages (pytest-asyncio, curl_cffi, structlog, tenacity, fastapi, psycopg, selectolax) are not installed. pydantic 2.13.5, pytest 9.1.1 and mypy are installed (not the locked versions).
+- `uv sync --locked`: FAILED (no internet), NOT run successfully.
+- `ruff format .`: 172 files left unchanged (new file already formatted). `ruff format --check .`: passes through that run (NOT run through `uv`).
+- `ruff check .`: 1 error, in a file this build did not touch: `tests/unit/test_flashscore_fixtures_sanity.py:234` (rewrite `MAX_KICKOFF_DISTANCE == timedelta(days=365)`, a rule of this ruff 0.16.9, which may not be the locked version). Not changed here (no earlier test or ruff setting may change). Please check with the locked ruff. The new file has no ruff error.
+- `uv run mypy .`: NOT run. A run on the new file with throwaway stand-ins for missing packages gave only errors from the stand-in `structlog`, none in the new file.
+- `uv run pytest`: NOT run with the locked toolchain. With throwaway stand-ins (outside the project) for structlog: the new file 8 passed, 0 skipped; the Flashscore, contract-kit, parse-contract and record test files: 866 passed, 3 failed. The 3 failures are `async` tests that need the missing pytest-asyncio (`test_real_sample_through_the_replay_fetcher[...]` x2, `test_the_kit_can_be_called_from_inside_a_running_event_loop`); they are not related to this build. The whole suite could not be collected (fastapi, psycopg missing).
+- `uv run python -m fanfeed.tools.samples check`: NOT run. Service start and `/health` 200: NOT run (fastapi missing).
+- Sample files: SHA-256 of all `tests/fixtures/flashscore` files before and after are identical (`diff` empty), and equal to the Build 20 list.
+
+**Not verified.** Everything marked NOT run, above all the full rule 4 line on the locked toolchain, the 3 async tests, `/health`, and whether the locked ruff accepts `test_flashscore_fixtures_sanity.py:234`.
+
+**Decisions and assumptions.**
+- The test imports `_damaged_responses` from the kit (a private name) only to read which rule 3 sub-cases the kit built; the kit file is not changed.
+- Only the two HTML pages are chosen samples; the JSON files are not fixtures pages.
+- The pinned hashes in the new test come from Build 20 and equal the received files.
+
+**Open problems / questions.**
+1. The kit, `ruff check` and the async tests must be confirmed on the owner's locked toolchain (rule 4 line).
+2. Earlier open items (empty 200 body, `league_name`, status `3`, far kickoff as warning or error, a record without `AA` counted as skipped) are unchanged.
+3. Parts 2 (size and memory) and 3 (determinism, closing checks, A07b summary) are still to do.
+
+### A07b part 4.2: size and memory of `parse_fixtures` (build_18_4_2)
+
+**What changed.** New `tests/unit/test_flashscore_size_and_memory.py` (6 test cases) and this section. No change to `src/`, to `tests/contract_kit/` (`runner.py` untouched), to any real sample, to CLAUDE.md, to `pyproject.toml` or to any foundation file. The measurements found no bug, so there is no parser change. No new dependency.
+
+**How measured.** Chosen samples: the two real HTML fixtures pages (the JSON files hold no match). The raw body is read from the file BEFORE the measurement starts. Time: `time.perf_counter` around one `parse_fixtures` call, WITHOUT tracemalloc (tracemalloc slows Python). Peak memory: a separate run under `tracemalloc` (`reset_peak()` right before the parse, peak read right after, so only the parse is counted; `gc.collect()` before starting). One warm-up parse was done first. Numbers come from: Python 3.13.18, Linux 6.18 x86_64, 2 vCPU Intel Xeon 2.3 GHz, 8 GB RAM (a cloud container, not the 512 MB host and not the owner's Windows PC). Numbers differ per machine; only the order of magnitude carries over.
+
+**Single-run measurement, largest sample.** Largest by bytes of the chosen samples: `fixtures_na_20261129-091451.html` (Premier League), 521,354 bytes, 110 fixtures returned. 5 repeated single runs:
+
+| | min | median | max |
+|---|---|---|---|
+| time | 0.00205 s | 0.00211 s | 0.00216 s |
+| peak traced memory | 267,215 B | 267,215 B | 267,215 B |
+
+The memory peak is identical in all 5 runs (about 261 KiB, about half the size of the page): the parse is deterministic in allocations.
+
+**Repeated-run measurement (20 parses in a row, one process, same sample).**
+- Peak of the whole series: 276,703 B (about 1.04 times one parse: no growth of the peak).
+- Traced memory still held after `gc.collect()`: after run 1 = 8,396 B; after run 20 = 9,538 B. Difference +1,142 B (the same in two runs of the series).
+- Extra check (not in the tests): the same loop with 200 and 2,000 runs held 18,270 B after 200 and 12,702 B after 2,000. It does not grow with the number of runs.
+- Result: NOT accumulating. The ~1 KB difference is interpreter and tracemalloc bookkeeping, about 0.4 % of one parse peak. Had the parse result been kept, 19 runs would hold about 5 MB.
+
+**Per-sample table** (every chosen real sample; time is the median of 5 timed runs, memory the peak of a tracemalloc run):
+
+| sample | bytes | fixtures | seconds | peak memory (bytes) |
+|---|---|---|---|---|
+| `fixtures_na_20261129-091451.html` (Premier League) | 521,354 | 110 | 0.0021 | 267,215 |
+| `fixtures_na_20261130-202219.html` (La Liga) | 477,643 | 120 | 0.0023 | 290,780 |
+
+The La Liga page is smaller but has more fixtures, so it uses a little more memory and time: cost follows the number of fixtures, not only the bytes. Both are tiny next to the 512 MB host (the peak is about 0.05 % of it).
+
+**Tests** (all offline, in `tests/unit/test_flashscore_size_and_memory.py`):
+1. Largest sample: time under 10 s and peak under 50 MB, plus the same number of records in the timed and the traced run.
+2. The largest sample is the one measured here (name, 521,354 bytes, 110 fixtures): a changed sample or a changed fixture count is noticed.
+3. 20 runs: held memory after run 20 minus after run 1 is at most 1 MiB, and the series peak is under 50 MB.
+4. Largest-sample selection checked against an independent listing (`os.scandir` / `stat`, not reading the files), and unique.
+5. MADE UP files of known sizes: the selection function picks the biggest in any order, errors on an empty list and on a tie.
+6. The real `fixtures_*` files have the same SHA-256 before and after the parse and measurement runs, and equal to the Build 20 hashes.
+Tests that need a real sample skip with a reason when it is absent; in this build 0 skipped. The tests print nothing and use no sleeps.
+
+**How the limits were chosen.** Also written in the test file comment.
+- Peak memory limit 50 MB: about 190 times the measured peak (the task: at least 50 times, never above 100 MB), a tenth of the host.
+- Time limit 10 s: thousands of times the measured 2.1 ms (the task: at least 50 times, never below 5 s). A slow, busy machine cannot trip it.
+- Retained-memory margin 1 MiB: about 900 times the measured +1.1 KB, so noise cannot trip it; a leak of even a tenth of one parse peak per run (about 27 KB x 19 runs) would.
+
+**Real output of checks.** Environment: Python 3.13 and `ruff` were available; NO internet, so `uv sync --locked` failed (DNS error, same as the last build) and the locked packages (structlog, tenacity, fastapi, psycopg, curl_cffi, selectolax, pytest-asyncio) are not installed. The tests were run with throwaway stand-ins for `structlog` and `tenacity` kept OUTSIDE the project.
+- `uv sync --locked`: FAILED (no internet), NOT run successfully.
+- `ruff format .`: 173 files left unchanged after the final edit; `ruff format --check .`: 173 files already formatted (plain `ruff`, NOT through `uv`).
+- `ruff check .`: 1 error, the same one as in build_18_4_1, in a file this build did not touch: `tests/unit/test_flashscore_fixtures_sanity.py:234` (`MAX_KICKOFF_DISTANCE == timedelta(days=365)`, a rule of the ruff version here, which may not be the locked one). Not changed (no earlier test may change). The new file has no ruff error.
+- `uv run mypy .`: NOT run with the locked toolchain. Plain mypy reports 91 errors in 24 files, all from the missing packages (import-not-found and what follows from it); the new file has none.
+- `uv run pytest`: NOT run with the locked toolchain; the whole suite cannot be collected (fastapi, psycopg missing). The new file alone: 6 passed, 0 skipped. The Flashscore, contract-kit, parse-contract, record and real-sample test files together: 871 passed, 3 failed, 0 skipped. The 3 failures are the same async tests as in the last build (they need the missing pytest-asyncio); not related to this build.
+- `uv run python -m fanfeed.tools.samples check`: NOT run. Service start and `/health` 200: NOT run (fastapi missing).
+- Sample files: SHA-256 of all files in `tests/fixtures/flashscore` before and after are identical (`diff` empty) and equal to the Build 20 list.
+
+**Not verified.** Everything marked NOT run, above all the full rule 4 line on the locked toolchain, the 3 async tests, `/health`. Also: the numbers on the real 512 MB Render host (only this container was measured); behaviour on a page larger than the two saved ones (no larger real sample exists); memory of the whole service (only the parse call was traced, not the fetch, the database or the API); peak process memory (RSS), because tracemalloc counts only Python allocations.
+
+**Decisions and assumptions.**
+- Time and memory are measured in separate runs, because tracemalloc slows the parse down.
+- "Chosen samples" are the two HTML pages (same as part 4.1); the JSON files are not fixtures pages.
+- The test limits are far from the measurements on purpose; they catch a gross regression (a copy of the page per fixture, a kept result, a runaway loop), not small changes.
+- The measured values (name, bytes, fixture count) are pinned in a test, so a replaced sample is noticed and the log has to be redone.
+
+**Open problems / questions.**
+1. The rule 4 line, the one `ruff check` error and the 3 async tests must be confirmed on the owner's locked toolchain.
+2. Optional, for A11: measure peak RSS of the whole service on the Render host.
+3. Earlier open items (empty 200 body, `league_name`, status `3`, far kickoff as warning or error, a record without `AA` counted as skipped) are unchanged.
+4. Part 3 (determinism, closing checks, A07b summary) is still to do.
+
 ## Owner steps for next build
-One step, in Command Prompt (cmd): extract `build_18_3.zip` over the project folder, run the full check line in the project folder, then push to GitHub:
+One step, in Command Prompt (cmd): extract `build_18_4_2.zip` over the project folder, run the full check line in the project folder, then push to GitHub:
 `uv sync --locked && uv run ruff check . && uv run ruff format --check . && uv run mypy . && uv run pytest && uv run python -m fanfeed.tools.samples check`
-If `ruff format --check` fails, run `uv run ruff format .` and run the whole line again. Then: `git add -A && git commit -m "A07b part 3" && git push`
+If `ruff format --check` fails, run `uv run ruff format .` and run the whole line again. Then: `git add -A && git commit -m "A07b part 4.2" && git push`
