@@ -61,18 +61,80 @@ docs/BUILD_LOG.md, "A07b part 1"):
    league header) are skipped by the reader; their number is `ParseResult.skipped`. Duplicates are
    not counted there (they are fixtures, and have a warning).
 Mapping behavior (status, kickoff, fields) is unchanged from A07a.
+
+A07b PART 2 RULES (decided in docs/BUILD_LOG.md, "A07b part 2"):
+6. MISSING REQUIRED FIELD. The required fields are the ones the A07a field mapping reads (observed
+   in all 230 entries of the samples): `AA` (match id), `AD` (kickoff), `AB` (status), `AE` (home
+   name), `AF` (away name), `PX` (home team id), `PY` (away team id). An entry that lacks one raises
+   a `SourceFormatError` that names the entry position and the step or field: `FieldValueError`
+   (AE, AF, PX, PY, a blank AA), `FixtureEntryError` step `status` (AB) or `kickoff` (AD). Never
+   body text. A record without `AA` is not a fixture entry for the reader (it starts with `AA÷`),
+   so it is counted in `ParseResult.skipped`, not raised: see the open question in the log.
+   Not required (all other keys of `RawFixtureEntry`): the parser never reads them.
+7. SANITY, KICKOFF. A kickoff more than 365 days before or after the response's `fetched_at`
+   (never the clock; exactly 365 days is inside) adds one WARNING to `ParseResult.warnings` and
+   the entry is kept: `kickoff far from fetch time: entry <position> is <days> days
+   (rounded up) <before|after> fetched_at (limit 365 days)`. A06b defines no
+   threshold and no flag-or-error choice, so one year and a warning were chosen (see the log). A
+   warning, not an error, because a parser does not judge values (A11 does) and a real fixture
+   list must not be lost for one odd date.
+8. SANITY, TEAMS. The home team equal to the away team (same name ignoring case and outer spaces,
+   or the same team id) raises `FixtureEntryError` step `record`, naming the position. The record
+   model refused it before too (also step `record`, with an empty field list); this check comes
+   first so the message is clear and the step stays the same as in A07a.
+9. GARBAGE INPUT. Random bytes, the text `null`, `[]`, `{}`, deeply nested brackets and non-UTF-8
+   bytes all end in `SourceFormatError` (the marker is not found, or the feed is not valid UTF-8).
+   No guard against nesting or size is needed or added: the body is never parsed as JSON or any
+   nested form, only searched and split, so there is no recursion and the work is linear.
+   Size limits are part 4.
+Order of the checks for each entry: fields, status, kickoff, teams (step `record`), record, then
+the kickoff warning, then the duplicate test.
+
+A07b PART 3 RULE (decided in docs/BUILD_LOG.md, "A07b part 3"):
+10. TRUNCATION. A cut page must never come back as a complete result. Two parts, both raise the
+    changed-format error (`SourceFormatError`), and the text holds no body, only what is missing:
+    a) A cut INSIDE the `fixtures` feed. The reader already needs the closing backtick of the
+       feed. The feed holds no backtick of its own (observed in both samples), so every cut
+       inside the feed, in the middle of an entry, a string, a separator or right before the
+       closing backtick, removes it and raises "the fixtures feed has no end". A cut before the
+       feed raises "marker not found" or "does not start with its data". Fully detectable.
+    b) A cut AFTER the feed. The feed is the fourth of four feeds and sits at about 53% to 69%
+       of the page (EPL 53.3% to 68.6%, La Liga 53.2% to 67.1%); the page goes on for about a
+       third of its length. A cut there leaves the whole feed readable. The only anchor that
+       the sample shows is the end of the document: both pages end with `</html>` and a line
+       break (that tag appears once in each file, after the feed). So: a body that opens an HTML
+       document (`<html`, any case, followed by a space or `>`) must hold a closing `</html>`
+       (any case) after the feed marker. Bytes after the closing tag are not judged (an earlier
+       A07b part 2 test adds garbage around a real page). A body that never opens a document (a
+       bare script fragment) has nothing to compare with and is not checked by this part.
+       Cutting only the final line break is NOT detectable and is harmless (no content is lost).
+    NO COUNT GUARD. The page declares `allEventsCount: N` after each feed, but it is the
+    season total of that kind, not the length of the feed (EPL fixtures feed 110 entries,
+    declared 266; La Liga 120, declared 240), so it cannot be compared for equality; as an upper
+    bound it can never trip on a cut (a cut makes the number of entries smaller). So no
+    plausibility guard is added. Not covered: a body cut by the network is the fetcher's job;
+    a live page whose feed itself is shorter than the site holds is not detectable at all.
+Order of the checks: empty answer, content type, reader structure (rule 10a), end of the page
+(rule 10b), then entry by entry.
 """
 
+import re
+from datetime import timedelta
 from typing import Final, Literal
 
 from pydantic import ValidationError
 
+from fanfeed.domain.common import same_name
 from fanfeed.domain.enums import Source
 from fanfeed.domain.errors import SourceEmptyResultError, SourceFormatError
 from fanfeed.sources.fetch.models import RawResponse
 from fanfeed.sources.flashscore.config import FLASHSCORE_FIXTURES_CONFIG, FlashscoreFixturesConfig
 from fanfeed.sources.flashscore.fields import map_entry_fields
-from fanfeed.sources.flashscore.fixtures_reader import RawFixtureEntry, read_raw_fixture_entries
+from fanfeed.sources.flashscore.fixtures_reader import (
+    FEED_MARKER,
+    RawFixtureEntry,
+    read_raw_fixture_entries,
+)
 from fanfeed.sources.flashscore.kickoff import KickoffValueError, kickoff_to_utc
 from fanfeed.sources.flashscore.status_mapping import map_raw_status
 from fanfeed.sources.parsing import ParseResult, build_result, changed_format, is_empty_answer
@@ -82,6 +144,12 @@ EntryStep = Literal["status", "kickoff", "record"]
 
 _SHOWN_CHARS: Final = 30
 _HTML_MEDIA_TYPES: Final = frozenset({"text/html", "application/xhtml+xml"})
+# ASSUMPTION (A06b has no threshold): a kickoff further than this from fetched_at is flagged.
+MAX_KICKOFF_DISTANCE: Final = timedelta(days=365)
+# Observed in both samples: the page opens with `<html lang=...>` and ends with `</html>` and a
+# line break (the closing tag appears once, after the feed). Used only for rule 10b.
+_HTML_OPEN: Final = re.compile(rb"<html[\s>]", re.IGNORECASE)
+_HTML_CLOSE: Final = re.compile(rb"</html\s*>", re.IGNORECASE)
 
 
 class FixtureEntryError(SourceFormatError, ValueError):
@@ -125,6 +193,10 @@ def _record(
         kickoff = kickoff_to_utc(entry.ad)
     except KickoffValueError as error:
         raise _entry_error(entry, "kickoff", error.message) from error
+    if same_name(fields.home_team_name.strip(), fields.away_team_name.strip()) or (
+        fields.home_source_team_id.strip() == fields.away_source_team_id.strip()
+    ):
+        raise _entry_error(entry, "record", "the home team and the away team are the same team")
     try:
         return FixtureRecord(
             source=raw.source,
@@ -148,6 +220,20 @@ def _record(
         raise _entry_error(entry, "record", f"the record was refused (fields: {names})") from error
 
 
+def _kickoff_warning(record: FixtureRecord, position: int) -> str | None:
+    """A warning line if the kickoff is more than a year from fetched_at, else None."""
+    distance = record.kickoff - record.fetched_at
+    if abs(distance) <= MAX_KICKOFF_DISTANCE:
+        return None
+    side = "after" if distance > timedelta(0) else "before"
+    gap = abs(distance)
+    days = gap.days + (1 if gap.seconds or gap.microseconds else 0)  # rounded up
+    return (
+        f"kickoff far from fetch time: entry {position} is {days} days {side} "
+        f"fetched_at (limit {MAX_KICKOFF_DISTANCE.days} days)"
+    )
+
+
 def _check_answer(raw: RawResponse) -> None:
     """Rules 1 and 2: empty answers and the content type. Raises; the text holds no body."""
     if is_empty_answer(raw):
@@ -164,6 +250,16 @@ def _check_answer(raw: RawResponse) -> None:
         raise changed_format(raw.source, "the content type is not HTML")
 
 
+def _check_page_end(raw: RawResponse) -> None:
+    """Rule 10b: a page that opens `<html` needs a `</html>` after the feed. No body in the text."""
+    body = raw.body
+    if _HTML_OPEN.search(body) is None:
+        return
+    # The reader found the marker (it ran first), so `find` cannot be -1 here.
+    if _HTML_CLOSE.search(body, body.find(FEED_MARKER)) is None:
+        raise changed_format(raw.source, "the page is cut: no closing HTML tag after the feed")
+
+
 def parse_fixtures(
     raw: RawResponse,
     league_key: str,
@@ -178,6 +274,7 @@ def parse_fixtures(
     """
     _check_answer(raw)
     read = read_raw_fixture_entries(raw)
+    _check_page_end(raw)
     config.league(league_key)
     records: list[FixtureRecord] = []
     first_position: dict[str, int] = {}
@@ -185,6 +282,9 @@ def parse_fixtures(
     for entry in read.entries:
         # Every entry is checked in full, so a broken copy of an id is an error, never dropped.
         record = _record(raw, entry, league_key, config)
+        far = _kickoff_warning(record, entry.position)
+        if far is not None:
+            warnings.append(far)
         kept_at = first_position.get(record.match_id)
         if kept_at is not None:
             warnings.append(

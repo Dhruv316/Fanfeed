@@ -39,11 +39,16 @@ LEAGUES = list(PAGES)
 # Entry count of each `fixtures` feed: `str.count("~AA÷")` on the text between the backticks that
 # follow `cjs.initialFeeds['fixtures']` (the same independent count as A07a part 4).
 ENTRY_COUNT = {PREMIER_LEAGUE_KEY: 110, LA_LIGA_KEY: 120}
-FETCHED_AT = datetime(2031, 5, 6, 7, 8, 9, tzinfo=UTC)  # MADE UP
+# MADE UP. Since A07b part 2 a kickoff more than a year from fetched_at gets a warning, so the
+# fetch time used with the made-up pages and real samples must be near the 2026/27 kickoffs.
+FETCHED_AT = datetime(2026, 12, 1, 8, 0, 0, tzinfo=UTC)
+# MADE UP: the fetch time used when the "before this build" digests below were taken.
+DIGEST_FETCHED_AT = datetime(2031, 5, 6, 7, 8, 9, tzinfo=UTC)
 MARKER = b"cjs.initialFeeds['fixtures']"
 
 # "Before this build" evidence: SHA-256 of the records' JSON (one per line, page order) that the
-# UNCHANGED build_17_4 `parse_fixtures` gave for each real page, with `fetched_at` = FETCHED_AT
+# UNCHANGED build_17_4 `parse_fixtures` gave for each real page, with `fetched_at` =
+# DIGEST_FETCHED_AT
 # and league as keyed here. Taken by running the build_17_4 code before any change in A07b.
 BEFORE_RECORDS_SHA256 = {
     PREMIER_LEAGUE_KEY: "c6123a4aa37aa924f8df990eba9b3b843d96614d3c5599f526e6bc7acfe2cbb0",
@@ -55,6 +60,7 @@ def _raw(
     body: bytes,
     status: int = 200,
     headers: dict[str, str] | None = None,
+    fetched_at: datetime = FETCHED_AT,
 ) -> RawResponse:
     return RawResponse(
         source=Source.FLASHSCORE,
@@ -62,7 +68,7 @@ def _raw(
         status=status,
         headers={} if headers is None else headers,
         body=body,
-        fetched_at=FETCHED_AT,
+        fetched_at=fetched_at,
         elapsed_ms=1,
     )
 
@@ -462,15 +468,19 @@ def test_the_empty_and_content_type_errors_pass_through_the_a06b_parse_response(
 
 @pytest.mark.parametrize("league_key", LEAGUES)
 def test_real_records_are_the_same_as_before_this_build(league_key: str) -> None:
-    result = _parse(_raw(_sample_body(league_key)), league_key)
+    body = _sample_body(league_key)
+    result = _parse(_raw(body, fetched_at=DIGEST_FETCHED_AT), league_key)
     digest = hashlib.sha256(
         "\n".join(record.model_dump_json() for record in result.records).encode()
     ).hexdigest()
     assert digest == BEFORE_RECORDS_SHA256[league_key]
     # Apart from the two new fields (nothing to warn about, 2 header records skipped), the result
     # is the one A07a gave: the records are the same bytes of JSON as before.
-    assert result.warnings == ()
     assert result.skipped == 2
+    # With a fetch time near the kickoffs there is nothing to warn about.
+    near = _parse(_raw(body), league_key)
+    assert near.warnings == ()
+    assert near.skipped == 2
 
 
 # ---- real samples unchanged ---------------------------------------------------------------------
