@@ -25,7 +25,9 @@ from fanfeed.db.pool import Database
 
 ROOT = Path(__file__).resolve().parents[2]
 MIGRATIONS_DIR = ROOT / "supabase" / "migrations"
-SMOKE_TEST_FILE = "test_fetch_smoke.py"
+# The opt-in smoke tests need no database; each has its own skip condition (an environment
+# variable), so the database skip below must not touch them.
+SMOKE_TEST_FILES = frozenset({"test_fetch_smoke.py", "test_flashscore_smoke.py"})
 SKIP_REASON = (
     "TEST_DATABASE_URL is not set. Integration tests need a real PostgreSQL "
     "(same major version as Supabase); see README.md, section 'Integration tests'."
@@ -39,8 +41,7 @@ def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item
     skip = pytest.mark.skip(reason=SKIP_REASON)
     for item in items:
         path = Path(str(item.path)).resolve()
-        # The opt-in fetch smoke test needs no database; it has its own skip condition.
-        if here in path.parents and path.name != SMOKE_TEST_FILE:
+        if here in path.parents and path.name not in SMOKE_TEST_FILES:
             item.add_marker(skip)
 
 

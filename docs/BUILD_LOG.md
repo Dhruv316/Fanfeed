@@ -986,9 +986,70 @@ Made-up samples are written only to pytest's temporary folder, never under `test
 1. The ruff version problem is unsolved from the builder's side: it can only be settled by running the owner step below with the locked ruff, and by pasting `git status --short`.
 2. The `fetch_fixtures(league_key)` signature question from part 1 is still open (owner decision before A09).
 
+### Build 19, prompt A07c-4.1 (part 1 of 2 of A07c-4): opt-in smoke test and its offline guard tests
+
+**What changed.**
+- New `tests/integration/test_flashscore_smoke.py`: ONE opt-in smoke test (`test_flashscore_fixtures_real_world_smoke`). It is skipped unless the environment variable `FANFEED_SMOKE_FLASHSCORE` is exactly `1` (unset, empty, `0`, `true`, ` 1` and every other value skip it, with the reason shown). When switched on it builds the real `CurlFetcher`, wraps it in a `ResilientFetcher` and hands that to `FlashscoreFixturesAdapter`, then asks for each configured league once.
+- New `tests/unit/test_flashscore_smoke_guard.py`: the offline guard tests (50 test cases counted by hand, see below).
+- One small edit to `tests/integration/conftest.py`: the constant `SMOKE_TEST_FILE` (one name) became `SMOKE_TEST_FILES` (a set of two names: `test_fetch_smoke.py` and `test_flashscore_smoke.py`). Without this edit the conftest would have skipped the new smoke test with the DATABASE reason, because it skips every file in `tests/integration` except the named smoke file. This is a test-setup change, not a change of any A06 to A07c-3 behavior; a guard test covers it.
+- Unchanged: the adapter, the registration, every end-to-end test, every earlier test, the real samples, `pyproject.toml` (no ruff setting touched), dependencies (none added), foundation files, CLAUDE.md, docs/07, docs/08 and docs/09. No bug was found, so no source change and no regression test were needed.
+
+**Rules of the smoke test.**
+- At most one request per league. The policy is the default Flashscore policy from `Settings()` with `max_attempts` set to 1 (`smoke_policy()`), so the retry layer makes no second try, and the file has no retry loop. After the first error the test stops, so the second league is not asked and a block is not hammered (D12).
+- It prints only counts (`<league>: N fixtures, M entries skipped`) and the first three fixtures per league (home team, away team, kickoff time). It never prints a body, a header or an address.
+- No address is in the file: the leagues and their addresses come from `FLASHSCORE_FIXTURES_CONFIG`.
+- No credentials of any kind are read or printed. The only environment variable the file reads is the switch.
+- A fetch or parse error fails the test with `<league>: <ErrorType>: <short message>` (the message goes through `safe_description`, at most 200 characters, no body text). An error that is not a typed source error (a bug) is not hidden.
+- Checks: more than zero fixtures per league; every kickoff timezone-aware UTC; MOST kickoffs in the future, where "most" means MORE THAN HALF of them are after the `fetched_at` of that answer (`future * 2 > total`).
+
+**What the guard tests prove (all offline; no real request is possible).**
+- The skip condition: for 11 values that are not `1` the file's skip mark is true and its reason names the variable; for `1` it is false (the file is imported with `monkeypatch.setenv` and `monkeypatch.delenv`, once per value). Three of those values (unset, `0`, `true`) are also run through a REAL pytest in a child process, which must report `1 skipped` with the reason and no pass or fail. The value `1` is never run, only evaluated and collected.
+- The file source has no URL-like text, no cookie, authorization, bearer, key, password, secret or token word, no configured host, address or league path, and no environment variable other than the switch.
+- Importing the file starts nothing (socket calls and the curl session factory are replaced by recorders; none is called). Collecting it in a child process with the switch at `1` and a socket guard also starts nothing, and finds exactly the one smoke test.
+- The smoke functions, run with test doubles: against the two REAL pages through `ReplayFetcher` (inside a `ResilientFetcher` with the smoke policy) there is exactly one request per league, in the configured order, with the configured URL; the printed output is exactly 2 x (1 count line + 3 fixture lines) and holds none of `<`, the feed key, the feed name, `content-type`, `text/html`, `http`, `www`. A retryable outage (made up) is fetched ONCE, fails with the typed name and message, and the second league is never asked. A junk body (made up) fails with `SourceFormatError` and the made-up body text is not in the message. A network-forbidden fetcher is built into the stack and closed with zero calls, and it fails the test when a fetch reaches it.
+- The three checks: made-up records show that 4 of 4, 3 of 4 and 1 of 1 in the future pass and 2 of 4, 1 of 4 and 0 of 4 fail; no fixtures fails; a kickoff with no time zone (built with `model_construct`, which skips validation) fails; the real pages replayed offline pass all three.
+- The real samples: a module fixture hashes all five files before and after the module; the two pages are also compared with the SHA-256 recorded in this log. Tests that need a real sample skip with a reason when it is absent: 4 test cases (the one-request/printing test, the replayed-pages test and the two hash cases). Expected with the samples present: 0 of the guard tests skipped; the smoke test itself is always skipped unless the owner switches it on.
+- A socket guard (loopback allowed, as in A07c-3) is active in every guard test, in the test process.
+
+**Ruff version used: NONE. Ruff 0.17.6 did NOT run.** `uvx ruff@0.17.6 --version` FAILED in this container (no internet: DNS error). No other ruff was run and none is reported as a check. Therefore NOTHING was formatted or linted by ruff; the new files were written by hand in the project style (double quotes, trailing commas where a call or def is split, import order as ruff's isort sorts it, every line at most 100 characters: checked with a script) and pass `py_compile`. "What ruff changed": nothing, because ruff did not run. They MAY need `uv run ruff format .` (the owner step does it).
+
+**Real output of the checks.**
+- `uv sync --locked`: NOT run (no internet).
+- `uv run ruff check .`, `uv run ruff format .`, `uv run ruff format --check .`: NOT run.
+- `uv run mypy .`: NOT run (no project dependencies installed here, Python 3.13 missing).
+- `uv run pytest`: NOT run. No passed or skipped counts exist.
+- `uv run python -m fanfeed.tools.samples check`: NOT run. Service start and `/health` 200: NOT run.
+- What WAS done: `py_compile` of the three edited or new test files (OK); a script that checks line length (at most 100), unused imports (none) and, on the smoke file, URL-like text, credential words and environment variable names (all clean); and a throwaway script, outside the project, that read the two real pages independently of the parser: every one of the 110 and 120 kickoff values is later than the capture time in the file name (110 of 110 and 120 of 120), which is why the replayed-pages test is expected to pass.
+- Real samples: SHA-256 of the 5 files in `tests/fixtures/flashscore` before and after this build: identical (see the report).
+- The owner's `git status --short` output was NOT pasted (the prompt had nothing under it), so which file ruff reformats on the owner's machine is unknown. The likeliest candidate is still `tests/unit/test_flashscore_closing_checks.py` (a quote-style difference between ruff versions seen in A07c-3), unconfirmed.
+
+**What was NOT verified.** Everything that needs the toolchain: ruff 0.17.6 check and format of the new files, mypy on them, that the 50 guard test cases pass, the skipped count, `/health`. Specifically at risk: the two child-process tests (they start `python -m pytest` and need `pytest-asyncio` and the project installed, as with `uv run`); the `ResilientFetcher` message for the outage test (the test expects the typed name `SourceUnavailableError` to pass through unchanged, as `RetryingFetcher` re-raises it); and that the junk body gives `SourceFormatError` (A07c-3 showed this for empty and wrong-type bodies, not for this exact body). The smoke test itself was never run, and it is the owner's to run: nothing here was fetched from the live site, so the request headers in the configuration remain UNVERIFIED.
+
+**Decisions and assumptions.**
+- The skip condition is `value == "1"` exactly, with no trimming, so ` 1` and `1 ` skip.
+- `smoke_enabled`, `smoke_policy`, `smoke_fetcher`, `fetch_each_league`, `print_report` and `check_results` are plain functions of the smoke file, so the guard tests can run them with test doubles. The test body only joins them.
+- "Future" is measured against the `fetched_at` of the answer, not the clock of the test machine, so the check is the same offline and online.
+- The smoke test stops at the first league error. The second league is then not fetched, which is the polite choice after a block.
+- The impersonation target is the library default (`FetchConfig()` with no `impersonate`), so no environment variable of the owner is read.
+- The guard tests use a network-forbidden fetcher where no data is needed, and `ReplayFetcher` or small made-up fetchers where the test needs an answer; none of them can reach the network.
+
+**Open problems.**
+1. The ruff problem is unsolved from the builder's side and stays so until the owner step below runs with the locked ruff and the owner pastes `git status --short`.
+2. The `fetch_fixtures(league_key)` signature question (registry versus protocol) from A07c-1 is still open (owner decision before A09).
+3. Season end: the "most kickoffs in the future" check can fail for a good reason when a league has almost no matches left (end of season). If it fails, look at the printed fixtures before suspecting the adapter.
+
 ## Owner steps for next build
-One step, in Command Prompt (cmd), in the project folder: extract `build_19_3.zip` over the project folder, then run these commands one after the other:
-1. `uv run ruff check . --fix && uv run ruff format .`
-2. `uv sync --locked && uv run ruff check . && uv run ruff format --check . && uv run mypy . && uv run pytest && uv run python -m fanfeed.tools.samples check`
-3. `git status --short` (paste its output in the next chat: it shows which files ruff changed)
-4. `git add -A && git commit -m "A07c part 3" && git push`
+One step, in Command Prompt (cmd), in the project folder: extract `build_19_4_1.zip` over the project folder, then run these commands, one line after the other:
+
+```
+uv run ruff check . --fix && uv run ruff format .
+uv sync --locked && uv run ruff check . && uv run ruff format --check . && uv run mypy . && uv run pytest && uv run python -m fanfeed.tools.samples check
+set FANFEED_SMOKE_FLASHSCORE=1
+uv run pytest tests\integration -k flashscore -s -v
+set FANFEED_SMOKE_FLASHSCORE=
+git status --short
+```
+
+- Paste the printed output of the `uv run pytest tests\integration -k flashscore -s -v` line in the next chat (the counts and the first three fixtures per league are all it prints). That line makes one real request per league; run it once, not in a loop. If it says SKIPPED, the `set` line before it did not take effect: run the two lines again, one by one.
+- Paste the output of `git status --short` in the next chat too: it shows which files ruff changed.
+- Then push to GitHub: `git add -A && git commit -m "A07c part 4.1" && git push`
