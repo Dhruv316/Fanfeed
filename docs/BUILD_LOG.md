@@ -1038,18 +1038,96 @@ Made-up samples are written only to pytest's temporary folder, never under `test
 2. The `fetch_fixtures(league_key)` signature question (registry versus protocol) from A07c-1 is still open (owner decision before A09).
 3. Season end: the "most kickoffs in the future" check can fail for a good reason when a league has almost no matches left (end of season). If it fails, look at the printed fixtures before suspecting the adapter.
 
+### Build 19, prompt A07c-4.2 (part 2 of 2 of A07c-4): docs edits and closing summary of A07c and A07
+
+**What changed.** Docs only. No code, no test, no sample, no `pyproject.toml`, no dependency, no CLAUDE.md, no other foundation file. Edits, one by one:
+1. `docs/08_DECISIONS_LOG.md`: five new rows after D22, no existing row changed or renumbered.
+   - D23: Flashscore is the source for fixtures [OWNER] (the tag is from the prompt; D2 already names Flashscore as primary).
+   - D24: the chosen sample kind (the HTML fixtures page, the `fixtures` feed, both leagues; the JSON data file holds no match). Taken from the "Build 20" section of this log.
+   - D25: parser rule, duplicates (A07b part 1).
+   - D26: parser rule, truncation, with its known limit (A07b part 3).
+   - D27: parser rule, sanity checks (A07b parts 1 to 3: far kickoff is a warning, home equal to away, required fields, unknown status raises).
+   D25, D26 and D27 say in their "Why" column that they are builder choices of A07b, not yet confirmed by the owner, because the A07b sections of this log say the owner has not decided them. No decision was invented: every statement in the five rows comes from an earlier section of this log.
+2. `docs/09_OPEN_ITEMS.md`: the row "Which source provides fixtures? (Flashscore proposed) | A07" was found (exactly once) and removed. No other row was touched.
+3. `docs/07_ROADMAP_AND_BUILD_PLAN.md`: NOT edited. The rows A07, A07a, A07b and A07c already match what was built (sample study, configuration and reader; status and kickoff mapping into records; hardening and contract kit; adapter, registry and smoke test). The "done when" text of A07c says the smoke test returns fixtures for both leagues; that is still the owner's to confirm (see the smoke test status below), so the row is left as the target it is.
+4. This section and the new "Owner steps for next build" at the end of this file.
+
+**Real output of checks: NONE could run.**
+- First, the ruff version check: `uvx ruff@0.17.6 --version` FAILED (no internet: `client error (Connect)`, `dns error`). Ruff 0.17.6 did NOT run. No other ruff version was run and none is reported as a check.
+- Environment: Python 3.12.3 only (the project needs 3.13), no `pytest`, `ruff`, `mypy`, `pydantic` or `fastapi` installed. `uv sync --locked` FAILED with the same DNS error.
+- NOT run: `uv sync --locked` (failed), `ruff check`, `ruff format`, `ruff format --check`, `mypy`, `pytest` (no passed or skipped counts exist), `python -m fanfeed.tools.samples check`, the service start and `/health` 200.
+- What ruff changed: nothing, because ruff did not run. Only Markdown files were edited, and ruff does not read them, so no Python file changed in this build.
+- The owner's `git status --short` output was NOT pasted (the prompt had nothing under it), so the file that ruff reformats on the owner's machine is still unknown. The likeliest candidate is still `tests/unit/test_flashscore_closing_checks.py` (a quote-style difference between ruff versions, seen in A07c-1 and A07c-3). This is a guess, not confirmed.
+- Sample files: SHA-256 of every file under `tests/fixtures` before and after this build: see the report in the reply (`sha256sum -c`).
+
+**What was NOT verified.** The whole rule 4 check line on the locked toolchain. That the docs edits break no test: no test reads docs/08 or docs/09 as far as this log shows (the tests that read this log are the A07a status-mapping tests, which read the first column of the status table in the "A07a part 1" section; that section was not touched), but the real pytest did not run to prove it. `/health`. The smoke test (the owner's to run).
+
+**Decisions and assumptions.**
+- D25 to D27 are recorded as they were built, with the owner's confirmation marked as missing, instead of being presented as owner decisions.
+- The roadmap was not edited because nothing in its A07 to A07c rows is wrong.
+- The zip is named `build_19.zip` as the prompt says.
+
+#### Closing summary of A07c (adapter, registration, end-to-end tests, smoke test)
+
+**What exists now, and where.**
+- Adapter: `src/fanfeed/sources/flashscore/adapter.py`, class `FlashscoreFixturesAdapter(fetcher, config)`, method `fetch_fixtures(league_key)`. It builds the request from the configuration (URL, 5 clean headers, `expect="html"`) and calls `fetch_and_parse` with `partial(parse_fixtures, league_key=...)`. It catches and wraps nothing.
+- Registration: `src/fanfeed/sources/default_adapters.py`, `register_default_adapters(registry)` and `build_registry(settings, inner_fetchers, ...)`. `registry.py` is unchanged. Nothing calls `build_registry` yet (the service does not use the registry until A09).
+- End-to-end replay tests on the two real pages: `tests/unit/test_flashscore_replay_end_to_end.py`.
+- Opt-in smoke test: `tests/integration/test_flashscore_smoke.py` (one test, skipped unless `FANFEED_SMOKE_FLASHSCORE` is exactly `1`), plus the offline guard tests `tests/unit/test_flashscore_smoke_guard.py`. `tests/integration/conftest.py` names both smoke files in `SMOKE_TEST_FILES`.
+- The SIM300 fix of A07c-3: one line in `tests/unit/test_flashscore_fixtures_sanity.py` (the constant on the right side of `==` became a call on the left).
+
+**Tests that protect A07c** (counts as listed in the earlier sections; they come from stand-in runs or hand counts, NOT from the real `uv run pytest`, which has never run in any A07 to A07c build): `test_flashscore_adapter.py` 30, `test_flashscore_registration.py` 17 (2 skip without the samples), `test_flashscore_replay_end_to_end.py` 27, `test_flashscore_smoke_guard.py` 50 (4 skip without the samples; two of them start a child pytest), `tests/integration/test_flashscore_smoke.py` 1 (skipped by default).
+
+**Smoke test status: written, NOT yet run by the owner.** No smoke test output was pasted, so nothing is claimed about it. It makes at most one request per league and stops at the first error. The request headers in the configuration are still UNVERIFIED against the live site: nothing has ever been fetched from Flashscore. The command is in the "Build 19, prompt A07c-4.1" section's owner step of the previous build (`set FANFEED_SMOKE_FLASHSCORE=1`, then `uv run pytest tests\integration -k flashscore -s -v`, then `set FANFEED_SMOKE_FLASHSCORE=`); run it once, not in a loop. If it fails near the end of a season, look at the printed fixtures before suspecting the adapter (the "most kickoffs in the future" check).
+
+#### Closing summary of A07 as a whole (A07, A07a, A07b, A07c)
+
+**What exists now, and where** (all under `src/fanfeed/sources/flashscore/` unless a path says otherwise):
+- `config.py` (A07): league keys `premier-league` and `la-liga`, page URLs, 5 clean headers, tournament and stage ids, `build_fixtures_url`, `UnknownLeagueError`.
+- `fixtures_reader.py` (A07): `read_raw_fixture_entries`, the `fixtures` feed of the HTML page to `RawFixtureEntry` values (text as in the sample, markers counted).
+- `status_mapping.py` (A07a): only raw `1` is mapped, to `NOT_STARTED`; `3` is seen in `results` and deliberately unmapped.
+- `kickoff.py` (A07a): `AD` is read as a 10-digit UTC Unix epoch, with the typed `KickoffValueError`.
+- `fields.py` (A07a): id, names, team ids, league key, with `FieldValueError`.
+- `fixtures_parser.py` (A07a part 4, A07b): `parse_fixtures`, rules 1 to 10 (empty answer, content type, zero fixtures, duplicates, skipped count, required fields, far kickoff warning, home equal to away, garbage input, truncation), `FixtureEntryError`.
+- `src/fanfeed/sources/parsing.py` got the optional `skipped` and `warnings` fields (A07b part 1).
+- `adapter.py`, `default_adapters.py` and the smoke test (A07c, above).
+- The real samples under `tests/fixtures/flashscore/` (never edited) and the session guard in `tests/unit/conftest.py`.
+- Result on the real samples: the EPL page gives 110 records and the La Liga page 120, every one `NOT_STARTED` with raw status `1`, 2 skipped header records per page, no warning.
+
+**Tests that protect A07** (counts as listed in the earlier sections; stand-in or hand counts, NOT real pytest): `test_real_samples_unchanged.py` (count not stated in the log), `test_flashscore_config.py` 14, `test_flashscore_fixtures_reader.py` 34, `test_flashscore_status_mapping.py` 32, `test_flashscore_kickoff.py` 24, `test_flashscore_kickoff_hardening.py` 144, `test_flashscore_kickoff_invariants.py` 46, `test_flashscore_fields.py` 110, `test_flashscore_fixtures_parser.py` 39, `test_flashscore_fixtures_hardening.py` 48, `test_parse_result_notes.py` 5, `test_flashscore_fixtures_sanity.py` 196, `test_flashscore_fixtures_truncation.py` 31, `test_flashscore_contract_kit.py` 8, `test_flashscore_size_and_memory.py` 6, `test_flashscore_determinism.py` 30, `test_flashscore_closing_checks.py` 62. Known stand-in limits: 6 digest tests need real pydantic, and 3 async tests need `pytest-asyncio`; on Windows the time-zone sub-check of the determinism file shows as 2 skipped cases with its reason, which is expected.
+
+**Measurements** (a cloud container, not the 512 MB host): the largest sample (521,354 bytes, 110 fixtures) parses in about 2.1 ms with a peak of about 267 KB traced memory; La Liga (477,643 bytes, 120 fixtures) about 2.3 ms and 291 KB; 20 parses in a row hold +1.1 KB (no accumulation).
+
+**Open risks carried over from A07b** (from the A07b summary, unchanged):
+1. Truncation limit: a complete answer whose `fixtures` feed is a shorter window than the site holds is NOT detectable (`allEventsCount` is a season total). Option for A11: compare the fixture count with the previous good parse.
+2. Rule 10b needs `<html` in the body; a body without it is checked only for cuts inside the feed.
+3. Only status `1` is known for the `fixtures` feed; any other value raises and the whole page fails.
+4. The chained pydantic `ValidationError` of the `record` step (not reachable by data, not tested) repeats input values.
+5. Three short values (cut to 30 characters) appear in messages: match id, raw status, bad kickoff value.
+6. The whole A07 stack has never run together on the locked toolchain (every build used stand-ins or nothing), and ruff 0.17.6 has never run on any A07 file in a builder container.
+7. Everything about the live site is UNVERIFIED: the headers, whether a plain request returns the page, that `AD` is a true epoch, that `1` means not started, which side is home, that a live page keeps the same feed form.
+
+**Open items for A08** (owner decisions, none has been answered in this log):
+1. What happens to an unknown status: a new `MatchStatus` member, or the loud error for the whole page (now: loud error).
+2. What `league_name` holds in the record (now: our league key; the `ZA` header text and a configured display name are the alternatives).
+3. Whether status `3` is mapped to `FINISHED` (only matters if `results` is ever read).
+4. A far kickoff: warning (now) or error.
+5. A fixture record without `AA`: counted as skipped (now) or an error.
+6. Empty 200 body: changed-format error (now, follows the kit and docs/04) or empty-result error (follows `answer_is_empty`).
+7. Whether the three short shown values should go from the messages.
+8. The signature of `fetch_fixtures`: the `FixturesProvider` protocol has no league argument and the adapter takes an optional `league_key`; the protocol or the caller must change before A09.
+9. The smoke test output (headers and a plain request are UNVERIFIED until it runs).
+10. The owner's `git status --short` after `ruff check --fix` and `ruff format`, to find which file ruff 0.17.6 changes.
+A08 itself (team alias matching, normalizing, validation, saving to `matches`) is not started. The records the parser returns keep the source's own names and ids on purpose (D22).
+
 ## Owner steps for next build
-One step, in Command Prompt (cmd), in the project folder: extract `build_19_4_1.zip` over the project folder, then run these commands, one line after the other:
+One step, in Command Prompt (cmd), in the project folder: extract `build_19.zip` over the project folder, then run these commands, one line after the other:
 
 ```
 uv run ruff check . --fix && uv run ruff format .
 uv sync --locked && uv run ruff check . && uv run ruff format --check . && uv run mypy . && uv run pytest && uv run python -m fanfeed.tools.samples check
-set FANFEED_SMOKE_FLASHSCORE=1
-uv run pytest tests\integration -k flashscore -s -v
-set FANFEED_SMOKE_FLASHSCORE=
 git status --short
 ```
 
-- Paste the printed output of the `uv run pytest tests\integration -k flashscore -s -v` line in the next chat (the counts and the first three fixtures per league are all it prints). That line makes one real request per league; run it once, not in a loop. If it says SKIPPED, the `set` line before it did not take effect: run the two lines again, one by one.
-- Paste the output of `git status --short` in the next chat too: it shows which files ruff changed.
-- Then push to GitHub: `git add -A && git commit -m "A07c part 4.1" && git push`
+- Paste the output of `git status --short` in the next chat: it shows which files ruff changed.
+- Then push to GitHub: `git add -A && git commit -m "A07c part 4.2, A07 closed" && git push`
