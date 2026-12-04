@@ -139,12 +139,16 @@ def _feed_text(raw: RawResponse) -> str:
     end = body.find(_FEED_END, cursor)
     if end < 0:
         raise changed_format(raw.source, "the fixtures feed has no end")
+    text: str | None
     try:
         # One copy only: the text of the feed itself, not of the whole page.
         text = str(memoryview(body)[cursor:end], "utf-8")
     except UnicodeDecodeError:
-        # `from None`: the error must not carry the body along.
-        raise changed_format(raw.source, "the fixtures feed is not valid UTF-8 text") from None
+        text = None
+    if text is None:
+        # Raised OUTSIDE the `except` block: inside it, the decode error (which holds the feed
+        # bytes) would stay reachable as `__context__` of our error, even with `from None`.
+        raise changed_format(raw.source, "the fixtures feed is not valid UTF-8 text")
     if KEY_VALUE_SEPARATOR not in text:
         raise changed_format(raw.source, "the fixtures feed holds no KEY÷value field")
     return text
