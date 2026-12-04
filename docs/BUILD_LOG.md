@@ -922,7 +922,73 @@ Rules built (all in `fixtures_parser.py`, module text has them in full):
 1. Owner decision for part 2: `FixturesProvider.fetch_fixtures()` has no league argument, so the registry's consumer cannot ask for a league. Recommended: change the protocol to `fetch_fixtures(self, league_key: str)` in part 2 (it also changes the made-up fakes in `test_source_registry.py` and `test_fetch_and_parse.py`, which would need an edit), or keep the optional argument and let the scheduler pass the key.
 2. The ruff version difference above (closing_checks line 87 and the SIM300 error).
 
+### Build 19, prompt A07c-2 (part 2 of 4 of A07c): registry registration
+
+**What changed.** New `src/fanfeed/sources/default_adapters.py` and new `tests/unit/test_flashscore_registration.py` (17 tests). This section. Nothing else: the adapter, `registry.py`, every earlier test, the samples, foundation files, CLAUDE.md and dependencies are unchanged. No end-to-end replay tests (part 3), no smoke test or docs/07, 08, 09 edits (part 4).
+
+**How it is registered.** `register_default_adapters(registry)` builds `FlashscoreFixturesAdapter(registry.fetcher(Source.FLASHSCORE))` and calls the registry's own `register(adapter, [Capability.FIXTURES])`. `build_registry(settings, inner_fetchers, ...)` is `AdapterRegistry.from_settings(...)` (the existing factory: one `ResilientFetcher` per source) followed by that registration. The adapter reuses the registry's Flashscore fetcher, so no second fetcher exists. Registering the same adapter twice on one registry is the registry's `DuplicateAdapterError`. Building twice gives two separate registries, each with the adapter once. Nothing is fetched, no clock, environment variable, cookie or authorization value is read.
+
+**Registry change: none to `registry.py`.** The registry's normal build path (`from_settings`) registers nothing, and the A06b tests require that (one asserts that no adapter is registered after `from_settings`; another registers a made-up Flashscore adapter on such a registry, which would become a duplicate). So registration is a new function beside it, not a change inside it. This is the smallest change that keeps those tests unchanged. The registry still has one mechanism (`register`).
+
+**Real output of checks (this container).** Environment: Python 3.12.3. NO internet; `uv sync --locked` fails (DNS). No pydantic, pytest, ruff, mypy or any locked package is installed, and pip cannot download them. This is the same situation as the A07a/A07b builds.
+- `uv sync --locked`: NOT run successfully.
+- `uv run ruff check .`, `uv run ruff format .`, `uv run ruff format --check .`: NOT run. The two new files were written by hand in the project style; no line is over 100 characters (checked with a script) and both pass `py_compile`. They MAY need `uv run ruff format .`.
+- `uv run mypy .`: NOT run.
+- `uv run pytest`: NOT run. No passed or skipped counts exist for the new tests. Not even a stand-in run was possible (pydantic is missing).
+- `uv run python -m fanfeed.tools.samples check`: NOT run. Service start and `/health` 200: NOT run.
+- Real samples: SHA-256 of the 5 files in `tests/fixtures/flashscore` before and after: identical (see the report).
+
+**What was NOT verified.** The whole rule 4 line. Above all: that the new tests pass, that `ResilientFetcher` (block detection on an HTML answer with empty headers) lets the real page through in `test_the_registered_adapter_returns_what_a_directly_built_adapter_returns`, that mypy accepts the `CountingFetcher` subclass, and ruff's import order and format of the new files. Tests that need the real samples skip when the samples are absent (2 of the 17: the registry-versus-direct comparison and the sample-hash test); the count of skips in a real run is unknown.
+
+**Decisions and assumptions.**
+- New module instead of editing `registry.py` or `from_settings` (reason above). `registry.py` does not import the adapter, so no import cycle can appear.
+- `register_default_adapters` is limited to the fixtures capability with an explicit `[Capability.FIXTURES]`, so it stays correct if the adapter later gains another method.
+- Nothing calls `build_registry` yet: the service does not use the registry until A09.
+- The private attribute `_fetcher` of the adapter is read in one test to prove that the registry's fetcher is the one used.
+
+**Open problems.**
+1. The `fetch_fixtures(league_key)` signature question of part 1 is still open: the registry hands out a `FixturesProvider`, whose method takes no key. A caller must pass the key to the concrete adapter or the protocol must change (owner decision before A09).
+2. The ruff version differences noted in part 1 (`test_flashscore_closing_checks.py` line 87, SIM300 at `test_flashscore_fixtures_sanity.py:234`) are still unconfirmed on the locked ruff.
+3. If the new tests fail on the owner's machine, the likeliest cause is the block-detection point above; the fix would be in the test's fake answer, not in the registration.
+
+### Build 19, prompt A07c-3 (part 3 of 4 of A07c): end-to-end replay tests and the ruff fix
+
+**What changed.** New `tests/unit/test_flashscore_replay_end_to_end.py` (27 tests) and ONE edit to an earlier test: `tests/unit/test_flashscore_fixtures_sanity.py` line 234, `assert MAX_KICKOFF_DISTANCE == timedelta(days=365)` became `assert timedelta(days=365) == MAX_KICKOFF_DISTANCE` (the SIM300 fix, same meaning, no test deleted). The adapter, the registration, every other earlier test, the samples, foundation files, CLAUDE.md, pyproject.toml (no ruff setting touched) and dependencies are unchanged. No bug was found, so no source change.
+
+**What the end-to-end tests cover.** The adapter is served by `ReplayFetcher` with the REAL pages, for both leagues (the chosen samples are the two HTML fixtures pages; the JSON samples are not used by the adapter):
+- the adapter result equals `parse_fixtures` called directly on a raw response written out by hand (source, url, status 200, content type `text/html`, body, `fetched_at` = the capture time from the file name and `_notes.md`); source, `fetched_at` and body SHA-256 are checked too;
+- the record count (110 and 120) equals an independent count: the number of `AA÷` keys between the backticks of the `fixtures` feed, counted at run time on the file (comment in the test says how); skipped is not part of it (2 header records per page, as in A07b);
+- the `ReplayFetcher` receives the configured request: the replay serves ONLY the exact URL of the league, so a wrong URL would fail with `ReplayError`; the URL is also compared with the URL written in `_notes.md`; headers equal the configuration's, `expect` is `html`, no cookie or authorization header;
+- the same run through `build_registry` (`ResilientFetcher` around the `ReplayFetcher`; the other sources get a fetcher that fails the test if used): result equals the direct adapter result, and no other source was asked to fetch;
+- errors: made-up empty body, made-up wrong content type (a JSON body in a `.json` sample), and two truncated copies of each real page (inside the feed and after the feed, before `</html>`) give `SourceFormatError` with the same text as calling the parser directly; no team name of the page, no body text and no header value appears in the message. A copy that lost only the final line break still gives the full result (control). A made-up 204 answer shows the adapter passes `SourceEmptyResultError` through, because `ReplayFetcher` always answers 200;
+- nothing reaches the network (socket guard; a fetcher that fails if reached, with a call counter); real sample files are hashed before and after (module fixture over all five files) and the two pages are compared with the SHA-256 recorded in this log.
+Made-up samples are written only to pytest's temporary folder, never under `tests/fixtures`.
+
+**Ruff version used: NOT 0.17.6.** `uvx ruff@0.17.6 --version` FAILED in this container (no internet, DNS error). Only ruff 0.16.9 is installed. Per the ruff fix rules, no check below is reported as the locked-ruff check.
+- `uv sync --locked`: NOT run (no internet).
+- `uv run ruff check .`, `uv run ruff format .`, `uv run ruff format --check .`: NOT run as the project command. Stand-in with 0.16.9 (NOT the check): `ruff check .` "All checks passed!" (the SIM300 error of earlier builds is gone). `ruff format --check .` reports 1 file: `tests/unit/test_flashscore_closing_checks.py` line 87 (quote style: 0.16.9 wants double quotes with an escaped quote; the file has single quotes). I did NOT change that file, as in build 19_1. The new test file was formatted with 0.16.9 and has no quote that could differ.
+- What ruff changed: nothing in earlier files. In the new file, `ruff format` (0.16.9) re-wrapped a few lines.
+- `uv run mypy .`: NOT run. Stand-in: `mypy --ignore-missing-imports` on the new file and the edited sanity file: "Success: no issues found in 2 source files".
+- `uv run pytest`: NOT run (pytest-asyncio, structlog, fastapi, curl_cffi and others are not installed). Stand-in with real pytest 9.1.1 and real pydantic, plus a throwaway async runner and a do-nothing structlog kept outside the project: new file 27 passed, 0 skipped; all `test_flashscore_*.py`, registry, fetch_and_parse, replay fetcher, parse contract, contract kit and real-sample tests: 1073 passed, 2 skipped (the two skips are the rubiscore and scores365 replay checks: no samples for those sources yet). Other test files NOT run.
+- `python -m fanfeed.tools.samples check`: NOT run. Service start and `/health` 200: NOT run (fastapi missing).
+- Real samples: SHA-256 of the 5 files in `tests/fixtures/flashscore`, compared with the files inside the received zip: identical.
+- The owner's `git status --short` output was NOT pasted (the prompt had nothing under it), so the file that ruff reformats on the owner's machine is unknown. The likeliest candidate is `tests/unit/test_flashscore_closing_checks.py`, because it is the one file where ruff versions disagree here, but this is a guess and was not confirmed.
+
+**What was NOT verified.** The whole rule 4 line on the locked toolchain (ruff 0.17.6, mypy 2.4.1, pytest-asyncio); that the zip is format-clean for 0.17.6; `/health`; any real fetch (headers are still UNVERIFIED against the live site).
+
+**Decisions and assumptions.**
+- The "chosen" real samples are the two HTML pages: the adapter only requests HTML.
+- `ReplayFetcher` gives 200 and the capture time from the file name, so the 204 case is tested with a made-up fetcher instead.
+- Made-up samples go to pytest's temporary folder because `ReplayFetcher` serves files; nothing is added under `tests/fixtures`.
+- Comparisons are written with the variable first and the literal or call second; the constant-on-the-left form appears only in the SIM300 edit.
+
+**Open problems.**
+1. The ruff version problem is unsolved from the builder's side: it can only be settled by running the owner step below with the locked ruff, and by pasting `git status --short`.
+2. The `fetch_fixtures(league_key)` signature question from part 1 is still open (owner decision before A09).
+
 ## Owner steps for next build
-One step, in Command Prompt (cmd): extract `build_19_1.zip` over the project folder, run the full check line below in the project folder, then push to GitHub:
-`uv sync --locked && uv run ruff check . && uv run ruff format --check . && uv run mypy . && uv run pytest && uv run python -m fanfeed.tools.samples check`
-If `ruff format --check` fails, run `uv run ruff format .` and run the whole line again. Then: `git add -A && git commit -m "A07c part 1" && git push`
+One step, in Command Prompt (cmd), in the project folder: extract `build_19_3.zip` over the project folder, then run these commands one after the other:
+1. `uv run ruff check . --fix && uv run ruff format .`
+2. `uv sync --locked && uv run ruff check . && uv run ruff format --check . && uv run mypy . && uv run pytest && uv run python -m fanfeed.tools.samples check`
+3. `git status --short` (paste its output in the next chat: it shows which files ruff changed)
+4. `git add -A && git commit -m "A07c part 3" && git push`
