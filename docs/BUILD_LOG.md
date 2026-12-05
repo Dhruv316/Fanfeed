@@ -1218,8 +1218,59 @@ Teams, in the order of `distinct_teams` (league key, then name; fixtures counted
 - The record model strips outer spaces (above). If that ever matters, the change belongs to a later step on the record, not to this function.
 - The 10 open items for A08 from the A07 summary still stand, in particular the owner's `git status --short` after ruff (item 10).
 
+### Build 20, prompt A08-2.1 (part 1 of 2 of A08 part 2): the name key function (build_20_2_1)
+
+#### What changed
+- New: `src/fanfeed/matching/name_key.py` (the pure function `name_key(name) -> str`, stdlib `unicodedata` only).
+- New: `tests/unit/test_matching_name_key.py` (82 test cases when run with stand-ins, see below).
+- Changed: `docs/BUILD_LOG.md` (this section and the owner steps). No other file, no database or migration change, no new dependency, no ruff setting touched, no change to A04 to A08-1 behavior. No real sample was touched.
+
+#### The key rules, and why
+1. Unicode form NFKD. It splits an accented letter into the letter and its marks, so the marks can be removed, and its compatibility part turns a no-break space, a full-width letter or a ligature into plain text. NFC and NFD do not do that.
+2. `str.casefold()` (not `lower()`): stronger, and not locale dependent.
+3. NFKD again, because casefolding can make a new mark (a dotted capital I becomes `i` plus a combining dot).
+4. Every combining mark (category `M...`) is removed (not turned into a space), so `Atletico` and `Atl\u00e9tico` are one key.
+5. Every character that is not a letter (`L...`) or a number (`N...`) becomes a space: dots, hyphens, apostrophes, ampersands, slashes, brackets, tabs, line breaks, no-break spaces.
+6. Runs of spaces become one, the ends are stripped.
+7. Letters that do not decompose: NO mapping of our own. They stay as casefold gives them.
+8. A name with no letter or digit left (empty, blank, only punctuation) gives the empty key `""`. Nothing is raised. The matcher of 2.2 decides (it will refuse an empty key).
+Pure and deterministic: no locale, clock, environment, file or network. It returns a new string. No fuzzy matching, nicknames, stop words or abbreviations: `Atl. Madrid` is `atl madrid`, and `atletico madrid` is a different key (that is the alias table's job).
+
+#### Decision on non-decomposing letters, with the evidence
+The A08-1 study found NO non-ASCII character in any of the 40 real names (non-ASCII count 0). So no real letter needs a mapping, and the build instruction forbids a mapping for a letter the samples do not show. The rule is therefore "leave them as casefold gives them": the stroked o, the stroked d, the stroked l and the ligature ae stay as they are; the German sharp s becomes `ss` because of `str.casefold()` itself, not a rule of ours. The consequence is that `Odegaard` and the stroked-o spelling are two keys. If a later source needs them to match, that belongs to the alias table (part 4) or to a decision with real evidence. Tests: one per rule, including this one; a test also checks that the real names are all ASCII, so the rule touches no real letter.
+
+#### Real-name results
+- Reading the two real pages with a separate stdlib script (the parser could not run here): 40 real names (20 per league), 40 different keys, no empty key, no collision between any two teams. Only two names change in more than case: `Atl. Madrid` gives `atl madrid` and `Dep. A Coruna` gives `dep a coruna`. All other keys are the lower-case name.
+- The test file repeats this through `ReplayFetcher`, `parse_fixtures` and `distinct_teams` (the A08-1 function). It checks: no empty key, all keys unique across both leagues (a clash would FAIL the test and must be reported, never hidden), every key matches `[a-z0-9]+( [a-z0-9]+)*` (a-z, 0-9, single spaces, none at the ends), every real name is untouched, and six variants of every real name (upper, lower, accents added, accents removed, other punctuation, extra and odd spaces) give the same key as the name and never the key of another team.
+- Skipped real-sample tests: 0 expected when both pages are present. Each real test skips with a reason if a page is absent.
+
+#### Checks of this build
+- NOT run (no internet, no Python 3.13, no packages in this container): `uv sync --locked`, `uv run ruff check .`, `uv run ruff format --check .`, `uv run mypy .`, `uv run pytest`, `uv run python -m fanfeed.tools.samples check`, and the start of the service with `/health`.
+- Ruff version used: none. `uvx ruff@0.17.6 --version` failed (DNS error: no internet) and no other ruff was run. What ruff changed: nothing, it never ran. By hand only: no line is longer than 100 characters, comparisons have the variable or call on the left and the constant (or literal) on the right, imports are in the order the isort setting wants, multi-line calls have trailing commas. This does not replace `ruff format`.
+- The owner's `git status --short` (after ruff on build_20_1) WAS pasted: it lists `M docs/BUILD_LOG.md`, `?? src/fanfeed/matching/distinct_teams.py` and `?? tests/unit/test_matching_distinct_teams.py`. These are exactly the A08-1 files, so no other file was changed by ruff. It cannot show whether ruff reformatted those new files, because untracked files have no earlier version to compare with. If the owner's ruff did reformat them, the build_20_1 versions in this zip are the old ones and the owner's own copies are the formatted ones: extract this zip over the project only after checking `git diff` (see the owner step).
+- What did run: `python3 -m py_compile` of both new files (Python 3.12, syntax only); the function on made-up edge cases and on the 40 real names read from the raw pages by a stdlib script; an idempotence pass over every code point of the first plane (`name_key(name_key(x)) == name_key(x)`, 0 failures); the new test file with stand-ins for pytest and for the A08-1 function (82 cases passed, 0 failed, 0 skipped), where the real names came from the raw pages and NOT from `parse_fixtures`; three deliberate breaks of the function (NFC instead of NFKD, marks not removed, punctuation kept) each made 15 to 23 cases fail. This is NOT a pytest run and NOT a mypy or ruff run.
+- Samples: SHA-256 of every file in `tests/fixtures/flashscore` before and after the build is the same.
+
+#### What was NOT verified
+- That the new files pass ruff 0.17.6 (lint and format), mypy strict, or pytest on Python 3.13. Likely trouble spots: ruff format may re-lay a few lines of the new test file; mypy strict on `dict[str, Callable[[str], str]]` holding `str.upper`.
+- That the real names through `parse_fixtures` equal the names read from the raw pages (A08-1 tests cover this on the owner's first run).
+- That the service starts and `/health` answers 200 (nothing in the service changed).
+- Anything about the live site.
+
+#### Decisions and assumptions
+1. NFKD, then casefold, then NFKD again, then marks removed, so a key never keeps a mark that folding made.
+2. Marks are dropped, everything else that is not a letter or number is a space. An apostrophe therefore splits a word: `O'Higgins` is `o higgins`.
+3. No mapping for non-decomposing letters (no real evidence). `ss` for the sharp s is casefold's own.
+4. The function accepts any string and never raises; an empty key is the caller's problem (2.2).
+5. The key rule for the real names is `[a-z0-9]+( [a-z0-9]+)*`. A key of another script holds other letters, so that rule is checked on the real names only.
+
+#### Open problems
+- Run the full check and `git status --short` once (owner step below). Until then ruff 0.17.6 has never run on any A07 or A08 file in a builder container.
+- The two ids with two Flashscore spellings (`Newcastle` / `Newcastle Utd`, `Manchester Utd` / `Manchester United`) give different keys. Whether the JSON spelling is an alias is for part 4.
+- Part 2.2 (the matcher) must refuse the empty key.
+
 ## Owner steps for next build
-One step, in Command Prompt (cmd), in the project folder: extract `build_20_1.zip` over the project folder, then run these commands, one line after the other:
+One step, in Command Prompt (cmd), in the project folder: extract `build_20_2_1.zip` over the project folder, then run these commands, one line after the other:
 
 ```
 uv run ruff check . --fix && uv run ruff format .
@@ -1228,4 +1279,4 @@ git status --short
 ```
 
 - Paste the output of the full check line and of `git status --short` in the next chat: the first shows which new tests or checks fail (this build could not run any of them), the second which files ruff changed.
-- Then push to GitHub: `git add -A && git commit -m "A08 part 1, team study" && git push`
+- Then push to GitHub: `git add -A && git commit -m "A08 part 2.1, name key" && git push`
