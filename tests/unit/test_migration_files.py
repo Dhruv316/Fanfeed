@@ -37,11 +37,14 @@ def migration(version: str, text: str = "select 1;") -> Migration:
 # --- the real migration files ---
 
 
+# The A04 migration. A later migration (A08 part 3.2, the team seed) has its own tests in
+# test_matching_team_seed_sql.py, which also check that the set of files is exactly these two.
+FIRST_MIGRATION = MIGRATIONS / "20261128120000_create_core_tables.sql"
+
+
 def real_sql() -> str:
-    """The migration text with the `--` comments removed (comments may name Supabase etc.)."""
-    files = sorted(MIGRATIONS.glob("*.sql"))
-    assert len(files) == 1, "A04 adds exactly one migration"
-    text = files[0].read_text(encoding="utf-8")
+    """The A04 migration text with the `--` comments removed (comments may name Supabase etc.)."""
+    text = FIRST_MIGRATION.read_text(encoding="utf-8")
     return "\n".join(line.split("--", 1)[0] for line in text.splitlines())
 
 

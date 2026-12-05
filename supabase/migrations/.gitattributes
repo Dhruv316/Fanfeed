@@ -1,0 +1,5 @@
+# The team seed migration must stay byte-exact on Windows (A08 part 3.2): a test compares it with
+# the generator's output and checks for LF line endings. `-text` stops git from converting the line
+# endings on checkin or checkout, whatever core.autocrlf says. Only this file is listed, so the
+# first migration is handled exactly as before.
+20261205120000_seed_teams_and_aliases.sql -text

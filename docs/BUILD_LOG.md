@@ -1406,8 +1406,70 @@ Alias rows were made from the real teams (the official name is the alias, a MADE
 - The two second spellings (`Newcastle Utd`, `Manchester United`) are still unknown to the matcher (part 4 and later aliases).
 
 
+### Build 20, prompt A08-3.2 (part 3.2 of A08): the team seed migration (build_20_3_2)
+
+**Reply status: ruff 0.17.6 did NOT run, and no ruff of any version was available.** `uvx ruff@0.17.6 --version` failed with a DNS error (the container has no internet). Code could run only in a reduced way: Python 3.12 (the project wants 3.13) with no pytest, pydantic, mypy, ruff or the other project packages, and `uv sync --locked` could not run. So `ruff check`, `ruff format`, `ruff format --check`, mypy, the real `uv run pytest` and the full check line are all marked NOT run below. The owner's `git status --short` output was NOT pasted with the prompt, so nothing is claimed about which file ruff changes on the owner's machine.
+
+#### What changed
+- New migration: `supabase/migrations/20261205120000_seed_teams_and_aliases.sql` (generated, 4022 bytes, SHA-256 `5e1ce90e8df7302482d14fde0d7c0429d2fe0f2aaad07493607719cd63d6c47d`).
+- New code: `src/fanfeed/matching/team_seed_sql.py` (`render_team_seed_migration`, the pure generator; `sql_literal`; `MIGRATION_FILE_NAME`) and `src/fanfeed/matching/regenerate_team_seed_sql.py` (the command that writes the migration from the seed file).
+- New data: `supabase/migrations/.gitattributes` (one line: the new file is `-text`, so git on Windows never changes its line endings; the first migration is not listed and is handled exactly as before).
+- New tests: `tests/unit/test_matching_team_seed_sql.py` (59 cases).
+- Changed test: `tests/unit/test_migration_files.py`. Its helper `real_sql()` asserted that the folder holds exactly one migration, which is no longer true. It now reads the A04 file by its name (`FIRST_MIGRATION`). No assertion about the A04 migration was weakened or removed; the "exactly these two files" check moved into the new test file.
+- Changed docs: this section and the owner steps. No other file. No change to the seed file, `name_key`, the matcher, `errors.py`, any earlier migration, any ruff setting, `pyproject.toml`, the samples or a foundation file. No new dependency.
+
+#### The migration: place, generation, method
+- Name: `20261205120000_seed_teams_and_aliases.sql`, the Supabase CLI naming of the first migration (14-digit UTC timestamp, then the name). It is newer than `20261128120000_create_core_tables.sql`, so it is the last in order; the runner lists it second (test through `discover_migrations`, no database).
+- Generation: `render_team_seed_migration(load_team_seed())`, pure and deterministic. To regenerate (cmd, in the project folder): `uv run python -m fanfeed.matching.regenerate_team_seed_sql`. A test checks that the committed file equals the generator output byte for byte, and that the command writes the same bytes. Never edit the file by hand. The header comment of the file says it is generated and how to regenerate it.
+- Content: two inserts, `teams` first, then `team_aliases`. Rows are in the order of the seed file, with one comment line per league (`-- la-liga`, `-- premier-league`) that only groups the rows.
+- Team id (decision): `teams.id` is the `flashscore_team_id` of the seed entry, exactly as written there. The seed file is the only source, so no id is invented. `teams.name` is the official name from the seed. The alias row is (`flashscore`, official name, the same id), so it points to the team by the real key of the table (`teams.id`, a text primary key), not by a numeric id.
+- League: the `teams` table has NO league column (A04: `id`, `name`, `created_at`), and a league is linked only through `matches.league_id`. So there is nothing to reference and the league key is not stored (no schema change was made to add one). The league rows already exist from the first migration and are not touched.
+- Idempotence: each insert ends with `on conflict do nothing`, the pattern of the first migration. The real unique keys are `teams.id` (primary key) and `team_aliases (source, alias)` (primary key `team_aliases_pkey`). A second run inserts nothing; a run when some rows exist inserts only the missing ones. Note: if a row with the same key but another content already exists, it is left as it is (`do nothing` does not update). The migration has no `delete`, `truncate`, `drop`, `alter` or `update`, and no `create`.
+- Escaping: standard SQL string literals in single quotes, each single quote doubled (`'O''Brien'`). Nothing else is changed: a backslash is a plain character (PostgreSQL default `standard_conforming_strings = on`), letters with accents are written as they are (UTF-8). The generator refuses (with an error that names a position and a field, never a text of the input): no teams, an entry without an id, a blank league key, name or id, a league key that is not lower case letters, digits and single hyphens (it goes into a comment), a control character or a Unicode line or paragraph separator in a name or id, and the same id or the same name twice over both leagues (the alias key is global, and `on conflict do nothing` would drop the second row without a word).
+- Plain PostgreSQL: no Supabase role, function or extension, no policy, no change of Row Level Security (it stays enabled with no policy), no `begin` or `commit` (the runner wraps the file in a transaction).
+- Encoding: UTF-8 without BOM, LF, one newline at the end (the committed file is pure ASCII).
+- Counts in the SQL: la-liga 20 teams and 20 aliases, premier-league 20 teams and 20 aliases, 40 and 40 in total, equal to the seed file. The two real names with a special character are `Atl. Madrid` and `Dep. A Coruna` (a dot); no real name has a quote, a backslash or a non-ASCII letter.
+- Schema change: none.
+- A new season with promoted or relegated teams needs a NEW seed migration (a new generated file with a newer timestamp). That is the planned way to change teams. Never edit an applied migration: the runner refuses it.
+
+#### Tests (what they check)
+- Committed file equals generator output (bytes); generator deterministic; the regeneration command writes the committed bytes and stops without writing on a missing or unusable seed file.
+- File name follows the numbering and is last; the folder holds exactly the two files; the first migration's SHA-256 is unchanged (`469f78ba...6919`); the runner lists the new file second and plans only it when the first is applied (no database).
+- Counts, independent of the generator (a line-by-line regex reading of the SQL against a plain `json.loads` reading of the seed file): 20 and 20 per league, 40 in total, rows under the right league, order of the seed file.
+- Every seed name is in the SQL as an escaped literal in both inserts; the real special names are listed explicitly; MADE UP names with an apostrophe and a quote, a backslash, accents, an injection attempt (`x'); drop table ...`) are escaped and stay inside their literal; the exact layout of a MADE UP two-league output.
+- Refusals of the generator (made up input) and the rule that no error echoes a text of the input.
+- Exactly two statements, each `insert ... on conflict do nothing`; the conflict keys exist in the A04 migration; no `delete`, `truncate`, `drop`, `alter`, `update`, `create`, `grant`, `revoke`, `policy`, `begin`, `commit`, `rollback` (the allowed-exceptions list is empty on purpose); no Supabase-only name; no policy or Row Level Security change; only the two tables are touched.
+- Encoding checks of the committed file and of the generator output; the header; the `.gitattributes` line; the five real samples against their recorded SHA-256 (skip with a reason when a sample is absent: 0 skips expected on the owner's machine).
+- Deliberate breaks of the committed file (a name changed, an `on conflict` removed, CRLF, a `drop table` line added) each made several tests fail, as intended.
+
+#### Checks of this build
+- NOT run: `uvx ruff@0.17.6 --version` (DNS error), `uv sync --locked`, `uv run ruff check .`, `uv run ruff format .`, `uv run ruff format --check .`, `uv run mypy .`, `uv run pytest`, `uv run python -m fanfeed.tools.samples check`, so the full check line of rule 4 was NOT run. Ruff changed nothing because it did not run.
+- NOT run: the start of the service and `/health` (the packages are not installed here; nothing in the service changed).
+- NOT run: applying the migration to PostgreSQL (none is installed here).
+- Run in a reduced way (Python 3.12, the real source files loaded with stand-ins for the missing packages, and a small stand-in for pytest, none of them project files): `tests/unit/test_matching_team_seed_sql.py` 59 passed, 0 failed, 0 skipped. `tests/unit/test_migration_files.py`: 21 passed; the 3 `main(...)` tests failed only because the stand-in replaces the settings loader (not a project problem; they were not run for real). This is NOT `uv run pytest`.
+- Hand checks of the new files: no line longer than 100 characters, `py_compile` of the four Python files is fine.
+- Samples and earlier migration, SHA-256 before and after the build: identical for all five files of `tests/fixtures/flashscore` and for `20261128120000_create_core_tables.sql` (`sha256sum` listings compared; the values are in the new test file).
+
+#### What was NOT verified
+- That the new files pass ruff 0.17.6 (lint and format), the locked mypy strict and `uv run pytest`. Likely trouble spots for `ruff format`: a few line breaks in the new test file (the `SAMPLE_SHA256` dictionary, the `made_up` signature, the `parse_sql` row calls). The owner step below fixes layout automatically.
+- That the migration runs on a real PostgreSQL, twice (that is for part 4).
+- That `/health` answers 200.
+
+#### Decisions and assumptions
+1. `teams.id` = the Flashscore team id from the seed (the seed note of 3.1 left the choice to 3.2). It is the least invented option. Question for the owner below.
+2. The league is not stored, because the schema has no place for it.
+3. Bare `on conflict do nothing`, like the first migration, with the primary keys as the real conflict keys.
+4. Doubled single quotes, not dollar quoting: simplest, standard, and safe for every name the seed can hold (control characters are refused).
+5. The nested `supabase/migrations/.gitattributes` lists only the new file, so the first migration's handling does not change.
+6. No change to A04 to A08-3.1 behavior except the `real_sql()` helper of `test_migration_files.py` (above).
+
+#### Open problems
+- `tests/integration/test_migrations_integration.py::test_both_leagues_are_seeded_once_and_no_teams` asserts that `teams` is empty after migrating. Once this migration exists that test will fail on a real database (40 teams). It was NOT changed here (it needs a database and part 4 owns the database tests). Part 4 must update it, and add the checks that the migration applied twice gives 40 teams and 40 aliases.
+- Do NOT apply this migration to Supabase yet (after part 4).
+- `Newcastle Utd` and `Manchester United` (second spellings) are still not aliases (later builds).
+
 ## Owner steps for next build
-One step, in Command Prompt (cmd), in the project folder: extract `build_20_3_1.zip` over the project folder, then run these commands, one line after the other:
+One step, in Command Prompt (cmd), in the project folder: extract `build_20_3_2.zip` over the project folder, then run these commands, one line after the other:
 
 ```
 uv run ruff check . --fix && uv run ruff format .
@@ -1415,5 +1477,6 @@ uv sync --locked && uv run ruff check . && uv run ruff format --check . && uv ru
 git status --short
 ```
 
-- Paste the output of the full check line and of `git status --short` in the next chat: the first shows which checks fail (this build could not run ruff 0.17.6, the locked mypy or `uv run pytest`), the second which files ruff changed.
-- Then push to GitHub: `git add -A && git commit -m "A08 part 3.1, team seed file" && git push`
+- Paste the output of the full check line and of `git status --short` in the next chat (this build could not run ruff 0.17.6, mypy or `uv run pytest`, so these are the first real results).
+- Then push to GitHub: `git add -A && git commit -m "A08 part 3.2, team seed migration" && git push`
+- Do NOT apply the migration to Supabase yet. That comes after part 4.
