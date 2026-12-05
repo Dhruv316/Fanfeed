@@ -1607,23 +1607,105 @@ Each test starts from an empty database with the real migrations applied (the `c
 - The owner ran the integration tests on a throw-away PostgreSQL 16 in Docker: 20 passed, 1 failed. The failure was a mistake in the NEW test `test_team_files_the_real_samples_and_migrations_are_what_the_tests_expect`: it compared the count of ALL files in `supabase/migrations` (4, with `.gitattributes` and `.gitkeep`) with the count of SQL migrations (2). Fixed: it now counts only the `.sql` files. No other change.
 - The first attempt had typed the placeholder with `<` and `>`, which cmd reads as redirection, so nothing ran and nothing was applied to Supabase.
 
+## Build 21, prompt A08a-1: fixtures normalize and validate, part 1 of 2 (build_21_1)
+
+#### Where this build ran (read first)
+- The build container had NO internet. `uvx ruff@0.17.6 --version` FAILED (DNS error). There is NO ruff at all in the container (not even another version). So with ruff 0.17.6 these are NOT run: `ruff check`, `ruff check --fix`, `ruff format`, `ruff format --check`, and the full check line. Nothing in this log says ruff passed.
+- `pydantic`, `pytest`, `pytest-asyncio`, `structlog`, `mypy`, `psycopg`, `fastapi` are NOT installed and nothing can be installed (Python in the container is 3.12, the project needs 3.13). So `uv run pytest` and `uv run mypy .` are NOT run, and the earlier tests were NOT run.
+- The owner's `git status --short` output was NOT pasted (the prompt ends after OUT OF SCOPE). So whether ruff 0.17.6 changed a file on the owner's machine after build_20_4_2 is unknown. The log of build 20_4_2 only says that `ruff format` reformatted 3 files (not named).
+- Informal runs that are NOT the check: the 96 new tests were run once with a throw-away stand-in for pydantic and a stand-in for pytest (both written in /tmp, not in the project, not delivered): 96 passed, 0 failed, 0 skipped. The stand-in pydantic does not check types, so this proves the logic only. The real `uv run pytest` must still run.
+- By hand (a small script, NOT ruff): every new line is at most 100 characters, no trailing spaces, one newline at the end of each file, no unused import, and no multi-line call that ruff would join into one line. Imports were ordered by hand after the isort rule (constants, classes, functions).
+
+#### What changed
+- NEW `src/fanfeed/validate/fixture_flags.py`: the flags in ONE place (enum of codes, severity, fixed message, two pure checks).
+- NEW `src/fanfeed/pipeline/fixture_model.py`: the pipeline model `FixtureToSave`, `MatchResolution`, `HeldFixture`.
+- NEW `src/fanfeed/normalize/lookup.py`: the lookup protocol `MatchLookup`, `MatchNaturalKey`, `MappedMatch`.
+- NEW `src/fanfeed/normalize/fixtures.py`: `normalize_fixtures`, `NormalizedFixtures`, `NormalizeCounts`.
+- NEW `tests/fakes/__init__.py`, `tests/fakes/match_lookup.py` (the in-memory fake), `tests/fakes/made_up_fixtures.py` (MADE UP builders).
+- NEW tests in `tests/unit/`: `test_fixture_flags.py`, `test_fixture_model.py`, `test_normalize_fixtures.py` (MADE UP data), `test_normalize_fixtures_real_samples.py` (the real pages).
+- `docs/BUILD_LOG.md`: this section and the new "Owner steps for next build".
+- No migration, no database code, no dependency, no ruff setting, no change to `pyproject.toml`, `uv.lock`, A02 to A08 code, earlier tests, the docs other than this log, or anything under `tests/fixtures`. No change to the A02 `Match` model.
+
+#### What the fixtures records look like when normalized
+Observed in samples (the two real HTML pages, through `ReplayFetcher` and the A07c adapter; the kickoffs and ids were also read from the raw bytes of the pages by a second, independent reading):
+- Scores: none. Neither page has a score field (`AG` and `AH`, the score keys of this feed, do not occur in any of the 230 entries) and the parser never fills one. Both leagues carry only upcoming matches.
+- Status: all 110 Premier League and all 120 La Liga records are raw status `1`, provisional status `not_started`. No other status occurs. No minute exists in a fixtures record at all.
+- Kickoff range (UTC): Premier League 2026-11-29 12:00 to 2027-01-30 17:30 (page fetched 2026-11-29 09:14:51, so 2 h 45 min to 62 days 8 h after the fetch). La Liga 2026-12-02 18:00 to 2027-02-28 16:00 (page fetched 2026-11-30 20:22:19, so 1 day 21 h to 89 days 19 h after the fetch). No kickoff is further than 365 days from the fetch, so the parser raised no warning (0 warnings, 2 skipped marker records per page, as in A07b).
+- Duplicates and pairs: no repeated natural key, no repeated source id and no ordered pair of teams that meets twice in either page (so `duplicate_in_batch` and `suspect_pair` cannot fire on the real samples). The same pair meeting twice would come in a later part of the season, which the pages do not list.
+- Teams: every one of the 460 sides matches the seed, so no `unknown_team`. The league key on every record is our league key (the A07a decision for `league_name`).
+- Flags raised on the real samples: none. The normalizer output on both pages: 110 and 120 fixtures ready to save, 0 held, 0 flags (informal run, see above). Every fixture is `new` (the fake lookup is empty).
+- Not shown by the samples, so only tested on made-up data: a finished fixture, a fixture with a score, a live fixture, a mapping, a changed kickoff, any held case.
+
+How "no score yet" and "no minute yet" are expressed: the A02 `Match` has `minute`, `added_time`, `home_score` and `away_score` as `None` by default, and the A04 `matches` table has them as nullable columns with the checks "both scores or none", "added time needs a minute". So the existing model CAN say it without inventing a 0. A score of 0 or a minute of 0 is never written anywhere in this build.
+
+#### The pipeline model decision
+`Match` cannot be filled by the normalizer, but not because of a score: it needs an internal `id` (a new match has none until A08b creates it) and an `updated_at` (A04: "when the content last changed", which only the save step can say). So a smaller model, `FixtureToSave`, lives in the pipeline layer (`src/fanfeed/pipeline/fixture_model.py`): internal league id, home and away team ids, kickoff (UTC), status, the scores only if the record had them, source, source match id, `fetched_at` of the record (never the clock), the resolution, the internal match id or None, `kickoff_changed`, and the stored kickoff for a mapped match. It has no minute and no added time, because a fixtures list has none. It checks itself (UTC kickoff, two different teams, both scores or none, the fields that go with each resolution). A08b builds the `Match` from it, with `minute` None. The A02 model was not changed: no real defect was found.
+
+#### The lookup protocol
+`MatchLookup` (`src/fanfeed/normalize/lookup.py`) has two ASYNC methods, because the A04 repository functions that part 2 will use are `async def` functions that take an open connection:
+- `find_mapped_match(source, source_match_id) -> MappedMatch | None` (the internal match id and the stored kickoff). The kind `match` is fixed by the method (`MAPPING_KIND_MATCH`), not an argument, because the lookup only asks about matches.
+- `find_match_by_natural_key(key) -> str | None`, where `MatchNaturalKey` is (league id, home team id, away team id, kickoff), the A04 constraint `matches_natural_key`. Exact comparison only.
+The in-memory fake is `tests/fakes/match_lookup.py` (it also records every question, so a test can prove that a held fixture was never looked up). The database version is part 2.
+
+#### The resolution order (documented in `normalize/fixtures.py`, tested)
+For each fixture that passed the checks without a lookup: (a) a mapping for (source, match, source match id) exists: that internal match is used, and if the kickoff differs from the stored one the fixture has `kickoff_changed` and the warning `kickoff_changed`; (b) otherwise a match with the exact natural key exists: it is used and `needs_mapping` is true; (c) otherwise the fixture is new (`needs_mapping` is true too). A mapping wins over a natural key match, and the natural key is not even asked then. No fuzzy criteria, no time window (that is A18).
+
+#### The flags (one place: `FLAG_RULES` in `validate/fixture_flags.py`)
+| Code | Severity | What happens | Rule |
+| --- | --- | --- | --- |
+| `unknown_team` | error | held | a team name matched no alias |
+| `same_team` | error | held | home and away are the same team after matching |
+| `league_mismatch` | error | held | the record's league key is not the league asked for |
+| `duplicate_in_batch` | error (the later one) | later held, first kept | same natural key with another source id (also the same source id twice) |
+| `status_score_mismatch` | error | held | not started with a score, or finished without a full score |
+| `suspect_pair` | warning | both kept | same ordered pair, same league, kickoffs at most 14 days apart (exactly 14 days counts), different source ids |
+| `kickoff_changed` | warning | kept | a mapped match whose kickoff differs from the stored one (A08b uses it) |
+A flag message is a fixed sentence per code. It never holds a name, an id or any text from a page. The raw team names and the source id are on the held item. A held fixture lists every reason, in the order league, team, same team, status and score, duplicate.
+
+#### What was reused from the parser (and not repeated)
+The same raw name or the same source team id for home and away (a parse error), a kickoff more than 365 days from the fetch time (a parser warning), a repeated source match id (dropped with a warning), missing fields and unknown statuses (errors). New at this level: `same_team` after matching, `league_mismatch`, `unknown_team`, the duplicate and pair checks across the batch, the status and score check, and the linking. The parser's `skipped` and the number of its warnings are carried in `NormalizeCounts`.
+
+#### Ruff
+- Ruff 0.17.6 was NOT available and NO ruff ran, so there is nothing to report about what ruff changed. The owner's `ruff check . --fix && ruff format .` is the first real run on these files. The rules written into the new files follow the owner's list: constants on the right of `==` (only calls and variables are on the left in the new code), no ruff setting touched, `tests/contract_kit/runner.py` untouched.
+
+#### Checks of this build
+- NOT run: `uvx ruff@0.17.6 --version`, `uv sync --locked`, `uv run ruff check .`, `uv run ruff format .`, `uv run ruff format --check .`, `uv run mypy .`, `uv run pytest`, `uv run python -m fanfeed.tools.samples check`. Passed and skipped counts of `uv run pytest`: none to report. The full check line is in the owner step below.
+- NOT run: the start of the service and `/health` (fastapi is not installed here; nothing in the service changed).
+- Run, informal only (stand-ins, see above): the 4 new test files, 96 tests, 0 skipped. The real-sample tests ran against the real pages (both present).
+- Samples and migrations, before and after: identical. SHA-256 of every file in `tests/fixtures` and in `supabase/migrations` (13 files) compared between the received zip and the delivered tree: no difference. The new tests also hash the real samples, `_notes.md` and the migrations before and after the normalizer runs.
+
+#### What was NOT verified
+- Everything marked NOT run above, above all `mypy --strict` on the new files (likely spots: the `# type: ignore[misc]` on a frozen dataclass in `test_fixture_model.py`, and the generic `ParseResult[FixtureRecord]` in the made-up builders), and `ruff format` leaving the new files as they are.
+- The real pydantic checks on made-up records (for example that `FixtureRecord` strips spaces from names); the informal run used a stand-in.
+- The database lookup and the `source_mappings` table (part 2). Whether the protocol fits the real SQL.
+
+#### Decisions and assumptions
+1. The matcher class is `AliasMatcher` in the code (the prompt calls it `TeamMatcher`; no class of that name exists). Its `match(source, raw_name)` is used as is.
+2. `normalize_fixtures(result, *, league_key, league_ids, matcher, lookup, now)` is async because the lookup is. `league_ids` maps our league key to the internal league id. In the seed both are the same slug; a test checks the two slugs in the first migration. A league key without an id, or a naive `now`, raises `ValueError`.
+3. `now` is used for `normalized_at` only. A test runs everything with two different values and checks that nothing else differs.
+4. `status_score_mismatch` is an ERROR (held), a choice of this build: a fixture that contradicts itself is not saved. The prompt did not give a severity. The real samples cannot show either direction, so both are tested on made-up data.
+5. `duplicate_in_batch` also holds the later one of two records with the same source match id (the prompt only named different source ids). Reason: both would point at the same match with possibly different kickoffs. The parser already drops such a copy, so this only guards a parse result made another way.
+6. The duplicate and pair checks look only at fixtures that are kept (a held fixture does not start a duplicate). The lookup is asked only for kept fixtures.
+7. `suspect_pair` uses 14 days with the limit included, as asked; the same ordered pair only (the reversed pair is the return match and is not flagged).
+8. `league_mismatch` relies on the A07a decision that `FixtureRecord.league_name` holds our league key. That decision is still an open question for the owner; if it changes, this check changes with it.
+
+#### Open problems
+- A mapped match whose NEW kickoff already exists as the natural key of ANOTHER match would break the unique constraint at save time. This build only asks the natural key for fixtures without a mapping, as the resolution order says, and has no flag for that case. A08b (or part 2) must decide: a new flag code, or a failed save that is reported.
+- A mapped match whose teams differ from the stored match is not checked (the lookup returns only the id and the kickoff).
+- One lookup question per fixture (up to two per fixture, 230 fixtures): fine for the free host, but part 2 may want one query for a whole batch.
+
+#### Questions that block the next build
+- None for part 2. Please answer the two open problems above before A08b.
+
 ## Owner steps for next build
-One step, in Command Prompt (cmd), in the project folder. Extract `build_20_4_2.zip` over the project folder, then run these lines one after the other:
+One step, in Command Prompt (cmd), in the project folder. Extract `build_21_1.zip` over the project folder, then run these lines one after the other:
 
 ```
 uv run ruff check . --fix && uv run ruff format .
 uv sync --locked && uv run ruff check . && uv run ruff format --check . && uv run mypy . && uv run pytest && uv run python -m fanfeed.tools.samples check
-set TEST_DATABASE_URL=<a test PostgreSQL connection string, never the production one>
-uv run pytest tests\integration -k "alias or team" -v
-set TEST_DATABASE_URL=
-set DATABASE_URL=<the Supabase connection string>
-uv run python -m fanfeed.db.migrate
-set DATABASE_URL=
 git status --short
-git add -A && git commit -m "A08 part 4.2, team integration tests and docs" && git push
+git add -A && git commit -m "A08a part 1, fixtures normalizer and flags" && git push
 ```
 
-- Type each `set` line on its own, in your own window. The secret stays in your window and is never pasted into any chat.
-- From the integration test run, paste ONLY the printed test summary (the last lines with the passed, skipped and failed counts), never the connection string. The test database name must contain `test`.
-- From the migration run, paste back ONLY the printed output. It must not contain the secret. Run it on Supabase only if the full check and the integration tests passed.
-- Paste the output of the full check line and of `git status --short` in the next chat.
+- No migration is added by this build: do NOT apply anything to Supabase.
+- Paste the output of the full check line (the last lines with the passed, skipped and failed counts) and the output of `git status --short` in the next chat. If a ruff or mypy line fails, paste only the failing lines.
