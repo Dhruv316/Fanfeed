@@ -1120,8 +1120,106 @@ Made-up samples are written only to pytest's temporary folder, never under `test
 10. The owner's `git status --short` after `ruff check --fix` and `ruff format`, to find which file ruff 0.17.6 changes.
 A08 itself (team alias matching, normalizing, validation, saving to `matches`) is not started. The records the parser returns keep the source's own names and ids on purpose (D22).
 
+### Build 20, prompt A08-1 (part 1 of 4 of A08): the team study and the distinct-teams function
+
+**Reply status: code could NOT be run as the project needs it.** The builder container had no internet and no Python 3.13, and none of the project's packages. `uvx ruff@0.17.6 --version` failed with a DNS error, so ruff 0.17.6 did NOT run (no other ruff version was run either). The owner's `git status --short` output was NOT pasted with the prompt, so nothing is claimed about which file ruff changes on the owner's machine.
+
+#### What was built
+- `src/fanfeed/matching/distinct_teams.py` (new): `DistinctTeam` (league key, name, source team id or None) and `distinct_teams(results)`, where `results` maps a league key to the `ParseResult[FixtureRecord]` of that league. Pure: no database, no network, no clock. It changes no name and does no normalizing. One team is one (league key, name, id): home and away count once, a team in two leagues is listed once per league, and the same id with two names (or the same name with two ids, or a missing id) stays separate entries, never merged or guessed. Order: league key, then name, then id, in plain Python text order (code points, so `Z` sorts before `a`); the same records in any order give the same result.
+- `tests/unit/test_matching_distinct_teams.py` (new, 23 tests collected by hand count): 9 on MADE UP records (labeled), 8 on the real pages (the independent count, exact raw names and ids, order, completeness), 6 that check the study below against the real samples. 14 of them need the real files and skip with a reason when a page or JSON sample is absent.
+- `docs/BUILD_LOG.md`: this section and the new "Owner steps for next build". No other file was edited. No change to A04 to A07c behavior, no ruff setting, no dependency, no migration, no foundation file, nothing under `tests/fixtures`.
+
+#### What the teams samples show
+How this was made: the A07c parser could not run in this container, so the table was made by reading the raw pages with a separate stdlib script (the `fixtures` feed between the two backticks, records split at `~`, fields at `¬`, `AE`/`PX` home and `AF`/`PY` away). It is NOT yet confirmed through `parse_fixtures` and `ReplayFetcher`. The tests below do that on the owner's first `uv run pytest`: if the table, a count or a number here differs from what the parser gives, they fail and the document must be corrected. The pages: `fixtures_na_20261129-091451.html` is the EPL page (110 entries) and `fixtures_na_20261130-202219.html` is the La Liga page (120 entries). The record has a team id (`home_source_team_id` and `away_source_team_id`, from `PX` and `PY`), as 8 letters and digits.
+
+- Count: premier-league = 20, la-liga = 20
+- Odd-name counts: non-ASCII = 0, outer spaces = 0, double spaces = 0, entity-like = 0, with a dot = 2
+- Name length: shortest = 4, longest = 16
+- Id and name consistency: ids with two names = 0, names with two ids = 0, ids in both leagues = 0, names in both leagues = 0
+- Full rounds: premier-league = 10, la-liga = 12
+- Fixtures per team: premier-league min = 10, premier-league max = 12, la-liga min = 12, la-liga max = 12
+- Other sample kind: ids with another name = 2, premier-league teams only in the pages = 7, la-liga teams only in the pages = 11
+
+The seven lines above are read by the tests. How to read them:
+- Odd names: no name has a non-ASCII character, an outer or double space, or an entity-like `&` or `;` (the A07a note that nothing needs decoding still holds). Two names hold a dot: `Atl. Madrid` and `Dep. A Coruna`. Shortest name `Hull` (4), longest `Racing Santander` (16). The names are Flashscore's short spelling (`Manchester Utd`, `Nottingham`, `Ath Bilbao`): they are kept as written, nothing is expanded.
+- Same page, same spelling: inside each page `AE`, `FH` and `CX` are equal in every entry and `AF` equals `FK`, so one team has one spelling per page. No id has two names and no name has two ids, inside a league and across both leagues. The two leagues share no team id and no team name.
+- Only one sample kind: the two JSON samples (`fixtures_na_...092.json` and `...221.json`, tournament-season lists the adapter does not read) hold no fixtures. They hold team names only as past-season winners (`Participant` objects with an id and a name). Of the 20 EPL teams 13 ids occur there, of the 20 La Liga teams 9. So 7 EPL teams and 11 La Liga teams appear only in the HTML pages. For two ids the JSON spelling differs from the page: `p6ahwuwJ` is `Newcastle` in the page and `Newcastle Utd` in the JSON, and `ppjDR086` is `Manchester Utd` in the page and `Manchester United` in the JSON. That is the same id under two spellings of Flashscore itself, across sample kinds. Our list uses the page spelling only (the owner decision, recorded in part 4).
+- Completeness: this is evidence, not proof. Each page has full rounds (a round label with 10 matches): 10 in the EPL page and 12 in the La Liga page. In every round of both pages no team plays twice, and the team ids of every full round are exactly the 20 ids of the page, so no team appears only in a partial round. A 20-team league has 10 matches per round, which fits. In La Liga every team plays exactly 12 fixtures in the page. In the EPL page the counts differ (4 teams 10, 12 teams 11, 4 teams 12) because the page starts and ends inside a round (Round 12 has 6 matches, Round 23 has 4). The sample alone cannot show that no 21st team exists, and a live page could hold a different window: so no total is claimed beyond the 20 per page.
+- Odd order: in the La Liga page `Round 23` is listed twice: 2 matches at the very start of the feed and 8 matches after Round 22. The 10 matches together make a full round with 20 different teams. No team plays twice in it.
+- The record model strips outer spaces: `FixtureRecord` uses `NonEmptyStr`, which strips the text, so a record cannot hold a name with outer spaces even though `map_entry_fields` returns text unchanged. No sample name has outer spaces, so nothing differs here. A name that had them would be changed by the model before `distinct_teams` sees it. A test records this.
+
+Teams, in the order of `distinct_teams` (league key, then name; fixtures counted for home and away together):
+
+| League | Name | Flashscore team id | Fixtures in the page |
+|---|---|---|---|
+| la-liga | Alaves | hxt57t2q | 12 |
+| la-liga | Ath Bilbao | IP5zl0cJ | 12 |
+| la-liga | Atl. Madrid | jaarqpLQ | 12 |
+| la-liga | Barcelona | SKbpVP5K | 12 |
+| la-liga | Betis | vJbTeCGP | 12 |
+| la-liga | Celta Vigo | 8pvUZFhf | 12 |
+| la-liga | Dep. A Coruna | Q51ZzMS6 | 12 |
+| la-liga | Elche | 4jl02tPF | 12 |
+| la-liga | Espanyol | QFfPdh1J | 12 |
+| la-liga | Getafe | dboeiWOt | 12 |
+| la-liga | Levante | G8FL0ShI | 12 |
+| la-liga | Malaga | 25tIqYiJ | 12 |
+| la-liga | Osasuna | ETdxjU8a | 12 |
+| la-liga | Racing Santander | nVpEwOrl | 12 |
+| la-liga | Rayo Vallecano | 8bcjFy6O | 12 |
+| la-liga | Real Madrid | W8mj7MDD | 12 |
+| la-liga | Real Sociedad | jNvak2f3 | 12 |
+| la-liga | Sevilla | h8oAv4Ts | 12 |
+| la-liga | Valencia | CQeaytrD | 12 |
+| la-liga | Villarreal | lUatW5jE | 12 |
+| premier-league | Arsenal | hA1Zm19f | 11 |
+| premier-league | Aston Villa | W00wmLO0 | 11 |
+| premier-league | Bournemouth | OtpNdwrc | 11 |
+| premier-league | Brentford | xYe7DwID | 10 |
+| premier-league | Brighton | 2XrRecc3 | 12 |
+| premier-league | Chelsea | 4fGZN2oK | 11 |
+| premier-league | Coventry | GOvB22xg | 10 |
+| premier-league | Crystal Palace | AovF1Mia | 11 |
+| premier-league | Everton | KluSTr9s | 12 |
+| premier-league | Fulham | 69ZiU2Om | 11 |
+| premier-league | Hull | S66R0t75 | 11 |
+| premier-league | Ipswich | thqhB2MB | 11 |
+| premier-league | Leeds | tUxUbLR2 | 10 |
+| premier-league | Liverpool | lId4TMwf | 12 |
+| premier-league | Manchester City | Wtn9Stg0 | 11 |
+| premier-league | Manchester Utd | ppjDR086 | 10 |
+| premier-league | Newcastle | p6ahwuwJ | 12 |
+| premier-league | Nottingham | UsushcZr | 11 |
+| premier-league | Sunderland | WSzc94ws | 11 |
+| premier-league | Tottenham | UDg08Ohm | 11 |
+
+#### Checks of this build
+- NOT run (no internet, no Python 3.13, no packages): `uv sync --locked`, `uv run ruff check .`, `uv run ruff format --check .`, `uv run mypy .`, `uv run pytest`, `uv run python -m fanfeed.tools.samples check`, and the start of the service with `/health`.
+- Ruff version used: none. `uvx ruff@0.17.6 --version` failed (DNS error), and no other ruff was run. What ruff changed: nothing, it never ran. By hand only: no line is longer than 100 characters, comparisons have the variable or call on the left and the constant on the right (rule C), imports are in the order the isort setting wants, every multi-line call has a trailing comma. None of this replaces `ruff format`.
+- What did run: the study above (stdlib script on the raw pages); `python3 -m py_compile` of both new files with Python 3.12 (syntax only, not the 3.13 the project needs); a scratch run of the logic of `distinct_teams` on the raw entries with stand-in records (40 teams, 20 per league, same result with the records and the leagues in reverse order). The new test file was also run with stand-ins instead of pytest and pydantic (plain Python 3.12, fake record and result objects built from the raw pages, no real parser): the logic of 13 real-sample and study tests and 8 of the 9 made-up tests passed (the 9th needs the real `FixtureRecord`), and changing one number in this section made the matching test fail, as intended. This is NOT a pytest run.
+- Samples: SHA-256 of every file in `tests/fixtures/flashscore` before and after the build is the same (see the reply of this build). The EPL page is `4bd8a987...f895076`, the La Liga page `a5da13d2...46fc74`.
+
+#### What was NOT verified
+- That the new files pass ruff 0.17.6 (lint and format), mypy strict, or pytest. The first real run is the owner's. Likely trouble spots: ruff format may re-lay a few lines of the new test file; mypy strict on `Counter[DistinctTeam]` and `ParseResult(...)` with a tuple of records.
+- That the table equals what `parse_fixtures` returns through `ReplayFetcher` (the test `test_the_log_table_lists_exactly_the_real_teams_in_order` does it).
+- That `asyncio.run(..., loop_factory=asyncio.SelectorEventLoop)` inside a module fixture works next to `pytest-asyncio` (the same call is used in `tests/integration`).
+- Anything about the live site.
+
+#### Decisions and assumptions
+1. The league key is an argument (the key of the mapping), not read from `FixtureRecord.league_name`, because that field holds our league key only by the still-open A07a decision.
+2. A team is (league key, name, id); nothing is merged when an id or a name repeats. None of this occurs in the samples.
+3. The order is plain code-point order. It is not a normalization (that is part 2) and it does not change a name.
+4. Names stay in Flashscore's short spelling as written. Whether any is later shown with a longer display name is not decided here.
+5. The study is checked against the samples by tests (counts, table, odd names, id and name findings, completeness, the other sample kind), so the numbers in this section cannot drift without a test failing.
+
+#### Open problems
+- Run the full check and `git status --short` once (owner step below). Until then ruff 0.17.6 has never run on any A07 or A08 file in a builder container (same as before).
+- Two ids carry two Flashscore spellings across sample kinds (`Newcastle` / `Newcastle Utd`, `Manchester Utd` / `Manchester United`). Part 2 (name keys) and part 4 (alias helpers) should decide whether the JSON spelling is an alias. Nothing is decided here.
+- The record model strips outer spaces (above). If that ever matters, the change belongs to a later step on the record, not to this function.
+- The 10 open items for A08 from the A07 summary still stand, in particular the owner's `git status --short` after ruff (item 10).
+
 ## Owner steps for next build
-One step, in Command Prompt (cmd), in the project folder: extract `build_19.zip` over the project folder, then run these commands, one line after the other:
+One step, in Command Prompt (cmd), in the project folder: extract `build_20_1.zip` over the project folder, then run these commands, one line after the other:
 
 ```
 uv run ruff check . --fix && uv run ruff format .
@@ -1129,5 +1227,5 @@ uv sync --locked && uv run ruff check . && uv run ruff format --check . && uv ru
 git status --short
 ```
 
-- Paste the output of `git status --short` in the next chat: it shows which files ruff changed.
-- Then push to GitHub: `git add -A && git commit -m "A07c part 4.2, A07 closed" && git push`
+- Paste the output of the full check line and of `git status --short` in the next chat: the first shows which new tests or checks fail (this build could not run any of them), the second which files ruff changed.
+- Then push to GitHub: `git add -A && git commit -m "A08 part 1, team study" && git push`
