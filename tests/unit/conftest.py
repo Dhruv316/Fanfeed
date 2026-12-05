@@ -15,6 +15,7 @@ import pytest
 FIXTURES = Path(__file__).resolve().parents[1] / "fixtures"
 HANDMADE_HAR = FIXTURES / "tool_tests" / "HANDMADE_small.har"
 FLASHSCORE_SAMPLES = FIXTURES / "flashscore"
+MIGRATIONS = Path(__file__).resolve().parents[2] / "supabase" / "migrations"
 
 HarFactory = Callable[[list[dict[str, Any]]], Path]
 EntryFactory = Callable[..., dict[str, Any]]
@@ -49,6 +50,34 @@ def real_sample_guard() -> Iterator[dict[str, str]]:
         names = sorted(name for name in every_name if before.get(name) != after.get(name))
         message = "a test changed the real samples in tests/fixtures/flashscore: "
         pytest.fail(message + ", ".join(names))
+
+
+def hash_migrations(folder: Path) -> dict[str, str]:
+    """File name -> SHA-256 of every file in the migrations folder (empty if it is missing)."""
+    if not folder.is_dir():
+        return {}
+    return {
+        path.name: hashlib.sha256(path.read_bytes()).hexdigest()
+        for path in sorted(folder.iterdir())
+        if path.is_file()
+    }
+
+
+@pytest.fixture(scope="session", autouse=True)
+def migration_guard() -> Iterator[dict[str, str]]:
+    """Hash the migration files before the session, check them after it (added in A08-4.1).
+
+    Yields the hashes taken before. No unit test may change a migration file.
+    """
+    before = hash_migrations(MIGRATIONS)
+    yield before
+    after = hash_migrations(MIGRATIONS)
+    if after != before:
+        every_name = before.keys() | after.keys()
+        names = sorted(name for name in every_name if before.get(name) != after.get(name))
+        pytest.fail(
+            "a test changed the migration files in supabase/migrations: " + ", ".join(names)
+        )
 
 
 @pytest.fixture

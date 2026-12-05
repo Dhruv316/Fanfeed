@@ -1468,8 +1468,56 @@ Alias rows were made from the real teams (the official name is the alias, a MADE
 - Do NOT apply this migration to Supabase yet (after part 4).
 - `Newcastle Utd` and `Manchester United` (second spellings) are still not aliases (later builds).
 
+## Build 20, prompt A08-4.1: alias helpers and the async alias loader (build_20_4_1)
+
+#### Where this build ran (read first)
+- The build container had NO internet and no `psycopg`, `fastapi`, `structlog`, `selectolax` or `pytest-asyncio`. `uvx ruff@0.17.6 --version` FAILED (could not reach pypi.org). The only ruff in the container is 0.16.9, which is NOT the locked version.
+- Therefore these are NOT run: `uv sync --locked`, `ruff check` and `ruff format` / `ruff format --check` with ruff 0.17.6, `mypy .`, `uv run pytest`, `python -m fanfeed.tools.samples check`, and the `/health` check. No claim is made that any of them passed.
+- The owner did not paste `git status --short` (the prompt file ends after OUT OF SCOPE). So whether ruff changed any file on the owner's machine after build_20_3_2 is unknown.
+- What WAS done: the new tests were run with plain pytest in the container against throw-away stand-ins for `psycopg`, `psycopg_pool`, `structlog` and `pytest-asyncio` (they live outside the project and are not in the zip). 24 new tests passed, 0 skipped. The whole `tests/` tree gave 2379 passed, 3 skipped, 19 failed, 54 errors; the untouched build_20_3_2 gave the same 19 failed and 54 errors with 2355 passed, so the difference is exactly the 24 new tests. The failures and errors come from the container (no fastapi, the stand-in psycopg, and `tests/fixtures/tool_tests/HANDMADE_small.har` being absent from the zip because `*.har` is excluded), not from this build. This is NOT the real check.
+- Informal only, not the required check: ruff 0.16.9 was used as a guide. `ruff check .` passed with it and the new and changed files were formatted with it. It also reports three older files as "would be reformatted" (`test_flashscore_closing_checks.py`, `test_matching_alias_matcher.py`, `test_matching_team_seed_sql.py`), which were NOT touched: that is a 0.16.9 versus 0.17.6 difference, not a change in this build.
+- Checksums of `tests/fixtures/` and `supabase/migrations/` (every file) before and after the work are identical (`sha256sum`, diff empty).
+
+#### What changed
+- `src/fanfeed/db/repositories.py` (A04 module, same layout, async style, bound parameters, `translating_errors`).
+- NEW `src/fanfeed/matching/alias_loader.py`: `load_alias_matcher(conn)`.
+- NEW `tests/unit/test_repository_aliases.py` (15 tests) and `tests/unit/test_matching_alias_loader.py` (9 tests).
+- `tests/unit/conftest.py`: a session guard `migration_guard` that hashes `supabase/migrations/` before and after the session (the same pattern as the existing `real_sample_guard`). Nothing removed.
+- No migration, no change to the seed file, name key, matcher, sample tools, API or any other docs file.
+
+#### Alias helpers: what existed, what was added
+- EXISTED (A04): `add_team_alias(conn, source, alias, team_id) -> bool` (idempotent insert, trims the alias, `AliasConflictError` on a different team), `find_team_by_alias`, `get_team`. The table key is `(source, alias text)` (`team_aliases_pkey`), so "the same alias" means the same source and the same trimmed text. The name key is not part of the table, and the storage layer does not compute it.
+- So the owner's `add_alias` is the existing `add_team_alias`: no second function with the same job was added. CHANGED in it (A04 behavior, needed by this build): (1) the team is looked up first and an unknown id raises the new `UnknownTeamError`, before any insert (nothing is written and the transaction is not left aborted by a failed statement); (2) `AliasConflictError` now takes `(source, existing_team_id, requested_team_id)` and names the source and both ids, never the alias text; it keeps its base class, its place in `repositories.py` and its constraint name `team_aliases_pkey`; (3) if the alias row disappears between the insert and the look-up, it raises `DatabaseQueryError` (before it raised a conflict error with no ids). Return values and the other errors are unchanged.
+- ADDED: `list_aliases(conn) -> list[AliasRow]`: `SELECT source, alias, team_id ... ORDER BY source COLLATE "C", alias COLLATE "C"` (the primary key, in byte order, so the order is total and does not depend on the database locale). Read only. It reuses `AliasRow` of the matcher (no second row type).
+- Typed errors: `AliasConflictError` (existing type, reused) and `UnknownTeamError` (NEW, a `DatabaseConstraintError`; no existing type says "this team id does not exist", and as a subclass the existing integration test, which expects `DatabaseConstraintError` for a missing team, still holds). Driver errors are translated as before.
+- `repositories.py` now imports `AliasRow` from `fanfeed.matching.alias_matcher`. That module imports only the domain, so there is no import cycle.
+
+#### The loader
+`load_alias_matcher(conn)` calls `list_aliases(conn)` and returns `AliasMatcher(rows)`. No other I/O, no cache or global (every call reads again and builds a new matcher), nothing caught: `EmptyAliasKeyError`, `AmbiguousAliasError` and database errors leave unchanged. It takes an open connection like the repository functions, so the caller decides the transaction.
+
+#### Tests (offline)
+- The A04 tests have no fake connection (only integration tests on a real PostgreSQL), so the smallest fake that follows the repository's own interface was built (`conn.cursor(row_factory=...)`, `execute`, `fetchone`, `fetchall`). It answers only the exact SQL texts of the repository (any other text, for example a value written into it, fails the test), checks that parameters are bound, and copies two table rules: the unique key and the byte order of the list. All data is labeled made up. It proves the Python logic, not the SQL.
+- Helpers: stable order and typed rows; no side effect; the ORDER BY columns equal the primary key read from the migration text; new alias added after trimming; same alias same team twice changes nothing; same text under another source is another alias; same alias different team raises `AliasConflictError` naming the source and both ids and changes nothing; unknown team raises `UnknownTeamError` with no insert; blank alias; vanished row; timeout becomes a typed error; a hostile alias and a hostile team id (quotes, semicolons, `%s`, backslash, `DROP TABLE`) reach the database only as parameters and never inside the SQL text; every alias statement has the right placeholder count and no formatting; both new errors pickle and copy.
+- Loader (fake `list_aliases` put in place of the name in the loader module): matches by the loaded rows; reads again on each call (rows changed between two calls; the first matcher stays a snapshot); empty table; empty-key and ambiguity errors unchanged (same type, values, args, text, no cause or context); a database error is the same object; it opens no file and only passes the connection on once; its source imports only the repository and the matcher.
+- Loader on the committed seed (alias = official name, Flashscore, made up id `made-up-team-NN`): matches all 460 sides of the 230 real fixtures (110 and 120), no unknown. The test skips with a reason when a real page is absent (0 skipped here).
+- Real samples are unchanged (existing session guard plus the checksum comparison above); migration files likewise (new `migration_guard` plus the checksums above).
+
+#### What was NOT verified
+- That the SQL runs on a real PostgreSQL (`list_aliases`, the team look-up, the insert, the conflict path, `COLLATE "C"`): part 4.2.
+- Everything listed as NOT run above, including ruff 0.17.6 lint and format, mypy strict and `/health`.
+
+#### Decisions and assumptions
+1. No second `add_alias` function (see above); the owner is asked below whether the name matters.
+2. `UnknownTeamError` is raised by a look-up BEFORE the insert, not by catching the foreign key error: it does not depend on the auto-generated name of that constraint and it keeps the transaction usable.
+3. Conflicts follow the table's real key (source, exact trimmed text). Two spellings that differ only in case or punctuation are different rows for the database and for `add_team_alias`.
+4. `ORDER BY ... COLLATE "C"`: capital letters sort before small ones; stable on every database.
+
+#### Open problems
+- Because of decision 3, an alias that differs only by case or punctuation from another alias of the same source and points to a DIFFERENT team is accepted by `add_team_alias`, and then `load_alias_matcher` raises `AmbiguousAliasError`. Nothing is guessed or hidden, but the problem shows at load time. Whether `add_team_alias` should also refuse a name-key clash is a question for the owner.
+- Still open from 3.2: `tests/integration/test_migrations_integration.py::test_both_leagues_are_seeded_once_and_no_teams` asserts that `teams` is empty, which the seed migration contradicts (part 4.2). Do NOT apply the migration to Supabase yet.
+
 ## Owner steps for next build
-One step, in Command Prompt (cmd), in the project folder: extract `build_20_3_2.zip` over the project folder, then run these commands, one line after the other:
+One step, in Command Prompt (cmd), in the project folder: extract `build_20_4_1.zip` over the project folder, then run these commands, one line after the other:
 
 ```
 uv run ruff check . --fix && uv run ruff format .
@@ -1478,5 +1526,5 @@ git status --short
 ```
 
 - Paste the output of the full check line and of `git status --short` in the next chat (this build could not run ruff 0.17.6, mypy or `uv run pytest`, so these are the first real results).
-- Then push to GitHub: `git add -A && git commit -m "A08 part 3.2, team seed migration" && git push`
-- Do NOT apply the migration to Supabase yet. That comes after part 4.
+- Then push to GitHub: `git add -A && git commit -m "A08 part 4.1, alias helpers and loader" && git push`
+- Do NOT apply the migration to Supabase yet. That comes in part 4.2.

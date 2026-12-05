@@ -23,8 +23,9 @@ from psycopg.rows import DictRow, dict_row
 
 from fanfeed.db.errors import translating_errors
 from fanfeed.domain.enums import MatchStatus, Source
-from fanfeed.domain.errors import DatabaseConstraintError
+from fanfeed.domain.errors import DatabaseConstraintError, DatabaseQueryError
 from fanfeed.domain.models import League, Match, Team
+from fanfeed.matching.alias_matcher import AliasRow
 
 Connection = AsyncConnection[Any]
 
@@ -42,8 +43,42 @@ class WriteOutcome(StrEnum):
     UNCHANGED = "unchanged"
 
 
+ALIAS_KEY_CONSTRAINT = "team_aliases_pkey"
+
+
 class AliasConflictError(DatabaseConstraintError):
-    """The alias already points to a different team. Aliases are never moved silently."""
+    """The alias already points to a different team. Aliases are never moved silently.
+
+    It names the source and both team ids (the one the alias already has and the one that was
+    asked for), and never the alias text. Added in A08 part 4.1: before, it carried no ids.
+    """
+
+    def __init__(self, source: Source, existing_team_id: str, requested_team_id: str) -> None:
+        message = (
+            f"the alias is already used by another team for source {source.value}: "
+            f"it points to team {existing_team_id!r}, not to team {requested_team_id!r}"
+        )
+        super().__init__(message, constraint=ALIAS_KEY_CONSTRAINT)
+        # Passing every value keeps the error picklable and copyable.
+        self.args = (source, existing_team_id, requested_team_id)
+        self.source = source
+        self.existing_team_id = existing_team_id
+        self.requested_team_id = requested_team_id
+
+
+class UnknownTeamError(DatabaseConstraintError):
+    """An alias was asked for a team id that is not in `teams` (A08 part 4.1).
+
+    A `DatabaseConstraintError`, because the database would reject the row too (foreign key), so
+    code that handles constraint errors still works. It is raised BEFORE the insert, so the
+    transaction is not left aborted by a failed statement.
+    """
+
+    def __init__(self, team_id: str) -> None:
+        super().__init__(f"the team {team_id!r} does not exist, so no alias can point to it")
+        # Passing every value keeps the error picklable and copyable.
+        self.args = (team_id,)
+        self.team_id = team_id
 
 
 _GET_LEAGUE = "SELECT id, name FROM public.leagues WHERE id = %s"
@@ -74,6 +109,14 @@ RETURNING team_id
 """
 
 _GET_ALIAS_TEAM_ID = "SELECT team_id FROM public.team_aliases WHERE source = %s AND alias = %s"
+
+# `COLLATE "C"` (byte order) makes the order the same on every database, whatever its locale.
+# `source` and `alias` are the primary key, so no two rows tie and the order is total.
+_LIST_ALIASES = """
+SELECT source, alias, team_id
+FROM public.team_aliases
+ORDER BY source COLLATE "C", alias COLLATE "C"
+"""
 
 _FIND_TEAM_BY_ALIAS = """
 SELECT t.id, t.name
@@ -136,6 +179,12 @@ async def _upsert(conn: Connection, query: LiteralString, params: dict[str, Any]
     return WriteOutcome.INSERTED if row["inserted"] else WriteOutcome.UPDATED
 
 
+async def _fetch_all(conn: Connection, query: LiteralString) -> list[DictRow]:
+    async with conn.cursor(row_factory=dict_row) as cursor:
+        await cursor.execute(query)
+        return await cursor.fetchall()
+
+
 # --- leagues ---------------------------------------------------------------------------------
 
 
@@ -172,23 +221,43 @@ async def upsert_team(conn: Connection, team: Team) -> WriteOutcome:
 async def add_team_alias(conn: Connection, source: Source, alias: str, team_id: str) -> bool:
     """Save an alias. True if it was new, False if it already pointed to this team.
 
-    Raises `AliasConflictError` if the alias already belongs to a different team, and
-    `DatabaseConstraintError` if the team does not exist.
+    The unique key of the table is (source, alias text), so "the same alias" means the same
+    source and the same text after trimming. Nothing is ever overwritten. Raises:
+    - `ValueError` if the alias is empty or only spaces;
+    - `UnknownTeamError` if the team does not exist (checked first, nothing is written);
+    - `AliasConflictError` (names the source and both team ids) if the alias already belongs to
+      a different team;
+    - `DatabaseQueryError` if the alias row vanished between the insert and the look-up (another
+      session deleted it): nothing was changed, and trying again is safe.
     """
     clean = alias.strip()
     if not clean:
         raise ValueError("an alias must not be empty")
     with translating_errors():
+        if await _fetch_one(conn, _GET_TEAM, (team_id,)) is None:
+            raise UnknownTeamError(team_id)
         row = await _fetch_one(conn, _INSERT_ALIAS, (source.value, clean, team_id))
         if row is not None:
             return True
         existing = await _fetch_one(conn, _GET_ALIAS_TEAM_ID, (source.value, clean))
-    if existing is not None and existing["team_id"] == team_id:
+    if existing is None:
+        raise DatabaseQueryError("the alias row changed while it was being added; try again")
+    if existing["team_id"] == team_id:
         return False
-    raise AliasConflictError(
-        f"the alias is already used by another team for source {source.value}",
-        constraint="team_aliases_pkey",
-    )
+    raise AliasConflictError(source, existing["team_id"], team_id)
+
+
+async def list_aliases(conn: Connection) -> list[AliasRow]:
+    """Every alias row, in a stable order (source, then alias text, in byte order).
+
+    A read only: no write, no side effect. The alias text is returned exactly as stored.
+    """
+    with translating_errors():
+        rows = await _fetch_all(conn, _LIST_ALIASES)
+    return [
+        AliasRow(source=Source(row["source"]), alias=row["alias"], team_id=row["team_id"])
+        for row in rows
+    ]
 
 
 async def find_team_by_alias(conn: Connection, source: Source, alias: str) -> Team | None:
