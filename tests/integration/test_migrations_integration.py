@@ -78,10 +78,12 @@ def test_the_sql_itself_is_harmless_to_run_again(migrated: Conn) -> None:
     assert scalar(migrated, "SELECT count(*) FROM public.leagues") == 2
 
 
-def test_both_leagues_are_seeded_once_and_no_teams(migrated: Conn) -> None:
+def test_both_leagues_are_seeded_once_and_the_seed_teams_exist(migrated: Conn) -> None:
     rows = migrated.execute("SELECT id, name FROM public.leagues ORDER BY id").fetchall()
     assert rows == [("la-liga", "La Liga"), ("premier-league", "Premier League")]
-    assert scalar(migrated, "SELECT count(*) FROM public.teams") == 0
+    # The team seed migration (A08 part 3.2) adds the 40 real teams; A08 part 4.2 updated this
+    # line from 0. The detailed team checks are in test_teams_integration.py.
+    assert scalar(migrated, "SELECT count(*) FROM public.teams") == 40
 
 
 def test_duplicate_league_name_and_id_are_rejected(migrated: Conn) -> None:

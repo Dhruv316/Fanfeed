@@ -5,7 +5,7 @@ The project has two parts, built one after the other:
 - **Part A: data source and pipeline.** Setup, first deployment, database, scrapers, matching, validation, scheduling, fallback.
 - **Part B: API infrastructure.** REST API, access rules, Realtime, load testing, app contract, hand-off.
 
-Part A is A01 to A20 plus the inserted steps A02a, A05a, A06a, A06b, A07a to A07c, A13a, A14a and A14b. Part B is B01 to B20 plus B06a. The count is a plan, not a cap. Inserted steps use letter suffixes and existing IDs never change.
+Part A is A01 to A20 plus the inserted steps A02a, A05a, A06a, A06b, A07a to A07c, A08a, A08b, A13a, A14a and A14b. Part B is B01 to B20 plus B06a. The count is a plan, not a cap. Inserted steps use letter suffixes and existing IDs never change.
 
 Why two parts and not "all parts growing together": the builder does one kind of work at a time, which keeps quality high. The owner decided this and it replaced the earlier vertical-slice idea.
 
@@ -18,7 +18,7 @@ Rules for the planned prompts:
 
 P0 is the owner saving real samples (06_SAMPLE_COLLECTION_GUIDE.md). It runs in parallel with A01 to A06. The helper tool built in A05 makes P0 small for the owner.
 
-## Part A: Data source and pipeline (A01 to A20 plus A02a, A05a, A06a, A06b, A07a, A07b, A07c, A13a, A14a, A14b)
+## Part A: Data source and pipeline (A01 to A20 plus A02a, A05a, A06a, A06b, A07a, A07b, A07c, A08a, A08b, A13a, A14a, A14b)
 | ID | Step | Needs | Done when |
 |---|---|---|---|
 | A01 | Project skeleton and tooling: pyproject, lockfile, ruff, mypy, pytest, folder structure, settings loader, logging | none | Install, lint, typecheck and tests pass, with real output |
@@ -35,8 +35,10 @@ P0 is the owner saving real samples (06_SAMPLE_COLLECTION_GUIDE.md). It runs in 
 | A07a | Flashscore fixtures part 2: raw entries to fixture records (status mapping, UTC kickoff) | A07 | Offline tests pass on every saved fixtures sample with hand-checked records |
 | A07b | Flashscore fixtures part 3: parser hardening and contract kit | A07a | Error cases, truncation tests and the contract kit pass |
 | A07c | Flashscore fixtures part 4: adapter, registry, smoke test | A07b | Adapter tests pass and the smoke test returns fixtures for both leagues |
-| A08 | Team alias matching, normalize and validate fixtures, save to `matches` | A04, A07c | Real fixtures of both leagues land in the database. Unknown teams are flagged. Repeat runs create no duplicates |
-| A09 | Scheduler core: fixture refresh, watch windows per match, no overlapping polls, restart-safe startup | A08 | Tests pass for windows, overlap prevention and a simulated restart |
+| A08 | Teams: team study, name keys, seed data and migration, alias matcher | A04, A07c | Offline tests pass on every real fixture team and the migration seeds teams and aliases |
+| A08a | Fixtures normalize and validate: records to internal matches, source mappings for matches, validation flags | A08 | Real fixtures normalize with unknown teams flagged and a kickoff change keeps the same internal match |
+| A08b | Fixtures save: idempotent write to `matches`, first real load | A08a | Real fixtures of both leagues land in the database and repeat runs create no duplicates |
+| A09 | Scheduler core: fixture refresh, watch windows per match, no overlapping polls, restart-safe startup | A08b | Tests pass for windows, overlap prevention and a simulated restart |
 | A10 | Flashscore live adapter: score, status, minute | A06, A06b, P0 (live samples in every state) | Offline tests pass for not started, live, half time, finished, postponed |
 | A11 | Live normalize and validate: status and score rules, flags, confirm by second poll, change detection | A10 | Edge-case tests pass (score down, status backwards, impossible minute, empty result) |
 | A12 | Live save pipeline: write-only-on-change, idempotent, wired to the scheduler. THIRD DEPLOYMENT | A09, A11 | A real or replayed match updates the database correctly. Resource use recorded |
@@ -48,7 +50,7 @@ P0 is the owner saving real samples (06_SAMPLE_COLLECTION_GUIDE.md). It runs in 
 | A15 | Rubiscore adapter: player ratings | A06, A06b, P0 (Rubiscore samples, live and full time) | Offline tests pass on real samples |
 | A16 | Player matching and ratings pipeline: `player_ratings`, save; uses lineup shirt numbers if the samples show them | A14, A14a, A15 | Real samples link to the right players. Unmatched players flagged, never guessed |
 | A17 | 365Scores adapter: fallback fields (lineups and substitutions only if the 365Scores samples show them) | A06, A06b, P0 (365Scores samples) | Offline tests pass on real samples |
-| A18 | Cross-source match linking, `source_mappings`, 365Scores normalized into the same format | A08, A17 | Real samples link the same match across sources. Unknowns flagged |
+| A18 | Cross-source match linking, `source_mappings`, 365Scores normalized into the same format | A08b, A17 | Real samples link the same match across sources. Unknowns flagged |
 | A19 | Source health and fallback: switching to 365Scores (assists empty) and back (lineups and substitutions only if the 365Scores samples show them) | A14, A18 | A simulated main-source failure switches and recovers |
 | A20 | Pipeline hardening: stale-data and zero-result detection, `scrape_runs`, structured logs, restart recovery, full pipeline run on a real match, lineups included in the real-match comparison | A16, A19 | Real match compared with reality. Restart recovery and stale-data alert proven |
 

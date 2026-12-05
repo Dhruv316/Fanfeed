@@ -33,6 +33,8 @@ Conn = psycopg.Connection[Any]
 
 KICKOFF = datetime(2030, 1, 1, 15, 0, tzinfo=UTC)
 SEEN = datetime(2030, 1, 1, 10, 0, tzinfo=UTC)
+# The seed migration (A08) puts 40 real teams, with one alias each, into every migrated database.
+SEEDED_TEAMS = 40
 
 
 def make_match(**overrides: Any) -> Match:
@@ -218,7 +220,7 @@ def test_league_and_team_upserts_are_idempotent(migrated: Conn, run_with_db: Run
 
     run_with_db(scenario)
     assert count(migrated, "leagues") == 3
-    assert count(migrated, "teams") == 1
+    assert count(migrated, "teams") == SEEDED_TEAMS + 1
 
 
 def test_aliases_can_be_added_looked_up_and_never_moved(
@@ -240,7 +242,7 @@ def test_aliases_can_be_added_looked_up_and_never_moved(
                 await add_team_alias(conn, Source.FLASHSCORE, "Ghost", "no-such-team")
 
     run_with_db(scenario)
-    assert count_aliases(migrated) == 1
+    assert count_aliases(migrated) == SEEDED_TEAMS + 1
 
 
 def count_aliases(conn: Conn) -> int:
@@ -257,7 +259,7 @@ def test_a_failed_call_rolls_back_the_whole_block(migrated: Conn, run_with_db: R
                 await add_team_alias(conn, Source.FLASHSCORE, "Ghost", "no-such-team")
 
     run_with_db(scenario)
-    assert count(migrated, "teams") == 0
+    assert count(migrated, "teams") == SEEDED_TEAMS
 
 
 def test_the_health_probe_reports_ok_with_a_latency(migrated: Conn, run_with_db: Runner) -> None:

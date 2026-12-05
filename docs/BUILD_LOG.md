@@ -1516,15 +1516,114 @@ Alias rows were made from the real teams (the official name is the alias, a MADE
 - Because of decision 3, an alias that differs only by case or punctuation from another alias of the same source and points to a DIFFERENT team is accepted by `add_team_alias`, and then `load_alias_matcher` raises `AmbiguousAliasError`. Nothing is guessed or hidden, but the problem shows at load time. Whether `add_team_alias` should also refuse a name-key clash is a question for the owner.
 - Still open from 3.2: `tests/integration/test_migrations_integration.py::test_both_leagues_are_seeded_once_and_no_teams` asserts that `teams` is empty, which the seed migration contradicts (part 4.2). Do NOT apply the migration to Supabase yet.
 
+## Build 20, prompt A08-4.2: team integration tests, docs edits and closing summary of A08 (build_20_4_2)
+
+#### Where this build ran (read first)
+- The build container had NO internet. `uvx ruff@0.17.6 --version` FAILED (DNS error: no lookup possible). The only ruff in the container is 0.16.9, which is NOT the locked version. So with ruff 0.17.6 these are NOT run: `ruff check`, `ruff format`, `ruff format --check` and the full check line of rule 4 (it starts with `uv sync --locked`, which also needs the internet). Ruff changed nothing, because the locked ruff never ran.
+- The Python driver `psycopg` and the packages `structlog`, `fastapi`, `pytest-asyncio` are NOT installed here, and nothing can be installed. So the new integration tests could NOT be run with pytest, and neither could the unit tests. A PostgreSQL 16 server WAS available (started by hand, throw-away, outside the project, stopped after the work); it was used only through `psql` (see below). Integration tests: NOT run.
+- The owner's `git status --short` was NOT pasted (the prompt file ends after OUT OF SCOPE). So whether ruff 0.17.6 changed a file on the owner's machine after build_20_4_1 is unknown.
+
+#### What changed
+- NEW `tests/integration/test_teams_integration.py` (14 tests, all skipped without `TEST_DATABASE_URL`, with the reason of `conftest.py`).
+- CHANGED (expectations only, no test weakened or deleted): `tests/integration/test_migrations_integration.py` (`test_both_leagues_are_seeded_once_and_no_teams` is now `..._and_the_seed_teams_exist`: teams 0 became 40, as the part 3.2 note required) and `tests/integration/test_repositories_integration.py` (a constant `SEEDED_TEAMS = 40`; three counts now include the 40 seeded teams and aliases: teams 1 became 41, aliases 1 became 41, teams 0 became 40 after the rollback test). These tests were written when the database held no team; the seed migration changes that. No other line changed.
+- Docs (the three foundation edits): `docs/07_ROADMAP_AND_BUILD_PLAN.md`, `docs/08_DECISIONS_LOG.md`. `docs/09_OPEN_ITEMS.md` was NOT touched (see below).
+- `docs/BUILD_LOG.md`: this section and the new "Owner steps for next build".
+- No source code, no migration, no seed file, no ruff setting, no dependency, nothing under `tests/fixtures`.
+
+#### The integration tests (what they check)
+Each test starts from an empty database with the real migrations applied (the `conn` and `migrated` fixtures of `conftest.py`), so repeated runs do not interfere.
+- Migrations applied twice: the first run applies all, the second applies 0; every team and alias row and its row version (`xmin`) is identical after the second run and after running the SQL files again by hand. The checksums stored in the database equal the checksums of the files.
+- Counts: 20 and 20 teams per league and 40 in total (expected side counted with `json.loads` of the seed file and the fixed numbers of A08-1; actual side counted by the database with `count(*)`; a league is read from the seed because `teams` has no league column); 40 aliases, all Flashscore.
+- Every seeded team has exactly one alias, source Flashscore, equal to its official name, and the team name equals the seed name.
+- The matcher loaded by `load_alias_matcher` from the database matches both sides of all 230 real fixtures (110 and 120; 460 sides), none unknown, the id equals the seed id of that name, the team is in the expected league, and its database name equals the raw name. Skips with a reason when a real page is absent.
+- MADE UP variants of the 40 real names (upper case, lower case, extra spaces, punctuation changed, an accent added): 200 spellings, all match the same team for Flashscore and are unknown for 365Scores.
+- Alias helpers on a real database: `list_aliases` has a stable byte order and the 40 rows; `add_team_alias` adds a new alias (MADE UP, source 365Scores); the same alias for the same team again returns False and changes nothing; the same alias for another team raises `AliasConflictError` (source and both ids, no alias text) and changes nothing; an unknown team id raises `UnknownTeamError` and changes nothing; a hostile MADE UP alias (quotes, semicolon, `DROP TABLE`, comment marks, backslash, `%s`) is stored and read back exactly and both tables stay whole.
+- After adding a MADE UP 365Scores alias: all 40 Flashscore answers are unchanged, the alias matches only for 365Scores (also in upper case), is unknown for Flashscore and Rubiscore, and an official Flashscore name stays unknown for 365Scores. The test deletes what it added.
+- Row Level Security is on for `teams` and `team_aliases` and no policy exists for them.
+- The real samples and the migration files are unchanged by the tests (hashes before and after the module; the first migration against its recorded SHA-256).
+
+#### Checks of this build
+- NOT run: `uvx ruff@0.17.6 --version` (DNS error), `uv sync --locked`, `uv run ruff check .`, `uv run ruff format .`, `uv run ruff format --check .`, `uv run mypy .`, `uv run pytest`, `uv run python -m fanfeed.tools.samples check`. The full check line of rule 4 was NOT run. Ruff changed nothing (it did not run).
+- NOT run: the new integration tests, and all earlier tests (packages missing). Passed and skipped counts: none to report.
+- NOT run: the start of the service and `/health` (fastapi is not installed here; nothing in the service changed).
+- Run, informal only: ruff 0.16.9 (NOT the locked version, so NOT the check): `ruff check .` reported no error and `ruff format --check tests/integration` reported the 6 files there as formatted (it flagged one wrap in the new file, which was then fixed by hand and re-checked). It also says 3 older files "would be reformatted"; they are old files that were not touched (the 0.16.9 versus 0.17.6 difference noted in A08-3.1 and A08-4.1). `python3 -m py_compile` of the new test file: fine. No line is longer than 100 characters (checked with a script).
+- Run with `psql` on a throw-away PostgreSQL 16 (database named `fanfeed_test`, local socket, nothing written into the project): both migration files applied in order, then both applied again (the second run only printed "already exists, skipping" notices and no error). Result: `teams` 40, `team_aliases` 40, Row Level Security on for `teams` and `team_aliases`, 0 policies. This checks the SQL itself. It does NOT run any of the new tests, `apply_migrations`, the repository or the loader.
+- `python3 -m fanfeed.tools.samples check` (plain python, not `uv run`) printed "No rule violations" here. That is NOT counted as the check of rule 4.
+- Samples and migrations, before and after: identical. `diff` of the SHA-256 listing of `tests/fixtures` (every file) and of `supabase/migrations` (every file) between the received zip and the delivered tree: no difference. The files changed in this build are exactly: the two edited docs, the two edited integration test files and the new test file (plus this log).
+
+#### Docs edits
+- `docs/07_ROADMAP_AND_BUILD_PLAN.md`: row A08 rewritten to "Teams: team study, name keys, seed data and migration, alias matcher" (needs A04, A07c; done when offline tests pass on every real fixture team and the migration seeds teams and aliases); new rows A08a ("Fixtures normalize and validate: records to internal matches, source mappings for matches, validation flags", needs A08) and A08b ("Fixtures save: idempotent write to `matches`, first real load", needs A08a); A08a and A08b added to the list of inserted steps (the sentence above the table and the heading of the Part A table); A09 now needs A08b; A18 now needs A08b (was A08, A17; now A08b, A17). Nothing else touched.
+- `docs/08_DECISIONS_LOG.md`: new D28 (official names are Flashscore's spelling [OWNER]; exact matching on a normalized key; unknown teams flagged, never guessed; teams change through seed migrations). Every statement is in this log (A08-1 to A08-3.2). No existing decision changed or renumbered.
+- `docs/09_OPEN_ITEMS.md`: NOT edited. The only item that names A08 ("Are the leagues still Premier League and La Liga only?") is not answered by this build.
+
+#### Closing summary of A08 as a whole (builds 20_1 to 20_4_2)
+**What exists now, and where**
+- Team study (A08-1): `src/fanfeed/matching/distinct_teams.py` (`distinct_teams`), the study in this log (section "What the teams samples show").
+- Name key (A08-2.1): `src/fanfeed/matching/name_key.py` (`name_key`: NFKD, casefold, NFKD, marks removed, non letters or digits become spaces).
+- Alias matcher (A08-2.2): `src/fanfeed/matching/alias_matcher.py` (`AliasMatcher`, `AliasRow`, `TeamMatch`, `UnknownTeam`, `SourceCounts`) and `errors.py` (`EmptyAliasKeyError`, `AmbiguousAliasError`). Exact, per source, no fuzzy matching.
+- Seed data (A08-3.1): `src/fanfeed/matching/data/team_seed.json` (40 teams), `team_seed.py` (generator), `team_seed_reader.py` (reader), `regenerate_team_seed.py`.
+- Seed migration (A08-3.2): `supabase/migrations/20261205120000_seed_teams_and_aliases.sql`, built by `team_seed_sql.py` and `regenerate_team_seed_sql.py`. `teams.id` is the Flashscore team id; one Flashscore alias per team (the official name).
+- Alias helpers and loader (A08-4.1): `add_team_alias`, `list_aliases`, `AliasConflictError`, `UnknownTeamError` in `src/fanfeed/db/repositories.py`; `src/fanfeed/matching/alias_loader.py` (`load_alias_matcher`).
+- Integration tests (this build): `tests/integration/test_teams_integration.py`.
+
+**Which tests protect it** (counts copied from the earlier sections; `def test` counts of the files in brackets): `test_matching_distinct_teams.py` and `test_matching_name_key.py` (A08-1 and A08-2.1: no count was recorded as passed; 22 and 33 test functions); `test_matching_alias_matcher.py` (81 passed in A08-2.2 on stand-ins; 43 functions); `test_matching_team_seed.py` (71 passed in A08-3.1, 6 skipped without the real pages; 44 functions); `test_matching_team_seed_sql.py` (59 passed in A08-3.2; 37 functions); `test_repository_aliases.py` (15) and `test_matching_alias_loader.py` (9) (24 new tests passed in A08-4.1); `tests/integration/test_teams_integration.py` (14, NOT run). All earlier runs were with stand-ins, never with `uv run pytest`.
+
+**Real-sample results**: 40 teams, 20 per league (Premier League 20, La Liga 20), 40 aliases. Premier League 110 fixtures (220 sides), La Liga 120 fixtures (240 sides): 460 sides, all matched, 0 unknown (offline, A08-2.2 and A08-4.1, with made up ids). The two second spellings found in the JSON samples (`Newcastle Utd`, `Manchester United`) are unknown on purpose.
+
+**Verified on a real database**: only this build, only with `psql` and only the SQL of the two migrations (applied twice: 40 teams, 40 aliases, RLS on, no policy). NOT verified on a real database: `apply_migrations`, the repository SQL (`list_aliases`, `add_team_alias`, `COLLATE "C"`), the loader, and every new integration test. NOT verified on Supabase: the migration was never applied there.
+
+**Open risks**
+- `add_team_alias` accepts two spellings of one source that differ only by case or punctuation and point to different teams; the loader then raises `AmbiguousAliasError`. Nothing is hidden, but it shows at load time (open from A08-4.1).
+- Nothing in this log was run with ruff 0.17.6, the locked mypy or `uv run pytest` since build_20_2_2; the owner's first full run is still the real check.
+- Two spellings per team exist across Flashscore sample kinds; only the fixtures spelling is an alias.
+- A team that is not in the seed (a new season) is unknown until a new seed migration exists.
+
+**Open items for A08a (fixtures normalize and validate)**
+- Source mappings for matches (the internal match id and how a kickoff change keeps it): the schema has no `source_mappings` table yet (planned in A18); A08a must decide where the mapping lives.
+- How an unknown team is flagged on a record (a validation flag, and what is saved or not saved in A08b).
+- The meaning of `FixtureRecord.league_name` (the open A07a decision) and how the league id for `matches.league_id` is taken.
+- Whether `add_team_alias` should refuse a name-key clash (question from A08-4.1).
+
+#### What was NOT verified
+- Everything marked NOT run above: ruff 0.17.6, the full check line, mypy, `uv run pytest`, the integration tests, `/health`, the migration on Supabase, the live site.
+- That the new test file passes mypy strict with the real `psycopg` types. Likely trouble spots: `dict(team_rows)` on rows from `fetchall()`, the lambda sort key on `AliasRow`, and `Any` parameters.
+- That `ruff format` keeps the new file as it is (it was formatted by hand and checked with ruff 0.16.9 only).
+- That the `-k "alias or team"` selection catches every new test (every test name contains `team` or `alias`, and so does the file name).
+
+#### Decisions and assumptions
+1. Teams in the tests are told apart from the real data by the prefix `MADE UP` (aliases) and `made-up-` (ids).
+2. The league of a matched team is read from the seed file, because `teams` has no league column.
+3. "Accents removed" is tested as "an accent added" to the real name (the real names hold no accent), which the key must remove.
+4. The three old tests that counted rows on an empty `teams` table were updated, not weakened: only the expected numbers changed, because the seed migration puts 40 teams in. The part 3.2 notes asked for this.
+5. No bug fix in the code and no listed bug was found (the tests could not run against the driver).
+6. D28 was added for the decision the owner recorded; it states nothing that this log does not support.
+
+#### Open problems
+- Run the integration tests on a test database (owner step below). If one fails, paste its name and the short error, never the connection string.
+- Do NOT apply the migration to Supabase before the full check and the integration tests pass.
+
+#### Fix after the owner's first run (same build, zip re-sent)
+- The owner ran the full check on build_20_4_2 with ruff 0.17.6: `ruff check` passed, `ruff format` reformatted 3 files (not named in the output), `ruff format --check` passed (213 files), `mypy` passed (184 source files), `pytest` 2553 passed, 49 skipped. The samples check printed no rule violation.
+- The owner ran the integration tests on a throw-away PostgreSQL 16 in Docker: 20 passed, 1 failed. The failure was a mistake in the NEW test `test_team_files_the_real_samples_and_migrations_are_what_the_tests_expect`: it compared the count of ALL files in `supabase/migrations` (4, with `.gitattributes` and `.gitkeep`) with the count of SQL migrations (2). Fixed: it now counts only the `.sql` files. No other change.
+- The first attempt had typed the placeholder with `<` and `>`, which cmd reads as redirection, so nothing ran and nothing was applied to Supabase.
+
 ## Owner steps for next build
-One step, in Command Prompt (cmd), in the project folder: extract `build_20_4_1.zip` over the project folder, then run these commands, one line after the other:
+One step, in Command Prompt (cmd), in the project folder. Extract `build_20_4_2.zip` over the project folder, then run these lines one after the other:
 
 ```
 uv run ruff check . --fix && uv run ruff format .
 uv sync --locked && uv run ruff check . && uv run ruff format --check . && uv run mypy . && uv run pytest && uv run python -m fanfeed.tools.samples check
+set TEST_DATABASE_URL=<a test PostgreSQL connection string, never the production one>
+uv run pytest tests\integration -k "alias or team" -v
+set TEST_DATABASE_URL=
+set DATABASE_URL=<the Supabase connection string>
+uv run python -m fanfeed.db.migrate
+set DATABASE_URL=
 git status --short
+git add -A && git commit -m "A08 part 4.2, team integration tests and docs" && git push
 ```
 
-- Paste the output of the full check line and of `git status --short` in the next chat (this build could not run ruff 0.17.6, mypy or `uv run pytest`, so these are the first real results).
-- Then push to GitHub: `git add -A && git commit -m "A08 part 4.1, alias helpers and loader" && git push`
-- Do NOT apply the migration to Supabase yet. That comes in part 4.2.
+- Type each `set` line on its own, in your own window. The secret stays in your window and is never pasted into any chat.
+- From the integration test run, paste ONLY the printed test summary (the last lines with the passed, skipped and failed counts), never the connection string. The test database name must contain `test`.
+- From the migration run, paste back ONLY the printed output. It must not contain the secret. Run it on Supabase only if the full check and the integration tests passed.
+- Paste the output of the full check line and of `git status --short` in the next chat.
