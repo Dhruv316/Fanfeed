@@ -1,0 +1,4 @@
+# The team seed file must stay byte-exact on Windows (A08 part 3.1): a test compares it with the
+# generator's output and checks for LF line endings. `-text` stops git from converting the line
+# endings on checkin or checkout, whatever core.autocrlf says.
+team_seed.json -text

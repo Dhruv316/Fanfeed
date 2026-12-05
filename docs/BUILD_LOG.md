@@ -1335,8 +1335,79 @@ Alias rows were made from the real teams (the official name is the alias, a MADE
 - The matcher is built only from rows given to it; loading them from the database (part 4) must pass the alias text as stored and must not drop a row, so that a clash is reported.
 
 
+### Build 20, prompt A08-3.1 (part 3.1 of A08): the seed data file (build_20_3_1)
+
+**Reply status: ruff 0.17.6 did NOT run.** `uvx ruff@0.17.6 --version` failed with a DNS error (the container has no internet), so `ruff check`, `ruff format`, `ruff format --check` and the full check line are marked NOT run below. Only an older ruff (0.16.9) was installed; it was used as a rough guide while writing and is NOT reported as the check. Code could run: Python 3.13 with pytest, pydantic and mypy, but not `uv`'s locked environment (structlog, selectolax, curl_cffi, tenacity, psycopg, fastapi and pytest-asyncio were missing and could not be installed). The owner's `git status --short` output was NOT pasted with the prompt, so nothing is claimed about which file ruff changes on the owner's machine.
+
+#### What changed
+- New data: `src/fanfeed/matching/data/team_seed.json` (the seed file) and `src/fanfeed/matching/data/.gitattributes` (`team_seed.json -text`, see decision 5).
+- New code: `src/fanfeed/matching/team_seed.py` (`SeedTeam`, `SEED_PATH`, the field names, `render_team_seed`, the pure generator), `src/fanfeed/matching/team_seed_reader.py` (`parse_team_seed`, `load_team_seed`), `src/fanfeed/matching/regenerate_team_seed.py` (the small command that writes the file from the real samples).
+- Changed code: `src/fanfeed/matching/errors.py` gets seven new error classes at the end (`TeamSeedError`, `TeamSeedFormatError`, `TeamSeedEntryError`, `MissingSeedFieldError`, `EmptySeedFieldError`, `MalformedSeedEntryError`, `DuplicateSeedEntryError`); the A08-2.2 errors in it are untouched.
+- New tests: `tests/unit/test_matching_team_seed.py` (44 test functions, 71 cases; 6 of them need the real pages and skip with a reason when a page is absent).
+- Changed docs: this section and the owner steps. No other file. No migration or database change, no change to `name_key`, `distinct_teams` or the matcher, no new dependency, no ruff setting, nothing under `tests/fixtures`, no foundation file.
+
+#### The seed file: place, format, counts
+- Place: `src/fanfeed/matching/data/team_seed.json`, next to the code that reads it. The reader finds it from its own location, so it works in the repository and in the installed package (the Dockerfile copies `src`). Part 3.2 (the migration) will take its team list from this file.
+- Format: JSON, because it needs no new dependency, keeps every character and space of a name exactly, tells a missing field from an empty one (which the reader's errors need), and is read by the standard library. UTF-8 without BOM, LF, one final newline, one team per line. The top level is `{"comment": ..., "teams": [...]}`; the comment says the file is generated from the real samples and how to regenerate it. An entry is `league_key`, `name` and `flashscore_team_id`. Nothing else is in the file: no URL, no secret, no alias row (the alias "Flashscore, official name" is derived from the team entry by the migration of 3.2).
+- The record HAS a team id (`PX` and `PY`, 8 letters and digits), and all 40 teams have one, so every entry carries `flashscore_team_id`. The format still allows an entry without it (the field is then absent) because `DistinctTeam.source_team_id` may be None; no entry of the committed file is like that.
+- Counts: premier-league = 20 teams, la-liga = 20 teams, 40 in total, in the A08-1 order (league key, then name, plain text order). The file is 3865 bytes, SHA-256 `396a6d2c77a4281b8c1531454a52a8b88b245c47d6d3d8109c5df3aa4618d482`.
+- Names are Flashscore's page spelling exactly as in the samples (owner decision, recorded in docs/08 in part 4). The two names with a dot are `Atl. Madrid` and `Dep. A Coruna`. No name has an outer space or a non-ASCII letter, so no entry is listed by position as special. The two second spellings of the JSON samples (`Manchester United`, `Newcastle Utd`) are NOT in the file; they are later aliases.
+- How to regenerate (cmd, in the project folder): `uv run python -m fanfeed.matching.regenerate_team_seed`. It reads the two real pages (read only), parses them with `ReplayFetcher` and `parse_fixtures`, and writes `render_team_seed(...)`. A missing page stops it with a message and exit code 1, writing nothing. The committed file was made with this command's code (run in this container with a stub for `structlog`, which is only logging; the parse path is the real one). A test makes the tool write the file again and compares the bytes.
+
+#### The generator and the reader
+- `render_team_seed(results)` is pure: it takes the same input as `distinct_teams` (league key to `ParseResult`), uses that function for the teams and the order, and returns the file text. Same input, same text, whatever the order of the input. It merges and fixes nothing: if one name had two ids, both entries would be written (see the reader).
+- `parse_team_seed(text)` (pure) and `load_team_seed(path=SEED_PATH)` (reads one UTF-8 file, no network, no database, no environment). First problem in file order stops the read. Entries are counted from 0 and the message says so.
+  - File not UTF-8, not JSON, wrong top level (not exactly `comment` text and `teams` list): `TeamSeedFormatError`.
+  - Entry not an object, a field that is not text, or a field the format lacks: `MalformedSeedEntryError`.
+  - No `league_key` or no `name`: `MissingSeedFieldError`.
+  - `league_key`, `name` or `flashscore_team_id` empty or only spaces: `EmptySeedFieldError`.
+  - Same league key and name twice, or the same Flashscore id twice in the SAME league: `DuplicateSeedEntryError` (both positions). The same id in two leagues is allowed by the reader (a team may play in two leagues); the test of the real file checks it anyway.
+  - A name is returned as written: no trim, no case change. A name with inner or outer spaces is kept (only a blank name is an error).
+  - Every message names a position and one of our own field names. No text from the file is ever in a message (a test puts a made up marker text into each bad field and checks it is not in the message). The errors are picklable.
+- Why new error types: no existing one fits. `SourceError` needs a source and is about getting data from a source, `DatabaseError` is about the database, and the file is neither. They sit below `FanFeedError` in `matching/errors.py`, with the A08-2.2 errors.
+
+#### Tests (what they check)
+- Generator: deterministic (twice, and with the input in reverse order), layout and order on MADE UP records, an entry without an id has no id field, a name with a quote and an accent round-trips and is written as the letter (no `\u` escape), no teams give a valid empty file, one name with two ids is written twice and the reader then refuses the file.
+- Reader on MADE UP texts: each case of step 4 (missing name, missing league key, empty and blank name, empty league key, empty id, duplicate entry, duplicate id, malformed rows of nine kinds, bad top level of eleven kinds including a BOM) raises the right type with the right position; first problem wins; no text echo; pickle; non-UTF-8 file; missing file is a plain `FileNotFoundError`.
+- Committed file (no real page needed): UTF-8, no BOM, no CR, ends with exactly one newline, no tab; only `comment` and `teams`, no `http`; the reader returns what an independent `json.loads` reading gives; 40 entries, 20 per league; every entry has an id; stable order; no duplicate name keys (A08-2.1 key function) and no duplicate ids over the whole file; every league key is a league of the A04 migration and of the A07 configuration and both leagues are present; the two names with a dot; no name has an outer space.
+- Real pages (skip when absent): the seed file equals the generator output byte for byte; the generator is deterministic on the real pages; the file equals the set of teams of the pages, compared with an independent reading of the raw bytes of the pages (the rule of the A08-1 test repeated in this file, not its code): 20 and 20, every name and id; the matcher built from the seed teams (alias = official name, source Flashscore, MADE UP ids `made-up-team-NN`) matches all 460 sides of the 230 real fixtures (110 EPL, 120 La Liga) with 0 unknown and the right team; the regeneration tool writes the committed bytes. A module-level guard hashes the samples folder before and after the module, and the two pages are compared with the recorded SHA-256.
+- Expected skips on the owner's machine: 0. With the real pages removed, exactly 6 tests skip (checked in a copy of the project without the pages).
+
+#### Checks of this build
+- NOT run: `uvx ruff@0.17.6 --version` (DNS error), so `uv run ruff check .`, `uv run ruff format .`, `uv run ruff format --check .` and the full check line (it starts with `uv sync --locked`, which also needs the internet). The format check is NOT run with the locked ruff.
+- NOT run: the start of the service and `/health` (fastapi is not installed here; nothing in the service changed).
+- Run with Python 3.13 and a stub for `structlog` kept outside the project (not a project file): `pytest tests/unit/test_matching_team_seed.py` 71 passed, 0 skipped, with the real pages in place (6 skipped without them). With the A08-1, A08-2.1 and A08-2.2 test files together: 257 passed. Two deliberate breaks of the seed file (a name changed; a CRLF added at the end) each made 3 to 4 tests fail, as intended.
+- Whole `tests` folder in this container: 2050 passed, 216 failed, 50 errors, 1 skipped. The same run on the unchanged build_20_2_2 zip gives 1979 passed and EXACTLY the same 216 failures and 50 errors (the lists were compared and are equal): they come from packages missing here (pytest-asyncio for `async` tests, fastapi, curl_cffi, selectolax and others), not from this build. The difference is the 71 new tests. This is NOT the owner's `uv run pytest`.
+- `python -m fanfeed.tools.samples check` (run with the same stub): no rule violation, exit code 0.
+- mypy (version 2.3.1 installed here, NOT the locked one) with `--follow-imports=silent` on `src/fanfeed/matching` and the new test file: no issues in 9 files. This is not the locked mypy and not the owner's `uv run mypy .`.
+- Ruff: an older ruff (0.16.9) reported no lint error on the new and changed files and formatted them. Informational only. The same ruff would reformat 2 OLD files that are in the received zip and were NOT touched here (`tests/unit/test_flashscore_closing_checks.py`, quote style of one f-string; `tests/unit/test_matching_alias_matcher.py`, a blank line at the end). They are most likely the two files the owner's ruff 0.17.6 already reformatted after build_20_2_2, because they differ by ruff version. What ruff 0.17.6 changes in the new files is unknown.
+- Samples: SHA-256 of every file in `tests/fixtures/flashscore` before and after the build is the same (`sha256sum -c` result OK for all 5 files: `_notes.md`, the two pages, the two JSON files).
+
+#### What was NOT verified
+- That the new files pass ruff 0.17.6 (lint and format) and the locked mypy. Likely trouble spots: `ruff format` may re-lay a few lines or change a quote in the new test file; mypy strict on `dict[str, Any]` in the reader (`_text_field`) and on `pickle.loads` in a test.
+- That the tests pass under `uv run pytest` with pytest-asyncio (the new tests are all synchronous; `asyncio.run(..., loop_factory=asyncio.SelectorEventLoop)` is used in a module fixture, as in A08-1 to A08-2.2).
+- That the service starts and `/health` answers 200 (not run).
+- That git on Windows keeps the seed file's line endings (the nested `.gitattributes` is the protection; the test of the line endings is the check on the owner's machine).
+- Anything about the live site.
+
+#### Decisions and assumptions
+1. JSON with one team per line, and a `comment` key as the header (JSON has no comments). The file holds only the comment and the teams.
+2. The generator takes the parse results (not a list of teams) so that team set and order are exactly those of `distinct_teams`; the order is not re-implemented.
+3. Duplicate rule of the reader: same league key and name, or same id in one league. The same name or id in two leagues is allowed by the reader. A person has to look at a file that holds one name with two ids (A08-1 keeps such cases apart), so the reader refuses it.
+4. Blank (only spaces) counts as empty. A name with spaces inside or around is NOT changed or refused by the reader; the real file has none.
+5. `src/fanfeed/matching/data/.gitattributes` was added instead of editing the root `.gitattributes`: the root file only protects `tests/fixtures`, and with `core.autocrlf` on Windows git could turn the seed file's LF into CRLF, which would fail the byte test. The nested file is the only change of this kind; the root file is untouched.
+6. `regenerate_team_seed.py` lists the two real page names (the same names as the A08 tests). If the owner collects newer pages later, that tool and the tests are updated in the same build.
+7. The reader accepts a different path for tests; the default is only the committed file.
+8. No change to A04 to A08-2.2 behavior.
+
+#### Open problems
+- Run the full check on the owner's machine (owner step below), and paste `git status --short`.
+- Part 3.2 (the migration) must take the teams from this file and keep their order; the team id of our own (`teams.id`) is not in the file and is for 3.2 to decide (the seed file has the Flashscore id only).
+- The two second spellings (`Newcastle Utd`, `Manchester United`) are still unknown to the matcher (part 4 and later aliases).
+
+
 ## Owner steps for next build
-One step, in Command Prompt (cmd), in the project folder: extract `build_20_2_2.zip` over the project folder, then run these commands, one line after the other:
+One step, in Command Prompt (cmd), in the project folder: extract `build_20_3_1.zip` over the project folder, then run these commands, one line after the other:
 
 ```
 uv run ruff check . --fix && uv run ruff format .
@@ -1344,5 +1415,5 @@ uv sync --locked && uv run ruff check . && uv run ruff format --check . && uv ru
 git status --short
 ```
 
-- Paste the output of the full check line and of `git status --short` in the next chat: the first shows which new tests or checks fail (this build could not run any of them), the second which files ruff changed.
-- Then push to GitHub: `git add -A && git commit -m "A08 part 2.2, alias matcher" && git push`
+- Paste the output of the full check line and of `git status --short` in the next chat: the first shows which checks fail (this build could not run ruff 0.17.6, the locked mypy or `uv run pytest`), the second which files ruff changed.
+- Then push to GitHub: `git add -A && git commit -m "A08 part 3.1, team seed file" && git push`
