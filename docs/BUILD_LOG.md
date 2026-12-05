@@ -1269,8 +1269,74 @@ The A08-1 study found NO non-ASCII character in any of the 40 real names (non-AS
 - The two ids with two Flashscore spellings (`Newcastle` / `Newcastle Utd`, `Manchester Utd` / `Manchester United`) give different keys. Whether the JSON spelling is an alias is for part 4.
 - Part 2.2 (the matcher) must refuse the empty key.
 
+
+### Build 20, prompt A08-2.2 (part 2 of 2 of A08 part 2): the alias matcher (build_20_2_2)
+
+**Reply status: code could NOT be run as the project needs it.** The builder container had no internet, no Python 3.13 (only 3.12) and none of the project's packages (no ruff, mypy, pytest or pydantic). `uvx ruff@0.17.6 --version` failed with a DNS error, so ruff 0.17.6 did NOT run (no other ruff version was run either). The owner's `git status --short` output was NOT pasted with the prompt, so nothing is claimed about which file ruff changes on the owner's machine.
+
+#### What changed
+- New: `src/fanfeed/matching/alias_matcher.py` (`AliasMatcher`, `AliasRow`, `TeamMatch`, `UnknownTeam`, `MatchResult`, `SourceCounts`).
+- New: `src/fanfeed/matching/errors.py` (`AliasTableError`, `EmptyAliasKeyError`, `AmbiguousAliasError`).
+- New: `tests/unit/test_matching_alias_matcher.py` (43 test functions, 81 cases when run with stand-ins: 59 on MADE UP rows, 22 that need the real samples).
+- Changed: `docs/BUILD_LOG.md` (this section and the owner steps). No other file. No database or migration change, no new dependency, no ruff setting touched, no change to A04 to A08-2.1 behavior (`name_key`, `distinct_teams` and `domain/errors.py` are untouched). Nothing under `tests/fixtures` was touched.
+
+#### The matcher rules
+Pure class: no database, network, clock, environment or global state. It is built from an iterable of `AliasRow(source, alias, team_id)` and the build computes `name_key(alias)` (A08-2.1) for every row. Rows are read in order; the first problem stops the build.
+1. An alias whose key is empty raises `EmptyAliasKeyError` (source, row position counted from 0, the alias text as given).
+2. Same source, same key, SAME team id: a harmless duplicate, kept once (even when the alias texts differ, for example in case).
+3. Same source, same key, DIFFERENT team ids: `AmbiguousAliasError` (source, key, both team ids in plain text order, so the error does not depend on the row order). Nothing is dropped, merged or fixed. The same key with different ids under two DIFFERENT sources is fine: each source has its own aliases.
+4. `match(source, raw_name)` returns `TeamMatch(source, team_id, key)` or `UnknownTeam(source, raw_name)` (the raw name exactly as given). It raises nothing: an empty, blank or punctuation-only name has an empty key and is unknown. Only the aliases of the asked source are used.
+5. Exact on the key. No fuzzy matching, nickname, stop-word removal, fallback to another source or closest candidate.
+6. Immutable: the matcher copies what it needs, never changes the given rows, is not reached by a later change of the given list, has only two public methods (`match`, `counts`), refuses setting or deleting an attribute (`AttributeError`), and its results are frozen dataclasses.
+7. `counts()` returns a read-only mapping with an entry for EVERY source (zeros when it has no alias): `aliases` is the number of distinct keys (a duplicate counts once), `teams` the number of distinct team ids.
+
+#### The result types and the typed errors, and why
+- Result types are plain frozen dataclasses with slots. `Source` and `InternalId` (the A04 types) are used for the source and the team id. `AliasRow` is new because the A04 code has no row type (`add_team_alias` takes loose arguments); part 4's loader will fill it.
+- The errors are new classes in `matching/errors.py` below `FanFeedError` (the domain base). No existing type fits: `SourceError` is for getting data from a source and `DatabaseError` is about the database, and neither is about the content of an alias table. `domain/errors.py` was not edited. Both errors keep their values as attributes and as `args` (picklable, like the A04 errors) and say source, position or key and team ids in the message.
+
+#### Real-sample results
+Alias rows were made from the real teams (the official name is the alias, a MADE UP team id `made-up-team-NN` for each team, since the seed data does not exist yet). Run with a stand-in that reads the two real pages from the raw bytes (NOT through `parse_fixtures`):
+- 40 teams, 40 aliases, 40 distinct team ids (20 per league).
+- premier-league: 110 fixtures, 220 sides, 220 matched, 0 unknown, 0 wrong id. la-liga: 120 fixtures, 240 sides, 240 matched, 0 unknown, 0 wrong id. Total 460 sides.
+- The independent fixture count (feed records that start with `AA÷`, counted from the bytes) gives 110 and 120, equal to the parser-side counts of A08-1.
+- Variants of every real name (upper, lower, accents added, accents added then removed, punctuation changed, odd spaces) match the same team and never another one. A prefix, a clipped name, a name with an extra word, a made-up team, and the two second spellings found in the JSON samples (`Manchester United`, `Newcastle Utd`) are unknown, as are all real names under Rubiscore and 365Scores.
+- Expected skips on the owner's machine: 0 (each real-sample test skips with a reason when a page or JSON sample is absent).
+
+#### Checks of this build
+- NOT run (no internet, no Python 3.13, no packages): `uv sync --locked`, `uv run ruff check .`, `uv run ruff format --check .`, `uv run mypy .`, `uv run pytest`, `uv run python -m fanfeed.tools.samples check`, and the start of the service with `/health`. Earlier tests were not run either (no file of them was changed).
+- Ruff version used: none. `uvx ruff@0.17.6 --version` failed (DNS error) and no other ruff was run. What ruff changed: nothing, it never ran. By hand only: no line is longer than 100 characters (checked with a script), comparisons have the variable or call on the left and the constant on the right, imports are in the order the isort setting wants, multi-line calls have trailing commas. This does not replace `ruff format`.
+- What did run: `python3 -m py_compile` on the three new files (Python 3.12, syntax only); the new test file with a stand-in runner for pytest and stubs for pydantic and the `sources` modules (plain Python 3.12; the real names came from the raw pages and NOT from `parse_fixtures`): 81 passed, 0 failed, 0 skipped. Six deliberate breaks of the matcher (fallback to another source, ambiguity ignored, empty key accepted, setattr guard removed, prefix matching added, raw name stripped in the unknown result) each made 1 to 7 cases fail, and the restored file passes again. This is NOT a pytest run and NOT a mypy or ruff run.
+- Samples: SHA-256 of every file in `tests/fixtures/flashscore` before and after the build is the same (checked with `sha256sum`: `_notes.md` b26ce948...a10db, EPL page 4bd8a987...f895076, EPL json 08a2adca...ceeaae, La Liga page a5da13d2...46fc74, La Liga json c1bd6426...76ce0).
+
+#### What was NOT verified
+- That the new files pass ruff 0.17.6 (lint and format), mypy strict, or pytest on Python 3.13. Likely trouble spots: `ruff format` may re-lay a few lines of the test file; mypy strict on the `__slots__` class with class-level annotations, on `@final`, and on `cast(MutableMapping[...], counts)` in a test.
+- That the real names through `parse_fixtures` and `ReplayFetcher` give what the stand-in read from the raw pages (the real-sample tests do it on the owner's first run).
+- That `asyncio.run(..., loop_factory=asyncio.SelectorEventLoop)` in a module fixture works next to `pytest-asyncio` (same call as in A08-1 and A08-2.1).
+- That the service starts and `/health` answers 200 (nothing in the service changed).
+- Anything about the live site, and any earlier test.
+
+#### Decisions and assumptions
+1. New error classes below `FanFeedError`, not reuse (above).
+2. The row position is counted from 0 and the message says so.
+3. The first problem in row order stops the build; the ambiguity error sorts the two ids so its text is the same for any row order.
+4. `counts()` lists every source, with zeros, so a log line has a stable shape.
+5. A duplicate keeps one row: its alias text is not kept, only the key and the team id.
+6. Team ids are opaque and not checked (the alias table points to a team by a foreign key).
+7. The matcher refuses attribute changes with `AttributeError`; copy and pickle of the matcher are not supported (not needed).
+8. The made-up team ids of the real-sample tests are `made-up-team-NN` by running number; no id is taken from a site.
+
+#### Fix after the owner's first run (same build, zip re-sent)
+- The owner ran the full check on build_20_2_2: `ruff check` passed, `ruff format` reformatted 2 files (not named in the output; the owner's `git status --short` shows which), `ruff format --check` passed, and `mypy` failed with 2 errors in `src/fanfeed/matching/name_key.py` (lines 46 and 47, `arg-type`): `_NORMAL_FORM = "NFKD"` was typed as `str`, but `unicodedata.normalize` accepts only the four literal form names. This was an A08-2.1 file that no mypy had ever run on.
+- Fix (owner's edit, taken into the zip): `from typing import Final` and `_NORMAL_FORM: Final = "NFKD"`. Behavior is unchanged (same value), so no regression test applies; mypy is the check. `pytest` and the `samples check` have still NOT been seen to run (the chain stopped at mypy).
+
+#### Open problems
+- Run the full check again and `git status --short` (owner step below).
+- The two second spellings (`Newcastle Utd`, `Manchester United`) are unknown to the matcher; whether they become aliases is for part 4 (alias helpers) with the seed data of part 3.
+- The matcher is built only from rows given to it; loading them from the database (part 4) must pass the alias text as stored and must not drop a row, so that a clash is reported.
+
+
 ## Owner steps for next build
-One step, in Command Prompt (cmd), in the project folder: extract `build_20_2_1.zip` over the project folder, then run these commands, one line after the other:
+One step, in Command Prompt (cmd), in the project folder: extract `build_20_2_2.zip` over the project folder, then run these commands, one line after the other:
 
 ```
 uv run ruff check . --fix && uv run ruff format .
@@ -1279,4 +1345,4 @@ git status --short
 ```
 
 - Paste the output of the full check line and of `git status --short` in the next chat: the first shows which new tests or checks fail (this build could not run any of them), the second which files ruff changed.
-- Then push to GitHub: `git add -A && git commit -m "A08 part 2.1, name key" && git push`
+- Then push to GitHub: `git add -A && git commit -m "A08 part 2.2, alias matcher" && git push`
