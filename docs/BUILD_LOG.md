@@ -1975,16 +1975,55 @@ The same raw name or the same source team id for home and away (a parse error), 
 
 **Fix after the owner's first check.** ruff 0.17.6 fixed 3 lint findings and reformatted 6 files on the owner's machine; mypy then reported one error: `test_watch_windows.py` passed a plain string as `status` to `Match.model_construct`. The test helper now uses `cast(MatchStatus, status)` (on purpose a wrong type, to model a future status value). Not re-run here (no toolchain).
 
+## Build 23, prompt A09-2: pure due-job planning, part 2 of 3 (build_23_2): PARTLY DONE
+
+**Status.** Step 2 (planner) and its offline tests are written. **Step 3 (worst-case request numbers) was NOT done: it is BLOCKED** (see below). No number in this section is measured; none was invented.
+
+**Environment (first command, as required).** `uvx ruff@0.17.6 --version` FAILED (DNS error, no internet). So ruff check, ruff format, ruff format --check and the full check are **NOT run**. Also missing in this sandbox: Python 3.13 (only 3.12), pytest, mypy, pydantic, selectolax, a local PostgreSQL (not needed here). `git status --short` was NOT pasted, so I cannot tell which files ruff 0.17.6 changed on the owner's machine; I did not touch any file other than the ones listed below.
+
+**Files.** New: `src/fanfeed/scheduler/due_jobs.py`, `tests/unit/test_due_jobs.py`. Edited: `docs/BUILD_LOG.md` only. `windows.py`, `config/scheduler.py`, A06a defaults, the samples and all earlier tests are unchanged.
+
+**Planner rules** (`plan_due_jobs(now, windows, settings, state, rng) -> DuePlan(due, state, max_concurrent_jobs)`; also in the module text):
+- Kinds (enum `JobKind`): `fixtures_refresh` (Flashscore), `live_poll` (Flashscore), `ratings_poll` (Rubiscore). Sources use the existing `Source` enum (`FLASHSCORE`, `RUBISCORE`); none was invented.
+- Key = kind + match id + source (`JobKey`, match id empty for the fixtures refresh). `live_poll` and `ratings_poll` exist only for open windows; a key of a closed or missing window is dropped from the state; the fixtures key is always kept.
+- New key (no history): first due = `now + u * longest step`, u from [0, 1) (live: 20 s, ratings: 330 s). So a new poll is normally not due in the call that first sees it. The fixtures refresh has no phase: due at once when never run, then only when its interval (8 h) has passed.
+- Due when `now >= next_due_at`; reported once with `due_at = next_due_at`. Next due = `due_at + step`; if that is not after `now`, it is `now + step`. So after a long gap the job fires once, never a burst, and is never scheduled in the past.
+- Steps: live 15 + u*5 s (15 to 20 s); ratings 300 * (1 + (2u-1)*0.10) (270 to 330 s); fixtures exactly 8 h.
+- Deterministic (keys processed in sorted order; one draw per new key and one per fired jitter job); input state and windows not mutated; naive `now` raises `ValueError`; output sorted by due time, then key.
+- `max_concurrent_jobs` is passed through unchanged, not enforced.
+
+**State model.** `ScheduleState(jobs=(JobState(key, last_due_at, next_due_at), ...))`: frozen, sorted by key, no handles; `ScheduleState()` (empty) is always valid and a restart that discards it gives a valid plan. It refuses duplicate keys and naive times.
+
+**What ran (informal, NOT the check).** The planner logic ran on Python 3.12 in a throw-away harness with stand-in settings and windows (outside the project): a 1-hour second-by-second simulation kept live gaps inside 15 to 21 s (1-s tick) and ratings gaps inside 270 to 330 s; a 5-hour gap fired each job once with next due in the future; a closed window dropped its keys; same seed gave equal output; 5000 matches planned in about 0.05 s; naive `now` was refused. `tests/unit/test_due_jobs.py` itself was only syntax-checked, NOT run.
+
+**Tests written, NOT run** (`tests/unit/test_due_jobs.py`, made-up data, fake random source): empty state; fixtures refresh at start and only after its interval; phase inside interval; phases differ; zero phase; interval and jitter bounds over 6 simulated hours and at the edges; long gap fires once; closed window dropped; simulated restart; naive `now`; other time zone; determinism and no mutation; stable ordering; max jobs passed through; 5000 keys fast; no clock call in the source; bad state refused; real sample sha256 compare (skips with a reason if samples are absent). No earlier test changed.
+
+**Step 3 BLOCKED.** The replay of the real samples through the adapter and normalizer needs Python 3.13, pydantic and selectolax, none available here, and I would not reproduce adapter logic by hand (that would not be the adapter). So these are NOT measured: largest same-kickoff count, largest overlapping-window count, requests per second per source, comparison with the A06a spacing and concurrency defaults, the real-data planner test and the test that pins the numbers. Nothing was proposed for A06a. Limit of evidence for later: the samples cover only the fixtures present in them.
+
+**Samples.** sha256 of the 4 real files and `_notes.md` taken from the input zip (see the pinned values in the test) and unchanged; nothing here writes into `tests/fixtures/`.
+
+**Ruff.** Version used: none. What ruff changed: nothing (not run). Expect `ruff --fix`/`format` to touch the two new files (line wrapping, import order).
+
+**NOT verified.** ruff (any rule), mypy strict, the real pytest run (new and old), the `WatchWindow` and `SchedulerSettings` integration (only stand-ins were used), step 3 completely.
+
+**Decisions and assumptions.**
+- Ratings jitter is symmetric (270 to 330 s) as the A09 prompt says. The A09-1 comment in `config/scheduler.py` and the settings table say "a random extra of at most 10 %" (300 to 330 s). I followed the prompt; the comment was not changed (out of scope).
+- First poll of a new key is delayed by its random phase (up to 20 s live, 330 s ratings); a ratings poll can therefore start up to 5.5 minutes after the window opens. Say if you want the first ratings poll sooner.
+- A due job is reported with its scheduled time, which can be earlier than `now`.
+- The planner gives both polls to every open window, including finished-in-grace and past-cap windows (A09-1 questions 2 and 3 are still unanswered).
+
+**Open problems.** Step 3 numbers; the ratings jitter wording above.
+
 ## Owner steps for next build
-One step, in Command Prompt (cmd), in the project folder. Extract `build_23_1.zip` over the project folder, then run these lines one after the other:
+One step, in Command Prompt (cmd), in the project folder. Extract `build_23_2.zip` over the project folder, then run these lines one after the other:
 
 ```
 uv run ruff check . --fix && uv run ruff format .
 uv sync --locked && uv run ruff check . && uv run ruff format --check . && uv run mypy . && uv run pytest && uv run python -m fanfeed.tools.samples check
 git status --short
-git add -A && git commit -m "A09 part 1, scheduler settings and watch windows" && git push
+git add -A && git commit -m "A09 part 2, due-job planner" && git push
 ```
 
 - Paste back the output of `git status --short` and, if a line fails, only the failing lines.
-- Nothing in this build touches Supabase. Do not run anything against it for this step.
-- This build was made WITHOUT being able to run ruff 0.17.6, mypy or the real pytest, so the first check line is the first real check of the new files.
+- Nothing in this build touches Supabase. Do not run anything against it.
+- This build was made WITHOUT ruff 0.17.6, mypy or pytest, so the first check line is the first real check of the new files.
