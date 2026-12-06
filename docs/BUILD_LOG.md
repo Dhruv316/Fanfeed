@@ -2055,24 +2055,154 @@ The same raw name or the same source team id for home and away (a parse error), 
 
 **Questions that block part 3.2.** (1) Which matches without a Flashscore id are flagged, and how (a table column, a warning line)? (2) Does the ratings poll need a Rubiscore match id from `source_mappings`, and if so should the read function return it too (no Rubiscore mappings exist yet)? (3) Should the plan command open the connection with `Database.connection()` (a transaction that commits) or a read-only connection like the integration test?
 
+## Build 23, prompt A09-3.2: the read-only plan command, part 3.2 of 3 (build_23_3_2)
+
+**Environment (first command, as required).** `uvx ruff@0.17.6 --version` FAILED (DNS error, no internet). So `ruff check`, `ruff check --fix`, `ruff format`, `ruff format --check`, the real `uv sync --locked`, the real mypy run, the real pytest run and `python -m fanfeed.tools.samples check` are **NOT run**, and no other ruff version is claimed as the check. Python here is 3.12 (the project needs 3.13), and `pydantic`, `psycopg`, `psycopg_pool`, `structlog`, `fastapi`, `pytest`, `pytest-asyncio` and `mypy` are not installed. No local PostgreSQL (no server binaries), no Docker. **Integration tests: NOT run.** `git status --short` was NOT pasted with the prompt, so nothing is known about files other than the build files; I touched no other file.
+
+**Files.** New: `src/fanfeed/scheduler/plan_command.py` (the command), `src/fanfeed/scheduler/__main__.py` (the `python -m fanfeed.scheduler` entry, like `fanfeed.tools.samples.__main__`), `tests/unit/test_scheduler_plan_command.py`, `tests/integration/test_scheduler_plan_integration.py`. Edited: `docs/BUILD_LOG.md` only. No migration, no write, no job execution, nothing fetched, nothing applied to Supabase. The read function, the planners and the settings are unchanged. No runtime service code changed (the service never imports the scheduler package), so `/health` was not checked.
+
+**The command.** `uv run python -m fanfeed.scheduler plan [--hours N] [--now ISO]`.
+- `DATABASE_URL` is read through the existing `load_settings` (the same as the load command). Missing or blank: "DATABASE_URL is not set", exit 2, nothing else happens (no clock read, no pool). A malformed value gives the usual "Invalid configuration ... value hidden" text. The URL is never printed; every printed line goes through `redact` with the pieces of the URL (URL, user, password, host); no traceback is printed (class name and at most 300 redacted characters).
+- `--hours N`: replaces `planning_lookahead_seconds`. A plain number, **1 to 336** (the limits of the setting itself: 1 hour to 14 days). Decimals allowed (`1.5`). Rejected with exit 2: zero, negative, `0.5`, above 336, `nan`, `inf`, `1e3`, `1_0`, `+5`, empty, text.
+- `--now ISO`: plan as if this were the current time. Must carry a time zone (`+00:00` or `Z`). Naive text (also a date alone) and malformed text are rejected with exit 2 and a message that says what to add. Another offset than UTC is accepted and converted to UTC (decision, see below).
+- Clock: read ONCE, in `main`, only when `--now` is absent (`Wiring.now`). `now` is then passed to the range, the read and the planners; none of them reads a clock. A unit test proves two runs with the same `--now` print identical output with a different clock behind them and zero clock reads.
+- Flow: settings, then `list_matches_for_planning` (A09-3.1, one SELECT) through `Database.connection()`, then `plan_watch_windows` (A09-1), then print. The pool is opened and ALWAYS closed (also when open fails or the read fails). Event loop: `asyncio.run(..., loop_factory=asyncio.SelectorEventLoop)`, the same as the load command, so it works on Windows cmd.
+- Exit codes: 0 plan printed (flags are information; no matches is also 0); 1 database error or other unexpected error; 2 wrong usage (argparse), invalid option value, wrong settings, missing DATABASE_URL, a `--now` the planner cannot use (for example year 9999); 130 Ctrl+C.
+- Output is plain ASCII (accents dropped, anything else non-ASCII or a control character is `?`), the same rule as the load command's `ascii_text`. The function is repeated in the new module on purpose: importing the load command module would load the whole source side into a read-only command (a test checks that no `fanfeed.sources` or `fanfeed.pipeline` code is imported, by reading the import list and in a child process).
+- Teams: the read function returns only team ids, and the repository has no cheap way to get names (`get_team` is one query per team, there is no batch function). So **no extra query is made and the table shows team ids** (the internal ids are the Flashscore team ids); the output says so. Cells are cut at 10 characters with `...`.
+
+**Output format.** Header (read only), plan time and where it came from, the range that was read, the settings in force (`[PROPOSAL]` marks values proposed and not decided by the owner: fixtures refresh interval, hard cap, jobs at once, and the fixed 5 minute slack of the read), the table, the summary, the job intervals. Table columns (fixed widths, `COLUMN_WIDTHS` in the module): kickoff (UTC), home v away (team ids), status, window opens (UTC), window closes (UTC), window (`open now` or `closed`), fs match (Flashscore match id, `-` if none), flags (last, `-` if none). Flags: `stale-fixture`, `unknown-status`, `past-cap`, `no-flashscore-id`. An empty result prints `No matches in the planning range.` and still the summary. The summary: matches in the plan, windows open now, windows opening in the next 24 hours (closed now, `opens_at` after now and at most now + 24 h, both ends inclusive; never-watched matches have no `opens_at` and are not counted), the four flag counts; then the intervals: live poll every 15 to 20 s (base to base + jitter), ratings poll every 270 to 330 s (about 5 min), fixtures refresh every 8 h, jobs at once (limit). Short example (MADE UP ids, from the unit test, at `--now 2026-12-12T14:50:00+00:00`):
+
+```
+Plan time: 2026-12-12 14:50:00 UTC (from --now)
+kickoff (UTC)     home v away (team ids)   status       window opens (UTC)   window closes (UTC)  window    fs match  flags
+2026-12-12 15:00  mu-h-on    v mu-a-on     not_started  2026-12-12 14:50:00  2026-12-12 18:00:00  open now  fs-on     -
+2026-12-12 17:50  mu-h-nm    v mu-a-nm     not_started  2026-12-12 17:40:00  2026-12-12 20:50:00  closed    -         no-flashscore-id
+Summary at 2026-12-12 14:50:00 UTC:
+  windows open now: 4
+  windows opening in the next 24 hours: 3
+```
+
+**Tests.** Unit (`tests/unit/test_scheduler_plan_command.py`, 49 functions, 73 collected; all data MADE UP except one test): option parsing (defaults, `--hours`, `--now` with Z and other offsets, combined, 14 invalid hours values, 8 naive or malformed `--now` values, no command, unknown command, unknown option); missing, blank and invalid DATABASE_URL (nothing runs, no clock read); a made-up secret marker in URL, user, password and host never in stdout, stderr or any raised message on success and on 3 kinds of error and a failing pool open (no exception leaves `main`); the table (open, closed, never watched, every flag on its own row only, unknown status and two flags, long ids, non-ASCII ids, tab and newline in an id, fixed cell positions on every line, empty result); the settings lines (PROPOSAL marks, `--hours`); `--now` changes the result (open counts 2, 4, 3 at three moments); two runs with the same `--now` identical; the clock read exactly once without `--now`; the summary counts including both 24 hour edges; the intervals follow the settings; one SELECT only and a fake connection that refuses every other statement; no source or fetch import; no import-time side effects and `python -m fanfeed.scheduler plan --help` and the missing-URL exit code in child processes; exit codes 0, 1, 2, 130; the pool closed on every path; sample and migration hashes unchanged. **Real-data test** (`test_real_samples_...`): replays the REAL pages through the A07c adapter and the A08a normalizer into 230 in-memory matches, serves them through the fake database to the real read function and the command, takes a real not_started kickoff from the middle, and checks the printed row is `open now` at kickoff - 5 minutes and `closed` at kickoff - 12 minutes; it skips with a reason when a page is absent.
+Integration (`tests/integration/test_scheduler_plan_integration.py`, 4 functions, skipped without TEST_DATABASE_URL; every name has `scheduler_plan`): the real samples loaded with the real A08b load; the printed rows equal an independent SQL query plus the range rule in Python; the real match is `open now` at kickoff - 5 min and `closed` at - 12 min; row counts, `xmin` and `updated_at` unchanged after each run; `--hours 1` versus `--hours 336`; an empty database; an unreachable database (exit 1, secret not shown). The module hashes samples and migrations before and after.
+
+**What ran (informal, NOT the check).** Python 3.12 with throw-away stand-ins kept in /tmp (NOT delivered): a mini `pydantic` (enough to run the REAL `config/scheduler.py`), empty stand-ins for `psycopg`, `psycopg_pool`, `structlog`, `fastapi`, simplified `config.settings`, `domain.common` and `domain.models` (a `Match` dataclass), and a mini pytest runner. With them the unit file gave **72 passed, 1 failed, 0 skipped**. The one failure is the real-sample test: it needs the real adapter, normalizer and `Match`, which the stand-ins replace (it fails with "stand-in ... cannot run"). So **the real-data test did NOT run**, and neither did the integration tests. The real `plan_command.py`, `planning_matches.py` (over the fake cursor), `windows.py`, `redact.py` and the real `db/errors.py` did run in those 72. No line over 100 characters; no unused import found by a small script. Samples and migrations: sha256 of all 14 files in `tests/fixtures/` and `supabase/` taken from the input zip and compared at the end: identical.
+
+**Ruff.** Version used: none (0.17.6 could not run). What ruff changed: nothing (not run). Expect `ruff check --fix` (import order in the two test files) and `ruff format` to rewrap a few lines of the four new files.
+
+**NOT verified.** Everything that needs the real toolchain: ruff 0.17.6, the real mypy `--strict` run (above all `Wiring.database_factory` with the real `Database`, the `OpenableDatabase` protocol, `model_copy(update=...)`, and the `Any` typed fakes in the tests), the real pytest run of the new and all earlier tests, the real-data test, all four integration tests, the real driver and the real pool through `Database.connection()`, and the run against Supabase (the owner's).
+
+**Decisions and assumptions.**
+- `Database.connection()` (a pooled connection in one transaction, committed at the end) is used, not a separate read-only connection: the only statement is the one SELECT, the unit tests refuse any other statement, and the integration test compares `xmin` and `updated_at` before and after. I did not add `SET TRANSACTION READ ONLY` because I could not test it against a real database; say if you want it as a second guard (answers question 3 of A09-3.1).
+- Team ids, not names (see above). A batched `SELECT id, name FROM teams WHERE id = ANY(...)` would be one more query and a new repository function; not done because the prompt allows it only if the repository already offers it.
+- `--hours` limits are the settings' own (1 to 336), so the override can never be a value the settings would reject.
+- `--now` accepts any explicit offset and converts it to UTC; the prompt says "UTC-aware". Say if only `+00:00` and `Z` should be accepted.
+- `now` is passed to the read, so the read range and the windows use the same moment.
+- The table prints every match the read returns (no limit): two leagues over at most 14 days is a few hundred lines at worst.
+- No Rubiscore match id is read or shown (A09-3.1 question 2 is still open: no Rubiscore mappings exist yet).
+- "No Flashscore mapping" is a flag on the row (`no-flashscore-id`) and a count in the summary (answers question 1 of A09-3.1).
+
+**Open problems.** None blocking.
+
+**Questions that block part 3.3.** None. For your decision: team names in the table (one extra batched query), `--now` offsets, a read-only transaction guard.
+
+## Build 23, prompt A09-3.3: docs edits and closing summary of A09, part 3.3 of 3 (build_23)
+
+**Environment (first command, as required).** `uvx ruff@0.17.6 --version` FAILED (DNS error, no internet). So `ruff check`, `ruff check --fix`, `ruff format`, `ruff format --check`, `uv sync --locked`, mypy, pytest and `python -m fanfeed.tools.samples check` are **NOT run** (the full check is NOT run), and no other ruff version is claimed as the check. This build changes no code, so no code was run at all. `git status --short` was NOT pasted with the prompt, and the owner's plan output was NOT pasted, so nothing is described from either. The input zip was `build_23_3_2_fixed2.zip`; it was taken as the owner's version after ruff 0.17.6 and left otherwise unchanged.
+
+**Files edited (only these six).** `docs/02_REQUIREMENTS.md`, `docs/04_ARCHITECTURE.md`, `docs/07_ROADMAP_AND_BUILD_PLAN.md`, `docs/08_DECISIONS_LOG.md`, `docs/09_OPEN_ITEMS.md`, `docs/BUILD_LOG.md`. No source file, test, sample, migration, `CLAUDE.md` or other foundation file was changed.
+
+**Docs edits made (each old text was found exactly once).**
+- `02_REQUIREMENTS.md`: "Ratings poll interval: about 60 s." is now "about 5 minutes [OWNER] (changed from the proposed 60 s)."
+- `04_ARCHITECTURE.md`, Polling design: "Ratings: about every 60 s." is now "about every 5 minutes [OWNER] (changed from the proposed 60 s)." One line added after it: the window end after full time is measured from the last content change of the finished match (`matches.updated_at`). The stale-data line (proposed 2 minutes) was left as it was.
+- `07_ROADMAP_AND_BUILD_PLAN.md`: the A09 row is rewritten to "Scheduler part 1: settings, watch windows from database state, due-job planning, read-only plan command" (needs A08b; done when tests pass for window rules, jitter, no catch-up bursts and a simulated restart). New row A09a after it: "Scheduler part 2: runner loop, no overlapping polls, fixtures refresh job, restart-safe startup, clean shutdown" (needs A09; done when tests pass for overlap prevention, a job failure not stopping the loop, startup from database state and shutdown). A09a is added to the Part A list of inserted steps (the Method paragraph and the Part A heading). The A12 row now needs A09a and A11 (it was A09 and A11).
+- `08_DECISIONS_LOG.md`: three rows added at the end, nothing renumbered or changed. D31: approved polling values with the ratings change [OWNER], stale alert built in A20, final numbers re-measured at A12, the PROPOSAL values listed. D32: window rules (grace from the last content change, hard cap, postponed, cancelled and abandoned never watched). D33: scheduler state is rebuilt from the database and an empty state is always valid.
+- `09_OPEN_ITEMS.md`: the item "Acceptable live delay, and the final poll intervals (proposed numbers in 02 and 04)" was found and removed. The final numbers are re-measured at A12 (also in D31).
+
+## Closing summary of A09 (scheduler part 1)
+
+**What exists and where.**
+- `src/fanfeed/config/scheduler.py`: `SchedulerSettings`, `load_scheduler_settings`, `OWNER_FIELDS`, `PROPOSAL_FIELDS` (A09-1).
+- `src/fanfeed/scheduler/windows.py`: `plan_watch_windows`, `WatchWindow`, `WindowReason` (A09-1). Pure.
+- `src/fanfeed/scheduler/due_jobs.py`: `plan_due_jobs`, `DuePlan`, `ScheduleState`, `JobState`, `JobKey`, `JobKind` (A09-2). Pure.
+- `src/fanfeed/db/planning_matches.py`: `list_matches_for_planning`, `PlanningMatch`, `planning_range` (A09-3.1). One read-only SELECT.
+- `src/fanfeed/scheduler/plan_command.py` and `__main__.py`: `uv run python -m fanfeed.scheduler plan [--hours N] [--now ISO]` (A09-3.2). Read-only: writes nothing, fetches nothing, runs no job.
+- Nothing runs jobs yet. The service never imports the scheduler package.
+
+**Tests that protect it (counts copied from the earlier sections; none of them is a real toolchain run in the sandbox).**
+- `tests/unit/test_scheduler_settings.py`: defaults equal the approved values, proposals marked, 27 invalid cases, no stale-alert setting.
+- `tests/unit/test_watch_windows.py`: boundaries, statuses, time zones, no clock; 56 cases passed in a throw-away harness (A09-1). `tests/unit/test_watch_windows_real_samples.py`: real Flashscore pages (skips with a reason if a page is absent).
+- `tests/unit/test_due_jobs.py`: jitter bounds over 6 simulated hours, no catch-up burst, simulated restart, determinism; only syntax-checked in A09-2, no count was recorded.
+- `tests/unit/test_planning_matches.py`: 27 cases. `tests/integration/test_planning_matches_integration.py`: 4 tests, skipped without TEST_DATABASE_URL.
+- `tests/unit/test_scheduler_plan_command.py`: 49 functions, 73 collected. `tests/integration/test_scheduler_plan_integration.py`: 4 functions, skipped without TEST_DATABASE_URL.
+- Informal runs with stand-ins (A09-3.1: 172 passed, 0 failed; A09-3.2: 72 passed, 1 failed, the real-sample test, because the stand-ins cannot run the real adapter) are not the check. The only real toolchain result on record is the owner's run of build_23_1: ruff 0.17.6 fixed 3 lint findings and reformatted 6 files, mypy reported one error, fixed with `cast(MatchStatus, status)`. The owner's results for build_23_2, build_23_3_1 and build_23_3_2 are not known here.
+
+**Settings** (`FANFEED_<FIELD>`, seconds; copied from the A09-1 table):
+
+| Field | Default | Origin |
+|---|---|---|
+| `live_poll_base_seconds` | 15 | [OWNER] |
+| `live_poll_jitter_seconds` | 5 | [OWNER] |
+| `ratings_poll_interval_seconds` | 300 | [OWNER] (changed from 60 s) |
+| `ratings_poll_jitter_fraction` | 0.10 | [OWNER] (10 % from the prompt) |
+| `window_lead_seconds` | 600 | [OWNER] |
+| `window_grace_seconds` | 900 | [OWNER] |
+| `fixtures_refresh_interval_seconds` | 28800 | PROPOSAL |
+| `match_max_duration_seconds` | 10800 | PROPOSAL |
+| `max_concurrent_jobs` | 2 | PROPOSAL |
+| `planning_lookahead_seconds` | 172800 | prompt default, neither group |
+
+Also PROPOSAL: the 5 minute slack of the planning read (`DEFAULT_PLANNING_SLACK`). The stale-data alert (2 minutes, [OWNER]) is built in A20 and has no setting.
+
+**Queries of the read function.** One SELECT in total for 0, 1 or 100 matches (`PLANNING_QUERY_COUNT = 1`), with a correlated sub-select for the Flashscore source id. Range: `now - hard_cap - grace - slack <= kickoff <= now + lookahead`, plus every `live` and `half_time` match whatever its kickoff. Order: kickoff, then id.
+
+**Worst-case request numbers: NOT done.** Step 3 of A09-2 was blocked (no Python 3.13, pydantic or selectolax there), and this build cannot do it (no code, no toolchain). So no largest same-kickoff count, no largest overlapping-window count and no requests-per-second figure exists. Nothing is measured and none is invented. Possible conflict with the A06a defaults, from arithmetic on the settings and NOT measured: the A06a defaults in `config/settings.py` are `min_interval_seconds` 2.0 and `max_concurrent` 2 for each source. A live poll every 15 to 20 s per match needs about one request per 17.5 s per match if the live poll is one request (still open, A09-1 question 1), which would reach one request per 2 s at about 9 matches live at the same time. Whether that happens in the real fixtures is not known.
+
+**What was and was not verified on a real database.** Not verified on a real database by any build in A09. In A09-3.1 the exact SQL text ran by hand on a throw-away PostgreSQL 16 with made-up rows (the three migrations applied, range, order, the live match outside the range, the smaller of two source ids, a Rubiscore mapping ignored). The Python function, the driver and all 8 integration tests (4 + 4) have not run. The owner's run against Supabase is still to come.
+
+**Known limits.**
+- The range uses `kickoff`, not `updated_at`: a match that finished very late after a long delay can fall out of the range (A09-3.1).
+- The plan table shows team ids, not names (no batch query for names).
+- A `live_past_cap` and a finished-in-grace window get both polls in the planner (A09-1 questions 2 and 3 unanswered).
+- A real source status such as "interrupted" or "suspended" has no enum value; the planner closes and flags it (A10 decides the final set).
+- The first ratings poll of a new window can start up to 330 s after it opens (random first phase).
+- Ratings jitter in the planner is symmetric, 270 to 330 s, while the comment in `config/scheduler.py` says "a random extra of at most 10 %"; the comment was not changed.
+- No Rubiscore match id is read; no Rubiscore mappings exist yet.
+- The plan command uses `Database.connection()` (a transaction that commits) with no `SET TRANSACTION READ ONLY`.
+
+**Open risks.** The whole A09 code has not passed the real mypy, pytest and ruff in this chain except as the owner's runs above; the integration tests and the real-data tests have never run; worst-case numbers are unknown.
+
+**Open items for A09a.**
+- Does the A06a spacing (2.0 s, 2 concurrent per source) need a decision once the worst-case numbers exist?
+- Confirm or change the PROPOSAL values (fixtures refresh 8 h, hard cap 3 h, 2 jobs at once, 5 minute slack).
+- Is the live poll one job per match for score, events and minute, or separate jobs? Are ratings polled in the grace time and for `live_past_cap` matches? How is the 8 hour fixtures refresh spread over a day? Is the worst case computed per source or for all sources together? (A09-1 questions 1 to 5.)
+- Team names in the plan table, `--now` offsets other than UTC, a read-only transaction guard (A09-3.2 decisions).
+- The ratings jitter wording above.
+- Re-measure the final poll numbers at A12.
+
+**Ruff.** Version used: none (0.17.6 could not run). What ruff changed: nothing (not run). No code file was touched, so no formatting change is expected from this build.
+
+**Samples and migrations.** sha256 of every file in `tests/fixtures/` and `supabase/` was taken from the input zip before and after this build: identical (the whole project tree was also compared: only the six docs files above differ).
+
+**NOT verified.** Ruff 0.17.6 (all commands), `uv sync --locked`, mypy, pytest (passed and skipped counts), `python -m fanfeed.tools.samples check`, the integration tests, the owner's plan against Supabase. The `/health` check was skipped on purpose (no runtime code changed).
+
+**Decisions and assumptions.**
+- D31 to D33 use the next free numbers after D30. D32's inclusive boundaries are a builder choice from A09-1, not confirmed by the owner, and the row says so.
+- The five docs edits were applied only where the old text matched exactly; all matched.
+- The A06a defaults were read from `src/fanfeed/config/settings.py` (read only) to state the possible conflict; their exact meaning (spacing of request starts or of request ends) was not re-checked.
+- The zip was built from `build_23_3_2_fixed2.zip` with only the six docs files changed.
+
+**Questions that block A09a.** None blocking. For your decision: the open items for A09a above.
+
 ## Owner steps for next build
-One step, in Command Prompt (cmd), in the project folder. Extract `build_23_3_1.zip` over the project folder, then run these lines one after the other:
+One step, in Command Prompt (cmd), in the project folder. Extract `build_23.zip` over the project folder, then run these lines one after the other:
 
 ```
 uv run ruff check . --fix && uv run ruff format .
 uv sync --locked && uv run ruff check . && uv run ruff format --check . && uv run mypy . && uv run pytest && uv run python -m fanfeed.tools.samples check
 git status --short
-git add -A && git commit -m "A09 part 3.1, planning read" && git push
+git add -A && git commit -m "A09 part 3.3, docs and closing summary" && git push
 ```
 
-Optional, on a TEST PostgreSQL only (never production; each `set` on its own line, paste only the printed summary, never the string):
-
-```
-set TEST_DATABASE_URL=<test PostgreSQL string>
-uv run pytest tests\integration -k "planning or scheduler" -v
-set TEST_DATABASE_URL=
-```
-
-- Paste back the output of `git status --short` and, if a line fails, only the failing lines.
-- Nothing in this build touches Supabase. Do not run anything against it.
-- This build was made WITHOUT ruff 0.17.6, the project's mypy and pytest and without the integration tests, so the first check line is the first real check of the new files.
+- Paste back the output of `git status --short` and the failing lines of the check if any.
+- This build was made WITHOUT ruff 0.17.6 and without the project's mypy and pytest. It changed only documents, so the check should give the same result as for build_23_3_2.

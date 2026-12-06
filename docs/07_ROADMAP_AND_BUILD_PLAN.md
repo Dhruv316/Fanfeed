@@ -5,7 +5,7 @@ The project has two parts, built one after the other:
 - **Part A: data source and pipeline.** Setup, first deployment, database, scrapers, matching, validation, scheduling, fallback.
 - **Part B: API infrastructure.** REST API, access rules, Realtime, load testing, app contract, hand-off.
 
-Part A is A01 to A20 plus the inserted steps A02a, A05a, A06a, A06b, A07a to A07c, A08a, A08b, A13a, A14a and A14b. Part B is B01 to B20 plus B06a. The count is a plan, not a cap. Inserted steps use letter suffixes and existing IDs never change.
+Part A is A01 to A20 plus the inserted steps A02a, A05a, A06a, A06b, A07a to A07c, A08a, A08b, A09a, A13a, A14a and A14b. Part B is B01 to B20 plus B06a. The count is a plan, not a cap. Inserted steps use letter suffixes and existing IDs never change.
 
 Why two parts and not "all parts growing together": the builder does one kind of work at a time, which keeps quality high. The owner decided this and it replaced the earlier vertical-slice idea.
 
@@ -18,7 +18,7 @@ Rules for the planned prompts:
 
 P0 is the owner saving real samples (06_SAMPLE_COLLECTION_GUIDE.md). It runs in parallel with A01 to A06. The helper tool built in A05 makes P0 small for the owner.
 
-## Part A: Data source and pipeline (A01 to A20 plus A02a, A05a, A06a, A06b, A07a, A07b, A07c, A08a, A08b, A13a, A14a, A14b)
+## Part A: Data source and pipeline (A01 to A20 plus A02a, A05a, A06a, A06b, A07a, A07b, A07c, A08a, A08b, A09a, A13a, A14a, A14b)
 | ID | Step | Needs | Done when |
 |---|---|---|---|
 | A01 | Project skeleton and tooling: pyproject, lockfile, ruff, mypy, pytest, folder structure, settings loader, logging | none | Install, lint, typecheck and tests pass, with real output |
@@ -38,10 +38,11 @@ P0 is the owner saving real samples (06_SAMPLE_COLLECTION_GUIDE.md). It runs in 
 | A08 | Teams: team study, name keys, seed data and migration, alias matcher | A04, A07c | Offline tests pass on every real fixture team and the migration seeds teams and aliases |
 | A08a | Fixtures normalize and validate: records to internal matches, source mappings for matches, validation flags | A08 | Real fixtures normalize with unknown teams flagged and a kickoff change keeps the same internal match |
 | A08b | Fixtures save: idempotent write to `matches`, first real load | A08a | Real fixtures of both leagues land in the database and repeat runs create no duplicates |
-| A09 | Scheduler core: fixture refresh, watch windows per match, no overlapping polls, restart-safe startup | A08b | Tests pass for windows, overlap prevention and a simulated restart |
+| A09 | Scheduler part 1: settings, watch windows from database state, due-job planning, read-only plan command | A08b | Tests pass for window rules, jitter, no catch-up bursts and a simulated restart |
+| A09a | Scheduler part 2: runner loop, no overlapping polls, fixtures refresh job, restart-safe startup, clean shutdown | A09 | Tests pass for overlap prevention, a job failure not stopping the loop, startup from database state and shutdown |
 | A10 | Flashscore live adapter: score, status, minute | A06, A06b, P0 (live samples in every state) | Offline tests pass for not started, live, half time, finished, postponed |
 | A11 | Live normalize and validate: status and score rules, flags, confirm by second poll, change detection | A10 | Edge-case tests pass (score down, status backwards, impossible minute, empty result) |
-| A12 | Live save pipeline: write-only-on-change, idempotent, wired to the scheduler. THIRD DEPLOYMENT | A09, A11 | A real or replayed match updates the database correctly. Resource use recorded |
+| A12 | Live save pipeline: write-only-on-change, idempotent, wired to the scheduler. THIRD DEPLOYMENT | A09a, A11 | A real or replayed match updates the database correctly. Resource use recorded |
 | A13 | Flashscore match detail adapter: goals, assists, cards, substitutions (required; if the samples do not show them, the builder asks) | A06, A06b, P0 (match detail samples) | Offline tests pass on real samples |
 | A13a | Flashscore lineups adapter: starting 11 and bench per team, with shirt number and position if present | A06, A06b, P0 (lineup samples) | Offline tests pass on every saved lineup sample including the not-yet-published case |
 | A14 | Events pipeline: `match_events` (substitutions required), dedupe keys, voided goals and corrections | A12, A13 | Tests pass incl. a disallowed goal. Score and goal events stay consistent. Duplicates rejected |

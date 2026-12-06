@@ -415,9 +415,11 @@ def test_other_time_parsing_in_src_is_only_for_sample_file_names_and_har_files()
     for path in _module_files():
         if _called_names(_syntax(path)) & parsing_calls:
             found.add(_relative(path))
-    # Known and not about kickoffs: the timestamp in a sample file name (twice) and the time of
-    # a HAR entry. A new file here must be looked at by a person.
+    # Known and not about kickoffs: the timestamp in a sample file name (twice), the time of
+    # a HAR entry, and the `--now` option of the plan command. A new file here must be looked at
+    # by a person.
     assert found == {
+        "fanfeed/scheduler/plan_command.py",
         "fanfeed/sources/sample_listing.py",
         "fanfeed/tools/samples/naming.py",
         "fanfeed/tools/samples/har.py",

@@ -43,7 +43,7 @@ Out of scope for now [OWNER]: standings and match statistics. They can be added 
 ## Targets (proposed, measure before fixing)
 - Live data delay: under about 30 s from the source's own update.
 - Live poll interval: about 15 to 20 s per live match.
-- Ratings poll interval: about 60 s.
+- Ratings poll interval: about 5 minutes [OWNER] (changed from the proposed 60 s).
 - API response time: under about 500 ms for a snapshot.
 
 ## Hard limits (from the free hosting, see 03_TECH_STACK.md)

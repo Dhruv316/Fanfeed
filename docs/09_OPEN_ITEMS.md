@@ -6,7 +6,6 @@ Ask the owner before writing any prompt that depends on one of these. P0 = the o
 | Real samples from all three sources (P0, owner). See the "Sample needs" table in 07 | A07 to A18 |
 | Is Account 3 (the builder) Claude Code or normal chat? Does it have internet and can it run code? | The VERIFY section of every prompt |
 | Are the leagues still Premier League and La Liga only? | A04, A08 |
-| Acceptable live delay, and the final poll intervals (proposed numbers in 02 and 04) | A09, A12 |
 | Does the owner have Docker Desktop on Windows to test the image locally? | A03 |
 | Can Render reach Supabase (pooled connection string)? Check Supabase docs | A04 |
 | Does constant scraper activity count against Supabase's one-week inactivity pause? | A04, A20 |
