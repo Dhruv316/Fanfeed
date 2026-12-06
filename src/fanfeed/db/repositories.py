@@ -775,3 +775,56 @@ async def add_match_mappings(
     with translating_errors():
         rows = await _fetch_rows(conn, _INSERT_MATCH_MAPPINGS, params)
     return len(rows)
+
+
+@dataclass(frozen=True, slots=True)
+class LeagueSummary:
+    """A small read of one league's stored matches (A08b part 2). Kickoffs are UTC.
+
+    A league without any stored match has `matches` 0 and no kickoffs.
+    """
+
+    league_id: str
+    matches: int
+    earliest_kickoff: datetime | None
+    latest_kickoff: datetime | None
+
+
+# ONE statement for any number of leagues. A league without a match gives no row here; the
+# function below fills it in with zero.
+_LEAGUE_SUMMARIES = """
+SELECT league_id, count(*) AS matches, min(kickoff) AS earliest_kickoff,
+       max(kickoff) AS latest_kickoff
+FROM public.matches
+WHERE league_id = ANY(%s)
+GROUP BY league_id
+"""
+
+
+async def get_league_summaries(
+    conn: Connection, league_ids: Sequence[str]
+) -> dict[str, LeagueSummary]:
+    """Number of matches, earliest and latest kickoff (UTC) for each given league (a read only).
+
+    ONE query for the whole list (none for an empty list). Every asked league is in the result,
+    in the order asked: a league without matches has 0 matches and no kickoffs.
+    """
+    if not league_ids:
+        return {}
+    with translating_errors():
+        rows = await _fetch_rows(conn, _literal(_LEAGUE_SUMMARIES), (list(league_ids),))
+    found: dict[str, LeagueSummary] = {}
+    for row in rows:
+        earliest: datetime | None = row["earliest_kickoff"]
+        latest: datetime | None = row["latest_kickoff"]
+        league_id = str(row["league_id"])
+        found[league_id] = LeagueSummary(
+            league_id=league_id,
+            matches=int(row["matches"]),
+            earliest_kickoff=earliest.astimezone(UTC) if earliest is not None else None,
+            latest_kickoff=latest.astimezone(UTC) if latest is not None else None,
+        )
+    return {
+        league_id: found.get(league_id, LeagueSummary(league_id, 0, None, None))
+        for league_id in league_ids
+    }
