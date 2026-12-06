@@ -1697,15 +1697,134 @@ The same raw name or the same source team id for home and away (a parse error), 
 #### Questions that block the next build
 - None for part 2. Please answer the two open problems above before A08b.
 
+## Build 21, prompt A08a-2: source_mappings, mapping repository, database lookup, closing summary of A08a (build_21)
+
+#### Where this build ran (read first)
+- Code: only plain Python 3.12 ran. NO internet, so `uvx ruff@0.17.6 --version` FAILED (DNS error) and there is no ruff at all. NOT run: `ruff check`, `ruff check --fix`, `ruff format`, `ruff format --check`, `uv sync --locked`, `mypy`, the real `pytest`, `samples check`, and the full check line.
+- NO PostgreSQL in the container (no `psql`, no server). The integration tests were NOT run. Nothing here claims a real database accepted the migration or the SQL.
+- The owner's `git status --short` output was NOT pasted (the prompt ends after OUT OF SCOPE), so whether ruff changed a file on the owner's machine after build_21_1 is unknown.
+- `pytest`, `pydantic`, `psycopg`, `structlog`, `mypy` are not installed. Informal runs only, with throw-away stand-ins in /tmp (not delivered): a small pytest runner, and stubs for psycopg and a pydantic that does NOT validate or convert (so it does not turn a kickoff into UTC). Under them the 4 new offline test files gave 49 passed, 0 failed (21 + 7 + 17 + 4), and the earlier migration, seed-SQL, alias, normalizer and real-sample tests gave 151 passed and 1 failed: `test_made_up_kickoffs_are_utc_aware_in_every_fixture`, which fails only because the stand-in pydantic does not convert to UTC (unrelated to this build). This proves the logic only. The real `uv run pytest` must still run.
+- By hand (small scripts, NOT ruff): no line over 100 characters, no trailing space, no unused import, and no multi-line call that ruff would join into one line (the script gave no false alarm on the already formatted project files).
+
+#### What changed
+- NEW migration `supabase/migrations/20261205150000_create_source_mappings.sql`; `supabase/migrations/.gitattributes` got one `-text` line for it (same rule as the seed migration: byte exact, LF).
+- `src/fanfeed/db/repositories.py` (A04 file, additions only): `MappingKind`, `UnknownMatchError`, `MappingConflictError`, the SQL texts for mappings, `find_match_id_by_natural_key`, `find_source_mapping`, `get_mapped_match`, `add_source_mapping`. No existing function or error changed.
+- NEW `src/fanfeed/db/match_lookup.py`: `DatabaseMatchLookup(conn)`, the database implementation of the part 1 `MatchLookup`.
+- NEW tests: `tests/fakes/mapping_connection.py` (fake connection), `tests/unit/test_repository_mappings.py` (21), `tests/unit/test_database_match_lookup.py` (7), `tests/unit/test_source_mappings_migration.py` (17), `tests/unit/test_normalize_real_samples_database_lookup.py` (4), `tests/integration/test_source_mappings_integration.py` (14 tests, all skipped without TEST_DATABASE_URL).
+- Earlier tests changed because a third migration file now exists (assertions adjusted, none weakened): `tests/unit/test_matching_team_seed_sql.py` (the seed file is now the SECOND of three, so "is the last in order" became "is the second in order", the exact file list has three names, the runner tests unpack three migrations), `tests/integration/test_migrations_integration.py` (the table list has `source_mappings`; `test_only_the_four_core_tables_exist_in_public` is now `test_only_the_known_tables_exist_in_public`), `tests/integration/conftest.py` (the `conn` fixture also drops `public.source_mappings`, first, because the foreign keys would otherwise leave it behind between tests).
+- Part 1 protocol (`normalize/lookup.py`), normalizer, flags: NOT changed. The protocol could be implemented as written (async, two methods; the connection is given to the class, not to the methods).
+- No new dependency, no change to `pyproject.toml`, `uv.lock`, any ruff setting, `tests/contract_kit/runner.py`, the real samples, or earlier migrations.
+
+#### The migration
+- File name: `20261205150000_create_source_mappings.sql` (after `20261205120000`). Creates `public.source_mappings` (source, kind, source_id, match_id, team_id, created_at), two indexes, RLS enabled, NO policy, no seed row, no BEGIN/COMMIT, plain PostgreSQL, all statements `if not exists` or idempotent.
+- Unique key: `source_mappings_pkey` = primary key (source, kind, source_id). A primary key is a unique constraint on three NOT NULL columns.
+- Checks: source in the three sources; kind in (`match`, `team`); source_id not blank.
+- HOW `kind` IS HANDLED FOR THE FOREIGN KEY: two nullable columns, `match_id` references `matches (id)` and `team_id` references `teams (id)`, with the CHECK `source_mappings_one_target`: kind `match` needs match_id and no team_id; kind `team` needs team_id and no match_id. Both foreign keys use the default NO ACTION (a mapped match or team cannot be deleted by accident).
+- The source's own id is stored exactly (no trimming); only an empty or blank one is refused (in Python and by the CHECK).
+
+#### Repository and lookup
+- `add_source_mapping(conn, source, kind, source_id, internal_id) -> bool`: checks the internal id exists first (nothing written otherwise), then `INSERT ... ON CONFLICT (source, kind, source_id) DO NOTHING`. True = new, False = same mapping already there (nothing written). Another internal id: `MappingConflictError` (a `DatabaseConstraintError`; names source, kind and both ids, never the source id). Unknown match: new `UnknownMatchError` (no existing error fits: `UnknownTeamError` names a team). Unknown team (kind `team`): the existing `UnknownTeamError`. A blank source id: `ValueError`.
+- `find_source_mapping`, `get_mapped_match` (mapping joined with its match in ONE query; kickoff returned in UTC), `find_match_id_by_natural_key` (exact A04 key; A04 had no such function, it is new; a naive kickoff is a `ValueError`).
+- All SQL is a fixed text with bound parameters; the kind is a bound parameter too. Errors leave through `translating_errors`.
+
+#### Docs edits
+- `docs/04_ARCHITECTURE.md`: one short paragraph under the data model (`source_mappings` exists; resolution mapping, then natural key, then new; held items are not saved).
+- `docs/08_DECISIONS_LOG.md`: new row D29 (match resolution order; held fixtures are reported, not saved; no invented scores). No existing row changed.
+
+#### Ruff
+- Ruff 0.17.6 did NOT run, so there is nothing to report about what ruff changed. The first real run is the owner's `uv run ruff check . --fix && uv run ruff format .`. Constants are on the right of `==` in the new code; no ruff setting touched.
+
+#### Checks of this build
+- NOT run: `uvx ruff@0.17.6 --version`, `uv sync --locked`, `uv run ruff check .`, `uv run ruff format --check .`, `uv run mypy .`, `uv run pytest` (no passed or skipped counts to report), `uv run python -m fanfeed.tools.samples check`, the service start and `/health` (nothing in the service changed).
+- NOT run: all 14 integration tests (no PostgreSQL).
+- Run informally only: see "Where this build ran".
+- Unchanged, compared with the received zip: every file in `tests/fixtures` (identical) and the two earlier migrations (SHA-256 469f78ba... and 5e1ce90e..., identical).
+
+#### What was NOT verified
+- Everything above marked NOT run. Above all: that PostgreSQL accepts the migration and enforces the keys (integration tests), `mypy --strict` on the new code, and that `ruff format` leaves the new files unchanged.
+- The real-sample tests ran only under the non-validating stand-in.
+- The migration was NOT applied to Supabase.
+
+#### Decisions and assumptions
+1. Mapping functions live in `repositories.py` (A04 style); the lookup class is a separate small module.
+2. `get_mapped_match` uses one join query instead of mapping query plus `get_match` (halves the queries per fixture).
+3. The conflict error does not carry the source id text (as for aliases).
+4. Source ids are never trimmed or lower-cased.
+5. The migration file gets a `-text` line in `.gitattributes`, as the seed migration did.
+6. The integration module deletes the mappings and the `made-up-` matches after it ends; each test already starts from dropped tables.
+
+#### Open problems
+- A mapped match whose new kickoff equals the natural key of ANOTHER match would break `matches_natural_key` at save time (from part 1, still open for A08b).
+- A mapped match whose teams differ from the stored match is not checked.
+- Up to two queries per fixture (about 230 per run). Fine locally; over the Supabase network A08b may want one query per batch.
+- Between the existence check and the insert a match could vanish; the foreign key then raises a typed `DatabaseConstraintError` (not `UnknownMatchError`). Harmless; nothing is written.
+
+#### Closing summary of A08a as a whole (builds 21_1 and 21)
+- What exists: the fixture pipeline model (`pipeline/fixture_model.py`), the flags in one place (`validate/fixture_flags.py`), the `MatchLookup` protocol and `normalize_fixtures` (`normalize/`), the `source_mappings` table (migration 3), the mapping functions and `DatabaseMatchLookup` (`db/`). It reads and normalizes; it writes no match (A08b).
+- On the real samples (part 1 informal run, repeated here under the stand-in): 110 and 120 fixtures to save, none held, no flag, every fixture new.
+- Protected by: part 1 tests (96 informal passes in its log), this build's 49 offline tests, 14 integration tests, the sample and migration hash guards.
+- Verified on a real database: NOTHING yet. Verified without one: logic only, with fakes and stand-ins.
+- Open items for A08b: save matches from `FixtureToSave` (build the `Match`, minute None), add the mapping after a natural-key hit or a new match, use `kickoff_changed` to change a kickoff, decide the natural-key clash above, one query per batch if needed, and the first real load.
+- Migration name: `20261205150000_create_source_mappings.sql`. `kind`: one nullable column per kind plus a CHECK. Ruff: 0.17.6 not available, nothing changed by ruff known.
+
+#### Questions that block the next build
+- None. Please run the owner step below and paste the results.
+
+## Build 22, prompt A08b-1: fixtures save step and its repository additions, part 1 of 3 (build_22_1)
+
+**Built NOT RUN.** This build was made in a sandbox with no internet, no Python 3.13, no ruff 0.17.6, no mypy, no pytest and no PostgreSQL. Nothing below was executed: no test ran, no ruff command ran, no integration test ran. The code was only byte-compiled with Python 3.12 (syntax) and read by hand. Everything is therefore UNVERIFIED until the owner runs the check line. Ruff version used: none (0.17.6 could not be fetched, so ruff check, ruff format, ruff format --check and the full check are NOT run). What ruff changed: unknown. The code was written in ruff style (line length 100, no line over 100 characters found by a simple count) but never formatted by ruff, so `ruff format` may well rewrite some lines; that is expected and harmless. The `git status --short` output was not pasted with the prompt, so nothing could be said about other files.
+
+**Files.** New: `src/fanfeed/pipeline/save_fixtures.py` (the two layers and the report), `src/fanfeed/db/fixture_store.py` (the database `FixtureStore`), `tests/fakes/fixture_store.py` (in-memory store, also a `MatchLookup`), `tests/fakes/recording_connection.py`, `tests/unit/test_save_fixtures.py`, `tests/unit/test_repository_batches.py`, `tests/unit/test_database_fixture_store.py`, `tests/integration/test_save_fixtures_integration.py`. Changed: `src/fanfeed/db/repositories.py` (additions at the end only; no existing function changed), `docs/BUILD_LOG.md`. No migration, no sample, no other document changed. No runtime service code changed, so `/health` was not checked.
+
+**The two layers.** DECIDE is `decide_save(normalized, state, *, now, new_id)`: a plain function. Input: the `NormalizedFixtures` and a `StoredState` (the stored matches of the batch found by source match id and by natural key, already read). Output: a `SavePlan` (inserts, updates, mappings to add, a count of unchanged, held entries). It reads nothing, writes nothing, never calls `new_id` unless a match is new, and changes none of its inputs. The stored rows are the truth: the resolution the normalizer wrote on a fixture is not trusted, because the database may have moved. APPLY is `apply_plan(store, plan)`: insert matches, update matches, add mappings, in that order (a mapping needs its match). If the database reports another number of rows than planned, a `DatabaseQueryError` is raised and the transaction rolls back. `save_fixtures(store, normalized, *, now, new_id, timer)` runs read, decide and apply inside one `store.transaction()` and returns a `SaveReport`.
+
+**Rules (each is tested in `test_save_fixtures.py`).**
+1. HELD fixtures of the normalizer (an ERROR flag) are never written; they are in `report.held` with their flag codes, the source match id and the raw team names.
+2. New match: match and mapping (source, kind `match`, source match id) are written in the one transaction.
+3. Found by mapping: updated only if kickoff, status or score differ. Otherwise nothing is written and `updated_at` does not move. The comparison also runs inside the SQL statement (`IS DISTINCT FROM`), so a row whose content is already the new content gets no new version.
+4. Found by natural key without mapping: the mapping is added; the match is updated only if its content differs. In the report such a fixture counts as `unchanged` (the match) and one `mappings_added`.
+5. A kickoff change that would give the match the natural key of another stored match: the fixture is HELD with reason `key_conflict`, nothing is overwritten, other fixtures of the batch are saved. The error type is new, `MatchKeyConflictError` (a `DatabaseConstraintError` that names the two internal match ids and no source text). No existing error fits: `AliasConflictError` and `MappingConflictError` are about aliases and source ids. The error is built in DECIDE and its text goes in `HeldEntry.detail`; it is never raised, because nothing was written yet.
+6. Two more holds, also for that fixture only, added because overwriting would be wrong: `identity_mismatch` (the mapped stored match has other teams or another league than the fixture) and `match_targeted_twice` (an earlier fixture of the batch already points to the same stored match, which would make one UPDATE statement ambiguous).
+7. A fixture without a score never erases a stored score (the fixtures list simply has none). Minute and added time of a stored match are never touched. An inserted match has minute None.
+8. One league = one transaction; a failure leaves nothing of that league; the step gets one league's result, so other leagues are never read or changed.
+9. Saving the same input twice gives zero inserts, zero updates, zero mappings added and no write statement.
+
+**Repository functions.** Existing and used unchanged by this build: `find_match_id_by_natural_key`, `get_mapped_match`, `add_source_mapping` (A08a, one fixture at a time; used by `DatabaseMatchLookup` only), `upsert_match` (A04, one match at a time; NOT used here, because it needs an `updated_at` decision per row and cannot be batched). Added (end of `repositories.py`, typed, bound parameters only, errors through `translating_errors`): `get_match_states_by_mapping`, `get_match_states_by_natural_keys`, `insert_matches`, `update_match_contents`, `add_match_mappings`, the types `StoredMatchState`, `MatchContentUpdate`, `NaturalKey` and the error `MatchKeyConflictError`. Each function is ONE statement for any batch size and makes no query for an empty batch. The many rows travel as ONE bound `jsonb` parameter that the statement unpacks with `jsonb_to_recordset`; the source id list is one bound text array (`= ANY(%s)`). Datetimes are sent as ISO text with offset and cast to `timestamptz` by the column types of the recordset. Why JSON and not arrays: a list of only `None` scores (every not-started fixture) has no type for the driver to see, and the JSON form avoids that question. UNVERIFIED on PostgreSQL until the integration tests run.
+
+**Queries per league.** Read: 2 (mappings, natural keys). Write: at most 3 (insert matches, update matches, insert mappings); a step with nothing to do makes no query. So 4 for a first load of a league with only new fixtures, 2 for a second identical run, never more than 5, for 1 or 120 fixtures. The integration test counts them (one cursor per query) and expects exactly these numbers. NOT measured, because no database ran. Not included: the normalizer's `DatabaseMatchLookup` asks 1 or 2 questions per record (A08a); that is one query per fixture and breaks the "few queries" rule. It is an open problem for part 2 (below).
+
+**Known limit.** A fixture that is missing from a later response is NOT deleted and NOT changed. This step only sees what the current response contains; a match that vanished from the page keeps its last stored content.
+
+**Report.** `SaveReport`: source, league id, inserted, updated, unchanged, mappings_added, held (tuple of `HeldEntry`: source match id, home and away text, reason, flag codes, a fixed detail sentence), warning_flags (count), elapsed_seconds from the injected `timer`. No database URL, no secret, no page text. For a hold by flags the team text is the raw source names; for a hold made by this step it is the internal team ids (the names are no longer known there).
+
+**Decisions and assumptions.**
+- Internal match id: the injected `new_id`, default a random UUID without dashes (`uuid.uuid4().hex`). Nothing earlier fixed a format. If the owner wants another id format, only `new_internal_match_id` changes.
+- `updated_at` of every inserted or really changed row is the injected `now` (UTC), never the fixture's `fetched_at`.
+- `source` of a match is written together with a real change and never alone (A04 rule).
+- The save step takes a `FixtureStore` protocol; `DatabaseFixtureStore` is the PostgreSQL version. Its `transaction()` is `conn.transaction()`: a real transaction on a fresh `Database.connection()`, a savepoint if the connection already ran queries.
+- A swap of two kickoffs between two stored matches in one batch is treated as a collision (conservative): both are held.
+
+**What was NOT verified.** Everything: no test, no ruff, no mypy ran. In particular: that the SQL is accepted by PostgreSQL (`jsonb_to_recordset` with `timestamptz`, the row-wise `IS DISTINCT FROM`, `INSERT ... SELECT ... RETURNING`); that the row counts the functions return are right; the query counts; the second-run proof (`xmin`, `updated_at`); ruff formatting and lint (including import order and SIM rules); mypy strict on the new code; that the earlier tests still pass (no earlier file was changed apart from the end of `repositories.py`). Sample and migration files were not touched; their checksums were not compared by a test run (the integration module compares them before and after when it runs).
+
+**Open problems and questions for part 2.**
+1. `normalize_fixtures` asks the lookup per record (1 or 2 queries each). For a league of 120 fixtures that is up to 240 queries before the save. Proposal: part 2 builds one batch-backed `MatchLookup` from `get_match_states_by_mapping` and `get_match_states_by_natural_keys` (a read of the whole batch, then answers from memory), so the normalizer needs no per-record query. Is that allowed (it changes no A08a behavior, only adds a lookup class)?
+2. Whether the owner wants the held list also saved or logged somewhere (this step only returns it).
+3. The internal match id format (see decisions).
+
 ## Owner steps for next build
-One step, in Command Prompt (cmd), in the project folder. Extract `build_21_1.zip` over the project folder, then run these lines one after the other:
+One step, in Command Prompt (cmd), in the project folder. Extract `build_22_1.zip` over the project folder, then run these lines one after the other:
 
 ```
 uv run ruff check . --fix && uv run ruff format .
 uv sync --locked && uv run ruff check . && uv run ruff format --check . && uv run mypy . && uv run pytest && uv run python -m fanfeed.tools.samples check
+set TEST_DATABASE_URL=<a test PostgreSQL connection string, never the production one>
+uv run pytest tests\integration -k "save or fixtures" -v
+set TEST_DATABASE_URL=
 git status --short
-git add -A && git commit -m "A08a part 1, fixtures normalizer and flags" && git push
+git add -A && git commit -m "A08b part 1, fixtures save step" && git push
 ```
 
-- No migration is added by this build: do NOT apply anything to Supabase.
-- Paste the output of the full check line (the last lines with the passed, skipped and failed counts) and the output of `git status --short` in the next chat. If a ruff or mypy line fails, paste only the failing lines.
+- Type the connection string only in your own window. Never paste it into any chat.
+- This build was made WITHOUT being able to run anything (no ruff, mypy, pytest or PostgreSQL), so the first check line is the first real check. Expect that ruff may reformat some lines and that a test or a mypy line may fail. If one fails, paste only the failing lines.
+- Paste back only: the printed test summary of the integration run (the last lines with passed, skipped and failed), the last lines of the full check line, and the output of `git status --short`.
+- Nothing in this build is run against Supabase.

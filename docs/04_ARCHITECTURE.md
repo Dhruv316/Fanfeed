@@ -83,6 +83,8 @@ When the primary is down, the fallback fills what it can. Missing fields (assist
 
 A substitution event carries the player coming on and the player going off.
 
+`source_mappings` now exists (migration `20261205150000_create_source_mappings.sql`, A08a). A match from a source is resolved in this order: first its mapping (source, kind `match`, the source's own id), then the exact natural key (league, home team, away team, kickoff), otherwise it is new. A fixture that is held (for example an unknown team) is not saved; it is reported with its flags.
+
 Public read-only tables for the app: `matches`, `match_events`, `player_ratings`, `match_lineups`. Row Level Security lets the app's anonymous role only read. Only the Render service writes.
 
 ## Matching across sources (the hard part)

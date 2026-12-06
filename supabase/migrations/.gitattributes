@@ -3,3 +3,5 @@
 # endings on checkin or checkout, whatever core.autocrlf says. Only this file is listed, so the
 # first migration is handled exactly as before.
 20261205120000_seed_teams_and_aliases.sql -text
+# Same rule for the source_mappings migration (A08a part 2): byte-exact, LF only.
+20261205150000_create_source_mappings.sql -text

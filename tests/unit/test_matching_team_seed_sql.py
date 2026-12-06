@@ -41,6 +41,8 @@ MIGRATIONS = ROOT / "supabase" / "migrations"
 SAMPLES = ROOT / "tests" / "fixtures" / "flashscore"
 FIRST_NAME = "20261128120000_create_core_tables.sql"
 NEW_PATH = MIGRATIONS / MIGRATION_FILE_NAME
+# The migration of A08a part 2 comes after this one (its own tests: test_source_mappings_migration).
+MAPPINGS_NAME = "20261205150000_create_source_mappings.sql"
 # SHA-256 of the first migration as it was before this build (A04). It must never change.
 FIRST_SHA256 = "469f78ba9b007b9b7f425ecf2d4ebad54c75d97cf7629f69f1bfa9999f136919"
 # SHA-256 of the real Flashscore samples as they were before this build.
@@ -224,11 +226,11 @@ def test_the_regeneration_command_stops_without_writing_on_a_bad_seed(
 # --- file name, order, earlier files ---
 
 
-def test_the_file_name_follows_the_numbering_and_is_the_last_in_order() -> None:
+def test_the_file_name_follows_the_numbering_and_is_the_second_in_order() -> None:
     assert FILE_NAME.match(MIGRATION_FILE_NAME) is not None
     names = sorted(path.name for path in MIGRATIONS.glob("*.sql"))
-    assert names == [FIRST_NAME, MIGRATION_FILE_NAME]
-    assert names[-1] == MIGRATION_FILE_NAME
+    assert names == [FIRST_NAME, MIGRATION_FILE_NAME, MAPPINGS_NAME]
+    assert names[1] == MIGRATION_FILE_NAME
     assert NEW_PATH.name > FIRST_NAME
 
 
@@ -239,15 +241,16 @@ def test_the_first_migration_is_unchanged() -> None:
 
 def test_the_runner_lists_the_new_file_after_the_first_one() -> None:
     found = discover_migrations(MIGRATIONS)
-    assert [migration.path.name for migration in found] == [FIRST_NAME, MIGRATION_FILE_NAME]
+    paths = [migration.path.name for migration in found]
+    assert paths == [FIRST_NAME, MIGRATION_FILE_NAME, MAPPINGS_NAME]
     names = [migration.name for migration in found]
-    assert names == ["create_core_tables", "seed_teams_and_aliases"]
-    assert found[-1].version == MIGRATION_FILE_NAME.split("_", 1)[0]
-    assert found[-1].checksum == compute_checksum(NEW_PATH.read_bytes())
+    assert names == ["create_core_tables", "seed_teams_and_aliases", "create_source_mappings"]
+    assert found[1].version == MIGRATION_FILE_NAME.split("_", 1)[0]
+    assert found[1].checksum == compute_checksum(NEW_PATH.read_bytes())
 
 
 def test_the_runner_plans_only_the_new_file_when_the_first_is_applied() -> None:
-    first, new = discover_migrations(MIGRATIONS)
+    first, new, _mappings = discover_migrations(MIGRATIONS)
     assert plan_migrations([first, new], {}) == [first, new]
     assert plan_migrations([first, new], {first.version: first.checksum}) == [new]
     both = {first.version: first.checksum, new.version: new.checksum}

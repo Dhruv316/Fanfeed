@@ -13,7 +13,8 @@ from fanfeed.domain.errors import MigrationError
 
 ROOT = Path(__file__).resolve().parents[2]
 MIGRATIONS_DIR = ROOT / "supabase" / "migrations"
-TABLES = ("leagues", "teams", "team_aliases", "matches")
+# The four core tables (A04) and `source_mappings` (A08a part 2).
+TABLES = ("leagues", "teams", "team_aliases", "matches", "source_mappings")
 Conn = psycopg.Connection[Any]
 
 
@@ -170,7 +171,7 @@ def test_row_level_security_is_on_for_every_table_and_there_are_no_policies(migr
     assert policies == 0
 
 
-def test_only_the_four_core_tables_exist_in_public(migrated: Conn) -> None:
+def test_only_the_known_tables_exist_in_public(migrated: Conn) -> None:
     rows = migrated.execute(
         "SELECT tablename FROM pg_tables WHERE schemaname = 'public' ORDER BY tablename"
     ).fetchall()
