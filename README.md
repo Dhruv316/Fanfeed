@@ -73,6 +73,34 @@ uv run python -m fanfeed.db.migrate        # second run: "Nothing to apply"
 Remove-Item Env:DATABASE_URL               # clear the secret from this session
 ```
 
+## Load fixtures (Windows Command Prompt, cmd)
+
+`python -m fanfeed.pipeline.load_fixtures` loads the fixtures of the two leagues into the database in
+`DATABASE_URL` (run it from the project folder, after the migrations). One run, one request per
+league. Options:
+
+- `--league KEY`: only this league; repeat it for several. Keys: `premier-league`, `la-liga`
+  (default: both).
+- `--dry-run`: fetch and plan only. It prints what would be inserted, updated or held and writes
+  nothing.
+- `--from-samples`: no network. It replays the saved real pages in `tests\fixtures\flashscore`, to
+  check the database behavior without a live fetch.
+
+The report shows, per league, the counts (inserted, updated, unchanged, mappings added, held), the
+held items, any error and the time, then the database summary. Exit code 0 means every requested
+league succeeded (held items are not a failure). The connection string is never printed.
+
+```
+set DATABASE_URL=postgresql://USER:PASSWORD@HOST:PORT/DBNAME
+uv run python -m fanfeed.pipeline.load_fixtures --dry-run
+uv run python -m fanfeed.pipeline.load_fixtures
+uv run python -m fanfeed.pipeline.load_fixtures --league la-liga --from-samples
+set DATABASE_URL=
+```
+
+Type the real connection string only in your own window, each `set` on its own line. In cmd a
+password with `&`, `%` or `^` in it must have those characters URL-encoded (`%26`, `%25`, `%5E`).
+
 ## Integration tests (need a real PostgreSQL, same major version as Supabase)
 
 Without `TEST_DATABASE_URL` the tests in `tests/integration/` are SKIPPED with a reason. The tests

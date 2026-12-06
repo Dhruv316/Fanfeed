@@ -486,3 +486,13 @@ async def load_fixtures(
         raise
     await _close_all(database, fixtures_source)
     return result
+
+
+if __name__ == "__main__":
+    # `python -m fanfeed.pipeline.load_fixtures` (A08b part 3). The command itself lives in
+    # `load_fixtures_command`; nothing runs when this module is imported.
+    import sys
+
+    from fanfeed.pipeline.load_fixtures_command import main
+
+    sys.exit(main())
