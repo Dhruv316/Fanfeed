@@ -54,7 +54,6 @@ from fanfeed.db.repositories import Connection, LeagueSummary
 from fanfeed.domain.enums import Source
 from fanfeed.domain.errors import FanFeedError
 from fanfeed.pipeline.load_fixtures import (
-    REAL_HOOKS,
     FixturesAccess,
     LeagueLoadReport,
     LeagueStatus,
@@ -325,7 +324,7 @@ class Wiring:
     database_factory: Callable[[Settings], OpenableDatabase] = Database
     live_access_factory: Callable[[Settings], FixturesAccess] = build_live_access
     samples_dir: Path = DEFAULT_SAMPLES_DIR
-    hooks: LoadHooks = REAL_HOOKS
+    hooks: LoadHooks = LoadHooks()
     timer: Callable[[], float] = time.monotonic
     now: Callable[[], datetime] = _utc_now
 

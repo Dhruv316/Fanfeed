@@ -383,12 +383,28 @@ def test_made_up_dry_run_after_a_real_run_plans_nothing() -> None:
 # ---- --from-samples ----------------------------------------------------------------------------
 
 
+LOCAL_HOSTS = ("127.0.0.1", "::1", "localhost")
+
+
 @pytest.fixture
 def no_network(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Refuse every connection except to this computer itself.
+
+    The loopback exception is needed on Windows: the event loop makes its internal socket pair by
+    connecting to 127.0.0.1. Nothing else may connect, and no host name may be looked up.
+    """
+    original_connect = socket.socket.connect
+
     def refuse(*args: Any, **kwargs: Any) -> None:
         raise AssertionError("the command reached the network")
 
-    monkeypatch.setattr(socket.socket, "connect", refuse)
+    def connect(self: socket.socket, address: Any) -> None:
+        host = address[0] if isinstance(address, tuple) else address
+        if host not in LOCAL_HOSTS:
+            refuse()
+        original_connect(self, address)
+
+    monkeypatch.setattr(socket.socket, "connect", connect)
     monkeypatch.setattr(socket, "getaddrinfo", refuse)
     monkeypatch.setattr(socket, "create_connection", refuse)
 

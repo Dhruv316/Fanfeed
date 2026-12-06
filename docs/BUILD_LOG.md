@@ -1902,6 +1902,10 @@ The same raw name or the same source team id for home and away (a parse error), 
 
 **Ruff.** Version used: none for the check (0.17.6 could not run). What ruff changed: nothing was changed by 0.17.6. Ruff 0.16.9 (informal) formatted the 3 touched or new files: it joined two signature lines in `load_fixtures.py`, and re-wrapped a few lines in the two new test files. **What was NOT verified:** see the list above (everything that needs the real toolchain or a database).
 
+**Fix after the owner's first check (mypy).** On the owner's machine ruff check and ruff format --check passed (0.17.6) and mypy reported `Cannot determine type of "REAL_HOOKS"` in `load_fixtures_command.py` (an import loop through the `__main__` block of `load_fixtures.py`). The command now builds `LoadHooks()` itself instead of importing `REAL_HOOKS`. Not re-run with the real mypy here.
+
+**Fix after the owner's second check (pytest).** 3 tests of `test_load_fixtures_command.py` failed on Windows (2820 passed, 77 skipped, 3 failed; ruff and mypy passed). Cause: the `no_network` test guard refused every `socket.connect`, but on Windows the selector event loop builds its internal socket pair by connecting to 127.0.0.1, so the loop could not even start (exit 1 instead of the expected code). The guard now allows connections to this computer only (127.0.0.1, ::1, localhost) and still refuses everything else and every name lookup. The command code is unchanged by this fix. Not re-run on Windows here.
+
 **Decisions and assumptions.**
 - The command lives in a new module and `load_fixtures.py` only got the `__main__` block (above).
 - The page of a league in `--from-samples` is chosen from `_notes.md` (URL per file name), not from a hard-coded file name, so a newer saved page is used automatically. Assumption: `_notes.md` keeps its `## <file name>` and `- URL: <url>` lines (the sample tool only appends to it).
@@ -1910,24 +1914,77 @@ The same raw name or the same source team id for home and away (a parse error), 
 - `redact` is applied to every printed line with the pieces of the URL; a password of 3 or more characters that also appears as an ordinary word in the report would be masked there (safer than leaking).
 - A missing `DATABASE_URL` is checked before anything else, also for `--from-samples` (the point of that option is to prove the database behavior).
 
+## Build 23, prompt A09-1: scheduler settings and pure watch-window planning, part 1 of 3 (build_23_1)
+
+**Built NOT RUN against the project's real toolchain.** This sandbox had NO internet: `uvx ruff@0.17.6 --version` was the first command and FAILED with a DNS error. So: **ruff 0.17.6 did NOT run. `ruff check`, `ruff check --fix`, `ruff format`, `ruff format --check`, mypy, pytest (the real run) and `python -m fanfeed.tools.samples check` are NOT run.** No other ruff version is claimed as the check (none was available). No project dependencies were installed (`pydantic`, `pytest`, `mypy` are missing; Python here is 3.12, the project needs 3.13). No PostgreSQL (not needed in this build). The `git status --short` output was NOT pasted with the prompt, so nothing is known about files other than the build files.
+
+**What did run (informal, NOT the check).** The pure planning module `src/fanfeed/scheduler/windows.py` and the whole of `tests/unit/test_watch_windows.py` ran on Python 3.12 with throw-away stand-ins (a tiny pytest shim and plain-dataclass stand-ins for `Match` and `SchedulerSettings`, kept in /tmp, NOT delivered): **56 cases passed, 0 failed.** That proves the window rules and their boundaries; it does not prove the pydantic settings, the typing, the formatting or the real-sample test. `tests/unit/test_scheduler_settings.py` and `tests/unit/test_watch_windows_real_samples.py` were only byte-compiled, never executed. No line in the new files is longer than 100 characters.
+
+**Files.** New: `src/fanfeed/config/scheduler.py`, `src/fanfeed/scheduler/windows.py`, `tests/unit/test_scheduler_settings.py`, `tests/unit/test_watch_windows.py`, `tests/unit/test_watch_windows_real_samples.py`. Changed: `docs/BUILD_LOG.md` only. No existing source file, test, sample, migration, Dockerfile, render.yaml or foundation document was changed. No runtime service code changed, so `/health` was not checked. This build runs no job, fetches nothing, reads no database, writes nothing.
+
+**Owner decisions recorded ([OWNER]).** Live data polled every 15 to 20 s per live match; player ratings about every 5 MINUTES (changed by the owner from the proposed 60 s); each match watched from about 10 minutes before kickoff to about 15 minutes after the final whistle; fixtures refreshed a few times a day; stale-data alert after 2 minutes without update, built in A20, so there is NO setting for it here.
+
+**Settings** (`SchedulerSettings`, variables `FANFEED_<FIELD>`, all times in seconds; a separate model, so `Settings` and its tests are untouched; `load_scheduler_settings(env)` raises the existing `SettingsError` with the variable name and the value):
+
+| Field | Default | Allowed | Origin |
+|---|---|---|---|
+| `live_poll_base_seconds` | 15 | 10 to 120 | [OWNER] |
+| `live_poll_jitter_seconds` | 5 (random extra of up to this per poll) | 0 to 60 | [OWNER] |
+| `ratings_poll_interval_seconds` | 300 | 60 to 3600 | [OWNER] |
+| `ratings_poll_jitter_fraction` | 0.10 (up to 10 %) | 0 to 0.5 | [OWNER] (the 10 % comes from the prompt) |
+| `window_lead_seconds` | 600 (10 min) | 0 to 3600 | [OWNER] |
+| `window_grace_seconds` | 900 (15 min) | 0 to 7200 | [OWNER] |
+| `fixtures_refresh_interval_seconds` | 28800 (8 hours) | 900 to 86400 | PROPOSAL |
+| `match_max_duration_seconds` (hard cap after kickoff) | 10800 (3 hours) | 7200 to 21600 | PROPOSAL |
+| `max_concurrent_jobs` | 2 | 1 to 10 | PROPOSAL (0.15 CPU host) |
+| `planning_lookahead_seconds` | 172800 (48 hours) | 3600 to 1209600 | prompt default, neither group |
+
+`OWNER_FIELDS` and `PROPOSAL_FIELDS` in the module name the two groups; a test checks them. The bounds are my choice (the prompt only asked for "sensible bounds, for example live interval not below 10 s"). NaN and infinity are refused. The lookahead is validated but not used in this part.
+
+**Window rules** (`plan_watch_windows(matches, settings, *, now)` returns one `WatchWindow` per match, same order; every boundary is INCLUSIVE, so a window is open from `opens_at` to `closes_at`, both moments included):
+- `not_started`: opens at kickoff - lead, closes at kickoff + cap. Before: closed, `not_started_waiting`. Inside: open, `not_started_open`. After the cap: closed, `stale_fixture`.
+- `live`, `half_time`: always open; `live_past_cap` (flag) when now is after kickoff + cap, else `live`. `closes_at` is the nominal kickoff + cap.
+- `finished`: open until `updated_at` + grace (`finished_in_grace`), then closed (`finished_closed`). `opens_at` is the earlier of kickoff - lead and `updated_at`, so a window is never inverted.
+- `postponed`, `cancelled`, `abandoned`: never open (`never_watched`), `opens_at` and `closes_at` are None.
+- any other value: closed, `unknown_status`, no exception, times None.
+- A naive `now` raises `ValueError("now must be timezone-aware")`; an aware `now` in another zone gives the same result. A test scans the module source for clock calls.
+
+**Assumption about `updated_at`.** For a finished match `matches.updated_at` (A04: "last content change") is taken as the moment it became finished. A later correction moves `updated_at` and extends the grace, which is wanted. A match whose content changed for another reason after the final whistle also extends it; that is accepted.
+
+**Statuses.** All seven needed statuses exist in the provisional A02 enum (`not_started`, `live`, `half_time`, `finished`, `postponed`, `cancelled`, `abandoned`); none is missing and none was invented. A real source status such as "interrupted" or "suspended" has no enum value yet (A10 decides the final set); until then it cannot be stored, and if it ever reaches the planner it is the unknown rule.
+
+**Tests.** `test_scheduler_settings.py` (defaults equal exactly the approved values, proposals marked, 27 invalid cases, no stale-alert setting), `test_watch_windows.py` (kickoff in 9, 10, 11 minutes; just after kickoff; the cap and one second either side; live before the lead time and past the cap; finished 14, 15, 16 minutes after `updated_at`; the three never-watched statuses; stale not_started; unknown status; midnight and new-year crossings; naive `now`; no clock; only `now`-dependent fields change; input not mutated; one window per match; 5000 matches under 2 s), `test_watch_windows_real_samples.py` (real Flashscore pages through the adapter and the A08a normalizer into in-memory matches; Everton v Liverpool, kickoff 2026-11-29 12:00 UTC, open 5 minutes before and exactly 10 minutes before, closed 12 minutes before; a second check that only matches near a moment are open; the four real `fixtures_*` files compared with pinned sha256; planning leaves them unchanged; each test skips with a reason when the sample is absent). No earlier test was changed, weakened or deleted. No database test.
+
+**Samples.** The sha256 of the four real files and `_notes.md` in `tests/fixtures/flashscore/` were taken from the input zip at the start and are unchanged (nothing in this build writes there).
+
+**Ruff.** Version used: none (0.17.6 could not run). What ruff changed: nothing was changed by 0.17.6. Lint and format may still change a few lines when the owner runs it (for example the order or wrapping of the new test files).
+
+**NOT verified.** Everything that needs the real toolchain: ruff check and format with 0.17.6, mypy strict (including `type: ignore[misc]` on the frozen assignment in the settings test, and `Match.model_construct` typing), the real pytest run of the three new files and of all earlier tests, pydantic behavior of the new settings (error texts, `"*"` validator, `"2.5"` refused for an integer field), the real-sample test, and the 5000-match speed on the owner's machine.
+
+**Decisions.**
+- Separate `SchedulerSettings` instead of new fields in `Settings`: keeps A01 to A06a behavior and tests unchanged.
+- Times as seconds in the settings (same unit everywhere); no stale-alert setting.
+- Inclusive boundaries (exactly lead, exactly cap, exactly grace are open). Easy to flip if you prefer exclusive.
+- Reasons are one enum (`WindowReason`) instead of several flags; `past_cap`, `stale_fixture`, `unknown_status` are derived properties.
+- The planner does not apply the planning lookahead and does not choose jobs; that is part 2.
+- Nothing in A02 to A08b was changed.
+
+**Open problems.** None blocking part 2.
+
+**Questions for part 2.** (1) Is the live poll the same single job for a match's score, events and minute, or separate jobs per feed? (2) Are ratings polled only while the match is live, or also during the grace time? (3) Should a `live_past_cap` match be polled at the normal rate or slower? (4) How should the 8-hour fixtures refresh be spread over a day (fixed clock times or "8 hours after the last success")? (5) Is the worst-case request number to be computed per source or for all sources together?
+
+**Fix after the owner's first check.** ruff 0.17.6 fixed 3 lint findings and reformatted 6 files on the owner's machine; mypy then reported one error: `test_watch_windows.py` passed a plain string as `status` to `Match.model_construct`. The test helper now uses `cast(MatchStatus, status)` (on purpose a wrong type, to model a future status value). Not re-run here (no toolchain).
+
 ## Owner steps for next build
-One step, in Command Prompt (cmd), in the project folder. Extract `build_22.zip` over the project folder, then run these lines one after the other (the `set` line on its own, with your real connection string typed only in your own window, never pasted into any chat; in cmd a password with `&`, `%` or `^` needs those characters URL-encoded as `%26`, `%25`, `%5E`):
+One step, in Command Prompt (cmd), in the project folder. Extract `build_23_1.zip` over the project folder, then run these lines one after the other:
 
 ```
 uv run ruff check . --fix && uv run ruff format .
 uv sync --locked && uv run ruff check . && uv run ruff format --check . && uv run mypy . && uv run pytest && uv run python -m fanfeed.tools.samples check
-git add -A && git commit -m "A08b part 3, load_fixtures command" && git push
-set DATABASE_URL=<the Supabase connection string>
-uv run python -m fanfeed.pipeline.load_fixtures --dry-run
-uv run python -m fanfeed.pipeline.load_fixtures
-uv run python -m fanfeed.pipeline.load_fixtures
-set DATABASE_URL=
 git status --short
+git add -A && git commit -m "A09 part 1, scheduler settings and watch windows" && git push
 ```
 
-- The first run after `set` is the plan (writes nothing; check the numbers: about 110 for premier-league and 120 for la-liga to insert). The second is the real load. The third is the same command again and must report zero inserted and zero updated for both leagues.
-- Paste back ONLY the printed output of those three runs (they do not contain the secret; if one ever shows it, tell me and change the password) and the output of `git status --short`.
-- If the live fetch fails or is blocked (a league shows `FAILED` with a `[source]` error), do NOT retry quickly. Repeat the same three commands with `--from-samples` added at the end of each, and paste what is printed.
-- If a league shows `[database] DatabaseTimeoutError`, paste it as it is: it is open risk 1 above and has a known fix.
-- If the dry-run fails with a database error about a missing table, run `uv run python -m fanfeed.db.migrate` once, then repeat from the dry-run.
-- This build was made WITHOUT being able to run ruff 0.17.6, mypy, pytest or PostgreSQL, so the first check line is the first real check. Expect that ruff may reformat some lines and that a test or a mypy line may fail. If one fails, paste only the failing lines.
+- Paste back the output of `git status --short` and, if a line fails, only the failing lines.
+- Nothing in this build touches Supabase. Do not run anything against it for this step.
+- This build was made WITHOUT being able to run ruff 0.17.6, mypy or the real pytest, so the first check line is the first real check of the new files.
