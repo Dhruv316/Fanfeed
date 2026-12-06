@@ -2014,16 +2014,65 @@ The same raw name or the same source team id for home and away (a parse error), 
 
 **Open problems.** Step 3 numbers; the ratings jitter wording above.
 
+## Build 23, prompt A09-3.1: read-only database read of matches for planning, part 3.1 of 3 (build_23_3_1)
+
+**Environment (first command, as required).** `uvx ruff@0.17.6 --version` FAILED (DNS error, no internet). So `ruff check`, `ruff check --fix`, `ruff format`, `ruff format --check`, the real `uv sync --locked`, the real mypy run, the real pytest run and `python -m fanfeed.tools.samples check` are **NOT run**, and no other ruff version is claimed as the check. `git status --short` was NOT pasted with the prompt, so nothing is known about files other than the build files; I touched no other file. No Docker. A local PostgreSQL 16 server WAS available and was used by hand through `psql` only (see "What ran"); the project's integration tests were NOT run (the `psycopg` driver is missing here, and nothing can be installed).
+
+**Files.** New: `src/fanfeed/db/planning_matches.py`, `tests/unit/test_planning_matches.py`, `tests/integration/test_planning_matches_integration.py`. Edited: `docs/BUILD_LOG.md` only. No migration, no write, no job execution, nothing fetched, nothing applied to Supabase. No planner, setting or repository function was changed. No runtime service code changed, so `/health` was not checked.
+
+**The function.** `list_matches_for_planning(conn, *, now, hard_cap, grace, lookahead, slack=DEFAULT_PLANNING_SLACK) -> tuple[PlanningMatch, ...]`; `PlanningMatch(match: Match, flashscore_match_id: str | None)` is a frozen dataclass around the A02 `Match`. Times are `timedelta`s (the caller builds them from `SchedulerSettings`: `match_max_duration_seconds`, `window_grace_seconds`, `planning_lookahead_seconds`). `planning_range(...)` is the pure helper that computes the two bounds (also unit tested).
+- **Range rule** (both bounds INCLUSIVE, UTC): `now - hard_cap - grace - slack <= kickoff <= now + lookahead`, PLUS every match whose status is `live` or `half_time`, whatever its kickoff. The status values come from `MatchStatus.LIVE` and `MatchStatus.HALF_TIME`, the source from `Source.FLASHSCORE`, the kind from `MappingKind.MATCH` (no string typed from memory). Any other status inside the range (finished, postponed, ...) is returned too: the planner decides what to do with it.
+- **Slack: PROPOSAL, 5 minutes** (`DEFAULT_PLANNING_SLACK`), a margin on the lower bound only. Not an owner decision.
+- **Flashscore source id:** a correlated sub-select inside the SAME statement (`source = flashscore`, `kind = match`, `match_id` = the match), so no second query. If a match has several Flashscore mappings (the table allows it) the smallest source id in byte order is taken, so the answer is always the same one. No mapping: `flashscore_match_id` is None.
+- **Order:** `ORDER BY m.kickoff, m.id COLLATE "C"` (total order, same on every database).
+- **Style (A04):** typed, async, one fixed SQL text (a module constant), named bound parameters only, errors through `translating_errors` (typed `DatabaseError`, no driver text, no chained cause). A naive `now` or a negative duration raises `ValueError` before any query. It sends exactly one SELECT: no write word, no lock, no transaction control.
+- **Unknown status in a row:** `MatchStatus(...)` raises `ValueError` (loud, not hidden). It cannot happen while the table keeps its status CHECK.
+
+**Query count: 1 query in total** (`PLANNING_QUERY_COUNT = 1`), for 0, 1 or 100 matches. Unit test: the fake connection records 1 call for 0, 1 and 100 rows. Integration test: counted at the cursor (a wrapper with only `cursor()`, so no other path to send SQL exists) on a real database: NOT measured yet (integration tests NOT run). The caller opens the connection; the function does not open a transaction of its own, so the one statement sees one consistent snapshot.
+
+**Tests.** Unit (`tests/unit/test_planning_matches.py`, 27 cases, all data labeled made up): the range (default slack, other slack, other time zone, negative durations, date overflow); naive `now` rejected with zero queries; one fixed SQL text for any value, named parameters equal to the placeholders, the two moments never written into the text; statuses, source and kind from the enum members; hostile made-up values in the answer never reach a query; no write word and no `;` in the SQL, no write-style call in the module; a match without a mapping has no source id; A02 `Match` with enum status and UTC times; live and half-time rows far outside the range are returned and the SQL has the OR; order kept and the ORDER BY text; query count 1 for 0, 1 and 100 rows; nothing cached; error redaction (query error, connection error, timeout); an unknown status is a loud error; pinned sha256 of the real samples and migrations. Integration (`tests/integration/test_planning_matches_integration.py`, 4 tests, skipped with the conftest reason unless TEST_DATABASE_URL is set; names contain `planning`): (1) the REAL samples of both leagues loaded with the real A08b `load_fixtures` through `ReplayFetcher` (no network), `now` = the middle real kickoff, result equals an independent Python filter over the loaded rows (by plain arithmetic, not the SQL), every row has its Flashscore id, the query count is measured, the read ran in a READ ONLY transaction (checked with `SHOW transaction_read_only`), a second read is equal, and row counts, `xmin` and `updated_at` of all matches and mappings are unchanged; (2) same plus a made-up live match 30 days before, a made-up half-time match 300 days after (no mapping, comes back with None), a made-up old finished and a made-up far not-started match (both stay out), cleaned up in `finally`; (3) only made-up matches at the exact bounds (start, start - 1 s, end, end + 1 s), status not limiting the range, live and half time far outside; (4) an empty database. The module hashes the samples and migrations before and after. Skips: tests (1) and (2) skip with a reason if a real page is absent; all four skip without TEST_DATABASE_URL.
+
+**What ran (informal, NOT the check).**
+- On a throw-away PostgreSQL 16 (local socket, database `fanfeed_test`, outside the project, stopped after the work): the three real migrations applied; the exact SQL text of the function (placeholders replaced by `psql` variables) ran on made-up rows: matches in range returned, a live match 6 days outside returned, a finished match outside excluded, a half-time match with no mapping returned with an empty source id, the smaller of two Flashscore source ids chosen, a Rubiscore mapping ignored, order by kickoff then id as expected. The snapshot and clean-up statements of the integration test also ran there and were accepted. This checks the SQL. It does NOT run the Python function, the driver, the wrapper or any integration test.
+- Python 3.13 with pydantic, pytest and mypy (no `psycopg`, `psycopg_pool`, `pytest-asyncio`): with throw-away stand-ins for `psycopg` and `psycopg_pool` and a tiny async runner (kept in the scratchpad, NOT delivered), the new unit file plus `test_repository_batches`, `test_due_jobs`, `test_watch_windows` and `test_scheduler_settings` ran: **172 passed, 0 failed, 0 skipped.** The earlier suite was not run as a whole. mypy `--strict` on the new source and the new unit test showed no error in them; its only errors were in `repositories.py`, caused by the missing `psycopg` types, and the integration test was not type-checked.
+- Lines over 100 characters in the new files: none. No unused imports found by a small script.
+
+**Samples and migrations.** sha256 of every file in `tests/fixtures/` and `supabase/` taken from the input zip at the start and compared again at the end: identical (see the report).
+
+**Ruff.** Version used: none (0.17.6 could not run). What ruff changed: nothing (not run). Expect `ruff check --fix` and `ruff format` to rewrap some lines of the three new files (the integration test most likely). The result of the owner's ruff run on build_23_2 is unknown here.
+
+**NOT verified.** Everything that needs the real toolchain: ruff 0.17.6 (lint, format), the real mypy strict run (above all the `Any` typed counting wrapper and its `cast(Connection, ...)`), the real pytest run of the new and of all earlier tests, and all four integration tests: that the async driver accepts the named parameters, the `timestamptz` bounds, `set_read_only`, the counting wrapper, and the real-sample load; the measured query count; the middle real kickoff giving a partial range (the test asserts `0 < expected < all`, taken from the data, not measured).
+
+**Decisions and assumptions.**
+- One query with a correlated sub-select instead of a join: a join would return a match twice if it ever had two Flashscore mappings.
+- Only the Flashscore id is returned (the task). The planner's Rubiscore ratings poll needs the Rubiscore id: that is a question for part 3.2.
+- The range uses `kickoff` only, not `updated_at`: a finished match whose kickoff is older than hard cap + grace + slack is out even if it was updated a minute ago. That matches the A09-1 window rules for the normal case; a match that finished very late after a long delay is the only exception. Say if you want `updated_at` in the range.
+- Both bounds inclusive, as the window planner's boundaries are.
+- `now`, durations and slack are arguments; nothing reads a clock or the settings inside the function.
+- No statement timeout, limit or paging: the range is a few days of fixtures (two leagues), and the function returns whatever the rule selects. Live and half-time rows are unbounded by design.
+
+**Open problems.** None blocking part 3.2, except the questions below.
+
+**Questions that block part 3.2.** (1) Which matches without a Flashscore id are flagged, and how (a table column, a warning line)? (2) Does the ratings poll need a Rubiscore match id from `source_mappings`, and if so should the read function return it too (no Rubiscore mappings exist yet)? (3) Should the plan command open the connection with `Database.connection()` (a transaction that commits) or a read-only connection like the integration test?
+
 ## Owner steps for next build
-One step, in Command Prompt (cmd), in the project folder. Extract `build_23_2.zip` over the project folder, then run these lines one after the other:
+One step, in Command Prompt (cmd), in the project folder. Extract `build_23_3_1.zip` over the project folder, then run these lines one after the other:
 
 ```
 uv run ruff check . --fix && uv run ruff format .
 uv sync --locked && uv run ruff check . && uv run ruff format --check . && uv run mypy . && uv run pytest && uv run python -m fanfeed.tools.samples check
 git status --short
-git add -A && git commit -m "A09 part 2, due-job planner" && git push
+git add -A && git commit -m "A09 part 3.1, planning read" && git push
+```
+
+Optional, on a TEST PostgreSQL only (never production; each `set` on its own line, paste only the printed summary, never the string):
+
+```
+set TEST_DATABASE_URL=<test PostgreSQL string>
+uv run pytest tests\integration -k "planning or scheduler" -v
+set TEST_DATABASE_URL=
 ```
 
 - Paste back the output of `git status --short` and, if a line fails, only the failing lines.
 - Nothing in this build touches Supabase. Do not run anything against it.
-- This build was made WITHOUT ruff 0.17.6, mypy or pytest, so the first check line is the first real check of the new files.
+- This build was made WITHOUT ruff 0.17.6, the project's mypy and pytest and without the integration tests, so the first check line is the first real check of the new files.
