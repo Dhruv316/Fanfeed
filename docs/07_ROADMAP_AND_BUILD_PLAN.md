@@ -5,7 +5,7 @@ The project has two parts, built one after the other:
 - **Part A: data source and pipeline.** Setup, first deployment, database, scrapers, matching, validation, scheduling, fallback.
 - **Part B: API infrastructure.** REST API, access rules, Realtime, load testing, app contract, hand-off.
 
-Part A is A01 to A20 plus the inserted steps A02a, A05a, A06a, A06b, A07a to A07c, A08a, A08b, A09a, A13a, A14a and A14b. Part B is B01 to B20 plus B06a. The count is a plan, not a cap. Inserted steps use letter suffixes and existing IDs never change.
+Part A is A01 to A20 plus the inserted steps A02a, A05a, A06a, A06b, A07a to A07c, A08a, A08b, A09a, A13a, A13b, A13c, A14a and A14b. Part B is B01 to B20 plus B06a. The count is a plan, not a cap. Inserted steps use letter suffixes and existing IDs never change.
 
 Why two parts and not "all parts growing together": the builder does one kind of work at a time, which keeps quality high. The owner decided this and it replaced the earlier vertical-slice idea.
 
@@ -18,7 +18,7 @@ Rules for the planned prompts:
 
 P0 is the owner saving real samples (06_SAMPLE_COLLECTION_GUIDE.md). It runs in parallel with A01 to A06. The helper tool built in A05 makes P0 small for the owner.
 
-## Part A: Data source and pipeline (A01 to A20 plus A02a, A05a, A06a, A06b, A07a, A07b, A07c, A08a, A08b, A09a, A13a, A14a, A14b)
+## Part A: Data source and pipeline (A01 to A20 plus A02a, A05a, A06a, A06b, A07a, A07b, A07c, A08a, A08b, A09a, A13a, A13b, A13c, A14a, A14b)
 | ID | Step | Needs | Done when |
 |---|---|---|---|
 | A01 | Project skeleton and tooling: pyproject, lockfile, ruff, mypy, pytest, folder structure, settings loader, logging | none | Install, lint, typecheck and tests pass, with real output |
@@ -43,9 +43,11 @@ P0 is the owner saving real samples (06_SAMPLE_COLLECTION_GUIDE.md). It runs in 
 | A10 | Flashscore live adapter: score, status, minute | A06, A06b, P0 (live samples in every state) | Offline tests pass for not started, live, half time, finished, postponed |
 | A11 | Live normalize and validate: status and score rules, flags, confirm by second poll, change detection | A10 | Edge-case tests pass (score down, status backwards, impossible minute, empty result) |
 | A12 | Live save pipeline: write-only-on-change, idempotent, wired to the scheduler. THIRD DEPLOYMENT | A09a, A11 | A real or replayed match updates the database correctly. Resource use recorded |
-| A13 | Flashscore match detail adapter: goals, assists, cards, substitutions (required; if the samples do not show them, the builder asks) | A06, A06b, P0 (match detail samples) | Offline tests pass on real samples |
-| A13a | Flashscore lineups adapter: starting 11 and bench per team, with shirt number and position if present | A06, A06b, P0 (lineup samples) | Offline tests pass on every saved lineup sample including the not-yet-published case |
-| A14 | Events pipeline: `match_events` (substitutions required), dedupe keys, voided goals and corrections | A12, A13 | Tests pass incl. a disallowed goal. Score and goal events stay consistent. Duplicates rejected |
+| A13 | Flashscore match detail part 1: sample study, request configuration, raw incident reader | A06, A06b, P0 (match detail samples) | Offline tests pass on the real samples: the raw incident entries equal an independent count and hand-checked incidents match the sample |
+| A13b | Flashscore match detail part 2: raw incidents to event records (goal, assist, card, substitution; minute with added time; team side; players) | A13 | Offline tests pass on the real samples with hand-checked events and the goal counts match the score |
+| A13c | Flashscore match detail part 3: parser hardening, contract kit, adapter, registry, smoke test | A13b | Error and truncation tests and the contract kit pass and the smoke test returns events |
+| A13a | Flashscore lineups adapter: starting 11 and bench per team, with shirt number and position if present | A06, A06b, A13, P0 (lineup samples) | Offline tests pass on every saved lineup sample including the not-yet-published case |
+| A14 | Events pipeline: `match_events` (substitutions required), dedupe keys, voided goals and corrections | A12, A13c | Tests pass incl. a disallowed goal. Score and goal events stay consistent. Duplicates rejected |
 | A14a | Lineups storage: migration for `match_lineups`, dedupe, handling lineup changes before kickoff | A13a, A14 | Real samples land in the database, repeat runs create no duplicates and a changed lineup updates correctly |
 | A14b | Lineup polling window in the scheduler, wired to the pipeline | A12, A14a | Tests pass for the window, no overlapping polls and a simulated restart |
 | A15 | Rubiscore adapter: player ratings | A06, A06b, P0 (Rubiscore samples, live and full time) | Offline tests pass on real samples |
@@ -87,7 +89,7 @@ Starts when A20 is done.
 |---|---|
 | A07, A08 | Flashscore fixtures list for both leagues |
 | A10, A11, A12 | Flashscore live data in every match state |
-| A13, A14 | Flashscore match detail, ideally with a correction |
+| A13, A14 | Flashscore match detail, ideally with a correction; also a finished match with a red card, an own goal and a missed penalty (their incident names are not in any sample) |
 | A13a, A14a | Flashscore lineup samples |
 | A15, A16 | Rubiscore match pages, live and full time |
 | A17, A18 | 365Scores fixtures and live data; 365Scores lineup samples if they exist |

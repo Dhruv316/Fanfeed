@@ -2406,12 +2406,142 @@ The owner ran the full check line on build 25 on Windows: ruff, `ruff format --c
 
 Not re-run here (no network): the full check. The three re-pinned tests were run in my stand-in harness and pass.
 
+## Build 25, prompt A13 step 2 of 2: raw incident reader, tests, roadmap and decision edits (build_25)
+
+**Environment of this build.** I could run Python code, but only Python 3.12.3 (the project needs 3.13). I could NOT run ruff, mypy or pytest: they are not installed and there was NO internet (`uv sync --locked` fails: `uv` cannot download Python 3.13 or any package, DNS error). So the full check line of rule 4 was NOT run, `ruff format --check` was NOT run, and the service start with `/health` was NOT run. What I did instead is listed under "Real output of checks".
+
+**What changed.**
+- New: `src/fanfeed/sources/flashscore/pq_answer.py` (the shared FORMAT helpers for the `dlie2` JSON answer: decode the body, find `data.findEventById.eventParticipants`, hand out the players with the participant that holds them, small typed getters). No incident code in it, so the lineups adapter (A13a) can reuse it.
+- New: `src/fanfeed/sources/flashscore/incidents_reader.py` (the incident-specific part: `RawIncidentEntry`, `RawIncidentEntries`, `read_raw_incident_entries(raw: RawResponse)`). Pure: no I/O, no network, no clock, no logging, no new dependency (only the standard `json`).
+- New: `tests/unit/test_flashscore_incidents_reader.py` (21 test functions, 43 test cases).
+- Edited docs (only these three): `docs/07_ROADMAP_AND_BUILD_PLAN.md`, `docs/08_DECISIONS_LOG.md`, `docs/BUILD_LOG.md`. Details below.
+- Not changed: any sample, `tests/unit/conftest.py`, `tests/contract_kit/runner.py`, `pyproject.toml` or any ruff setting, the lockfile, the step 1 configuration, any A02 to A09a behavior, any foundation doc except the two that were asked for, `CLAUDE.md`. No adapter, no registry entry, no mapping, no minute parsing.
+
+### Sample checksums (SHA-256) of `tests/fixtures/flashscore/`
+
+The 28 files (27 listed below and `.gitkeep`, the empty file `e3b0c442...b855`) were hashed from the input zip before any work and again at the end from the finished project folder. The two lists are identical: no sample differs. The 27 hashes are the ones listed in "A13 step 1" above (the same values); they are not copied again here. The built-in guard tests (`test_real_samples_unchanged.py` and the `match_detail_sample_guard`) are unchanged.
+
+### The raw fields and where each sits in the sample
+
+All of these are "observed in samples" unless marked. Path: `data.findEventById.eventParticipants[i].lineup.players[j].incidents[k]` in `lineups_finished_20261207-105333.json` (41 incidents) and `match_detail_live_20261129-164504.json` (1 incident). In the raw files the tick of a minute is written as the JSON escape `\u0027` (for example `"minute":"90+9\u0027"`); the decoded text `90+9'` is what the reader returns.
+
+| Field of `RawIncidentEntry` | Where it sits in the sample | Status |
+|---|---|---|
+| `position` | not in the sample: the index of the entry in source order (0, 1, 2...) | made by the reader |
+| `participant_id` | `eventParticipants[i].id` (event participant id, for example `Kl4IpL2n`) | observed in samples |
+| `participant_side` | `eventParticipants[i].type.side` (`HOME` or `AWAY`) | observed in samples |
+| `holder_id`, `holder_field_name`, `holder_list_name` | `players[j].id`, `.fieldName`, `.listName` of the player whose `incidents` list holds the entry | observed in samples |
+| `typename` | the wrapper `__typename` (`EventIncidentGoal`, `...Assistance`, `...SubstitutionIn`, `...SubstitutionOut`, `...YellowCard`): the kind | observed in samples |
+| `linked_incidents` | wrapper `linkedIncidents` (goal, assist, penalty goal; 21 of 41) | observed in samples |
+| `player_in_id` | wrapper `playerInId` (on a substitution OUT; 9 of 41) | observed in samples |
+| `player_out_id` | wrapper `playerOutId` (on a substitution IN; 9 of 41) | observed in samples |
+| `data_typename` | `incident.__typename` (`EventLineupIncidentData` in all 42) | observed in samples |
+| `id` | `incident.id` (8 letters and digits, unique in the file) | observed in samples |
+| `player_id` | `incident.playerId` | observed in samples |
+| `minute` | `incident.minute`, text with a tick (`6'`, `90+9'`); NOT parsed | observed in samples |
+| `reasons` | `incident.reasons`, a list of texts (`[]`, `["Penalty"]`, `["Tripping"]`, `["Injury"]`, `["Holding"]`) | observed in samples |
+| `is_hidden` | `incident.isHidden` (true only for assists); its meaning | observed; meaning UNVERIFIED |
+
+Wanted but NOT in the samples (so not built, listed as questions): a match-level incident list, an incident time in seconds, a side on the incident itself, a separate added-time number (the momentum answer has `addedTime`, the incident layout does not), a team id on the incident, and any incident kind for an own goal, a red card, a second yellow card or a missed penalty.
+
+**The "non-incident marker" rule is UNVERIFIED.** No sample has an item in an `incidents` list that is not an incident (0 skipped markers in both samples). The reader treats an item as an incident when it is an object with a text `__typename` and an object `incident`; anything else is counted as skipped. This is a structural guess, tested only with made-up data.
+
+### Hand-checked incidents and where each was read
+
+I read these from the real file (by walking its JSON with plain Python, not with the reader) and typed the values into the test. The test also builds the raw text of each incident from the expected values and finds it exactly once in the raw bytes (so the expected values are proven against the file, not against the reader). Position = place in source order.
+
+| Position | What | Read at (`eventParticipants[i].lineup.players[j].incidents[k]`) |
+|---|---|---|
+| 0 (FIRST) | goal, Pubill M. (HOME), 6', with linked assist | i=0, j=2, k=0 |
+| 10 | the assist of that goal, Lee Kang-In, 6', hidden | i=0, j=10 |
+| 4 | substitution OUT, Simeone G., 87', reason `Injury`, `playerInId` rNpy1dNg | i=0, j=5 |
+| 12 | substitution IN, Grimaldo A., 73', `playerOutId` 6JSlzy9n | i=0, j=13 |
+| 13 | penalty goal (reason `Penalty`), Grimaldo A., 81', links to an id that is not in the file | i=0, j=13 |
+| 21 | yellow card, Bartra M. (AWAY), 78', reason `Tripping` | i=1, j=2 |
+| 30 | goal in added time, Ezzalzouli A., `90+9'` | i=1, j=9 |
+| 36 | yellow card in added time, Ceballos D., `90+5'` | i=1, j=16 |
+| 40 (LAST) | goal, Parrott T., 86' | i=1, j=22 |
+| live 0 | yellow card, Calafiori R. (HOME), 12', reason `Holding` (the only incident of match B) | i=0, j=4 |
+
+The set has 10 incidents (9 finished, 1 live): both ends of the file, a goal with an assist, cards, substitutions, added time and the one penalty. There is NO own goal in any sample, so none is checked.
+
+### Memory and time of reading (measured here)
+
+Python 3.12.3 on a fast Linux machine, third-party libraries replaced by empty stand-ins in my scratch folder (the reader uses none of them). NOT measured on Python 3.13 or on the 512 MB host. `tracemalloc` peak of one read, the memory still held after it, the process peak RSS (including the interpreter) and the mean time of 200 reads:
+
+| Sample | Size | Result | tracemalloc peak | Held after | Process peak RSS | Time per read |
+|---|---|---|---|---|---|---|
+| `lineups_finished_20261207-105333.json` (the largest incident answer) | 68,182 B | 41 entries | 336 KiB | 22 KiB | 22.1 to 22.8 MiB | 0.70 ms |
+| `match_detail_live_20261129-164504.json` | 51,531 B | 1 entry | 252 KiB | 20 KiB | 22.1 to 22.5 MiB | 0.45 ms |
+| `match_detail_finished_20261207-105335-2.json` (the largest sample of all: player statistics, not an incident file; the reader decodes it, finds no `findEventById` and raises the changed-format error) | 1,117,020 B | changed-format error | 4,255 KiB | 18 KiB | 23.3 to 31.7 MiB | 5.62 ms |
+
+The reader decodes the body once with `json.loads` (no regex, no second copy of the body, no copy of the players: entries keep only the few texts they need, so the decoded answer is freed when the call returns). The traced peak is about 4 to 5 times the body size while decoding, then drops. A test (`test_real_sample_reading_stays_small`) keeps the peak under 10 MiB (about 30 times the measured value).
+
+### Real output of checks
+
+- `uv sync --locked`: FAILED here (no internet: `uv` could not download Python 3.13). NOT a project problem; the owner's run decides.
+- `uv run ruff check .`, `uv run ruff format --check .`, `uv run ruff format .`: NOT run (ruff is not installed and cannot be downloaded). Instead: every line of the three new files is at most 100 characters (checked with a script, counting characters); no unused import (checked with a small script); `python -m py_compile` passes on the three files; a crude script found three places that `ruff format` would have joined onto one line, and I joined them. This does NOT prove `ruff format --check` passes: the owner's run decides, and if it fails, `uv run ruff format .` fixes it.
+- `uv run mypy .`: NOT run (not installed). I wrote the new files for `strict` (every function typed, no `Any` in the source files, narrowing with `isinstance`). NOT proven.
+- `uv run pytest`: NOT run (pytest is not installed). I ran the new test file in a scratch runner OUTSIDE the project (a 40-line stand-in for `skip`, `raises`, `param` and `parametrize`, plus empty stand-ins for pydantic, structlog and the other libraries so that `fanfeed` can be imported): `43 passed, 0 failed, 0 skipped`. The earlier `test_flashscore_fixtures_reader.py` also ran there: `34 passed, 0 failed, 0 skipped`. The step 1 tests and `test_real_samples_unchanged.py` need pytest fixtures and the `match=` option that my stand-in does not have, so they were NOT run. This is not the real pytest: the owner's run decides (expected for the new file: 43 passed, 0 skipped when the samples are present).
+- Mutation check (scratch runner): stripping the minute text made 1 test fail, reversing the walk order made 5 fail, not counting markers made 1 fail, and returning the participant id as the side made 3 fail. After each, the original file was restored (byte-identical, checked with `diff`).
+- `uv run python -m fanfeed.tools.samples check`: NOT run (needs the project's environment).
+- Service start and `/health` 200: NOT run.
+- Samples: unchanged (checksums before and after identical, 28 of 28 files).
+
+### Docs edits
+
+- `docs/07_ROADMAP_AND_BUILD_PLAN.md`: the A13 row now reads "Flashscore match detail part 1: sample study, request configuration, raw incident reader" (its "Done when" now names the independent count and the hand-checked incidents). New rows after it: A13b ("raw incidents to event records ...", needs A13, done when offline tests pass on the real samples with hand-checked events and the goal counts match the score) and A13c ("parser hardening, contract kit, adapter, registry, smoke test", needs A13b, done when the error and truncation tests and the contract kit pass and the smoke test returns events). A13b and A13c were added to the Part A list of inserted steps (the intro line and the Part A heading). A14 now needs A13c. A13a (lineups adapter) now needs A13, because the step 1 study shows that the lineups sit in the same `dlie2` answer as the incidents. The "Sample needs" table row for A13 and A14 got one addition: a finished match with a red card, an own goal and a missed penalty is missing (the study found none).
+- `docs/08_DECISIONS_LOG.md`: new D39 (match events come from the `dlie2` answer; the version-bound hash is kept in one place, `INCIDENTS_QUERY_HASH`; a wrong-shaped answer must become a typed error, never a guess). D38 was the last number. A builder choice, not confirmed by the owner.
+- `docs/BUILD_LOG.md`: this section, the "A13 summary" below, and the new "Owner steps for next build".
+
+### What was NOT verified
+
+Everything marked NOT run above (ruff, ruff format, mypy, the real pytest, the samples `check` command, the service and `/health`). Python 3.13 behavior. Memory and time on the 512 MB host. How the site answers when the hash `dlie2` stops working (no sample). Incident names for own goals, red cards, second yellow cards, missed penalties and VAR corrections. The meaning of `isHidden`. That an `incidents` list never holds a non-incident item. Matches with extra time or a shoot-out. Anything live.
+
+### Decisions and assumptions (PROPOSALS, not owner decisions)
+
+- The reader returns incidents in file order (by participant, then by player, then by incident). The file has no time order; sorting by minute is A13b's work.
+- Each entry carries where it sits as raw values (`participant_id`, `participant_side`, `holder_*`). This is NOT team resolution: `HOME` stays the text `HOME`. A13b needs it, because the incident has no side of its own. The holder's names are kept because the domain's event models use player names: a goal needs the scorer (the holder of the goal) and the assist (the holder of the linked assist entry), and one substitution can be built from its `SubstitutionIn` entry (the player on) and its `SubstitutionOut` entry (the player off; they point to each other with `playerOutId` and `playerInId`), without a lookup of other players.
+- A key that is missing and a value of another type both give None for now (A13c will tell them apart). So a number where text is expected is not kept as a number; no sample has that.
+- The "overall structure not recognised" rule: not JSON (or too deeply nested), not an object, no `data.findEventById` object, no `eventParticipants` list. Nothing finer.
+- A participant without `lineup.players` (for example a lineup that is not published; UNVERIFIED) gives no entries and no error.
+- The shared helper module is named after the request kind (`pq_answer`) and holds no incident word.
+
+### Open problems and risks
+
+- **A wrong request can read as "zero incidents".** Three real answers of OTHER requests have an `eventParticipants` list but no lineups (`dsos2` team statistics, and the two `dmpe2` missing-players answers). The reader returns an empty result for them instead of an error. That is the "shape but no players" case that step 1 gave to a typed empty-result error in A13c; if the hash stops working and the site answers with another shape of this kind, A13b and the adapter must not take empty as "no incidents". A13c must decide this before the adapter exists.
+- The live delta answer (`dlieu`, `updateLineupEnriched`) has no `eventParticipants` list, so the reader raises the changed-format error for it. That matches the step 1 decision to read only the full snapshot; it is still an open question below.
+- Penalty goals have two different ids (lineup id and momentum id): A14 must pick ONE id source for dedupe (open since step 1).
+- Substitutions are two entries with different ids: A13b must build one event from the pair.
+- Assists are hidden entries that repeat the minute of the goal: A13b must attach each one to its goal through `linkedIncidents`.
+- Minutes with added time (`90+9'`) need a parser (A13b).
+
+## A13 summary
+
+**What A13 built (steps 1 and 2).** Step 1: the study of the 22 match detail and lineups samples (what each holds), the incident source finding, the request configuration `incidents_config.py` (URL builder, the single place of the hash `dlie2`, headers) and its 22 tests, plus the second sample guard in `conftest.py`. Step 2: the shared answer helpers `pq_answer.py`, the raw incident reader `incidents_reader.py`, its 43 test cases, and the roadmap (A13b, A13c, A14, A13a), D39 and this log.
+
+**What the samples showed (five lines).**
+1. The incidents sit in the `dlie2` answer (`lineups_finished_20261207-105333.json`, `match_detail_live_20261129-164504.json`), inside each player of each team: there is no match-level list, and the same answer holds the lineups.
+2. The finished match (Atletico Madrid v Betis) has 41 incidents: Goal 11, Assistance 10, SubstitutionIn 9, SubstitutionOut 9, YellowCard 2; the live match (Arsenal v Manchester City) has 1 (a yellow card at 12').
+3. The goal incidents (HOME 5, AWAY 6) match the score 5-6 shown in the page title of the sample.
+4. The event id equals the fixtures source match id (`tUkaf7Sj`, `Y1N6nuy1`); the tick of a minute is written as `\u0027` in the raw file.
+5. The incident has no side, no added-time field and no order; one penalty goal exists and its id differs from the momentum answer's id.
+
+**Everything still UNVERIFIED.** That the hash `dlie2` stays valid, and that the request works without the other headers or from a plain client. The incident names for own goals, red cards, second yellow cards, missed penalties and VAR or cancelled incidents. What `isHidden` means. Whether an `incidents` list can hold a non-incident item (the reader's marker rule is a guess). What the answer looks like when a lineup is not published. Extra time and shoot-outs. Everything from the NOT run list above (the real ruff, mypy, pytest and the service run).
+
+**Open questions for A13b.**
+1. Which id is the event's source id in the records: the lineup incident id (unique in the file, but different from the momentum id for the penalty goal) or another? (A14 dedupe depends on it.)
+2. Should A13b read only the full snapshot (`dlie2`), or also the live delta (`dlieu`, with `removedIncidents`)? Step 1 asked this and it is still open.
+3. Can the owner capture a finished match with a red card, an own goal and a missed penalty, so that their incident names are known before A13b maps them? Without it, A13b can only map goals, assists, yellow cards and substitutions, and must raise a typed error (never guess) for an incident name it does not know.
+4. For a substitution, should the event record take the minute from the `SubstitutionIn` or the `SubstitutionOut` entry? (In the finished sample all 9 pairs show the same minute and point to each other; checked in this build with a plain script.)
+5. How should A13b treat the `isHidden` flag (UNVERIFIED meaning): ignore it, or keep goals and cards only when it is false?
+
 ## Owner steps for next build
-One step, in Command Prompt (cmd), in the project folder. Extract `build_25.zip` over the project folder, then run these lines one after the other (the first line is the full check; the second pushes to GitHub):
+One step, in Command Prompt (cmd), in the project folder. Extract `build_25.zip` over the project folder (replace the files), then run these lines one after the other (the first line is the full check; the second pushes to GitHub, only if the first passed):
 
 ```
 uv sync --locked && uv run ruff check . && uv run ruff format --check . && uv run mypy . && uv run pytest && uv run python -m fanfeed.tools.samples check
-git add -A && git commit -m "A13 step 1, match detail sample study and incident request configuration" && git push
+git add -A && git commit -m "A13 step 2, raw incident reader, roadmap and decision log" && git push
 ```
 
-If any part of the first line fails, paste the failing lines back (not secrets).
+If only `ruff format --check` fails, run `uv run ruff format .`, then the first line again. If any other part fails, paste the failing lines back (not secrets).
