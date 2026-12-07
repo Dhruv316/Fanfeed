@@ -296,7 +296,7 @@ def test_duplicate_or_bad_state_is_refused() -> None:
 
 # Pinned sha256 of the real Flashscore samples (taken from the build_23_1b zip, A09-2).
 _PINNED = {
-    "_notes.md": "b26ce948309667610439f40e94be33f32904adc3f29f26ac7b632a94ff2a10db",
+    "_notes.md": "18e8744b8ddc1c952db7fa940523f3c09aaae2ffbf405b901726090751e9a992",
     "fixtures_na_20261129-091451.html": (
         "4bd8a9876c5075242f9b5beb28593f43acd0ad70502fe7bc953514ebbf895076"
     ),

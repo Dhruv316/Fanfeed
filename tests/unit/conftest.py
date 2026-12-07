@@ -52,6 +52,39 @@ def real_sample_guard() -> Iterator[dict[str, str]]:
         pytest.fail(message + ", ".join(names))
 
 
+def hash_match_detail_samples(folder: Path) -> dict[str, str]:
+    """File name -> SHA-256 of every `match_detail_*` and `lineups_*` file in `folder` (A13).
+
+    `fixtures_*` and `_notes.md` are guarded by `hash_real_samples`. A missing folder gives an
+    empty result. The files are only read.
+    """
+    if not folder.is_dir():
+        return {}
+    paths = [
+        path
+        for pattern in ("match_detail_*", "lineups_*")
+        for path in folder.glob(pattern)
+        if path.is_file()
+    ]
+    return {path.name: hashlib.sha256(path.read_bytes()).hexdigest() for path in sorted(paths)}
+
+
+@pytest.fixture(scope="session", autouse=True)
+def match_detail_sample_guard() -> Iterator[dict[str, str]]:
+    """Hash the real match detail and lineups samples before the session, check them after it.
+
+    Yields the hashes taken before. No test may change a real sample (A13).
+    """
+    before = hash_match_detail_samples(FLASHSCORE_SAMPLES)
+    yield before
+    after = hash_match_detail_samples(FLASHSCORE_SAMPLES)
+    if after != before:
+        every_name = before.keys() | after.keys()
+        names = sorted(name for name in every_name if before.get(name) != after.get(name))
+        message = "a test changed the real match detail samples in tests/fixtures/flashscore: "
+        pytest.fail(message + ", ".join(names))
+
+
 def hash_migrations(folder: Path) -> dict[str, str]:
     """File name -> SHA-256 of every file in the migrations folder (empty if it is missing)."""
     if not folder.is_dir():

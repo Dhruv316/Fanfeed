@@ -325,7 +325,7 @@ async def test_a_row_with_an_unknown_status_is_not_hidden_as_a_valid_match() -> 
 
 _PINNED = {
     "tests/fixtures/flashscore/_notes.md": (
-        "b26ce948309667610439f40e94be33f32904adc3f29f26ac7b632a94ff2a10db"
+        "18e8744b8ddc1c952db7fa940523f3c09aaae2ffbf405b901726090751e9a992"
     ),
     "tests/fixtures/flashscore/fixtures_na_20261129-091451.html": (
         "4bd8a9876c5075242f9b5beb28593f43acd0ad70502fe7bc953514ebbf895076"

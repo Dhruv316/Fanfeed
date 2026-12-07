@@ -2249,25 +2249,169 @@ Also PROPOSAL: the 5 minute slack of the planning read (`DEFAULT_PLANNING_SLACK`
 
 **Questions that block A10.** None blocking. For your decision: the A09 open items above, and what one live poll request returns (score, minute and events in one request or several).
 
+## Build 25, prompt A13 step 1 of 2: match detail sample study and incident request configuration (build_25)
+
+**Environment of this build.** I could run code. I could run ruff 0.16.9 (the lockfile pins 0.17.6, so the owner's run is the final word on formatting). I had NO internet: `uv sync --locked` failed with a DNS error, so the project's dependencies (selectolax, curl_cffi, structlog, tenacity, psycopg, fastapi, pytest-asyncio) were not installed, and the full `uv run mypy .`, the full `uv run pytest`, the samples `check` command and the service start with `/health` were NOT run. Details below.
+
+**What changed.**
+- New: `src/fanfeed/sources/flashscore/incidents_config.py` (typed immutable configuration, one pure URL builder, no I/O).
+- New: `tests/unit/test_flashscore_incidents_config.py` (22 offline tests).
+- Edited: `tests/unit/conftest.py` gained a second session guard, `match_detail_sample_guard`, that hashes every `match_detail_*` and `lineups_*` file before and after the session (the older guard for `fixtures_*` and `_notes.md` is unchanged and its tests are unchanged).
+- Samples: `fixtures_samples.zip` extracted over `tests/fixtures/` (22 new files in `tests/fixtures/flashscore/`, plus new files under `rubiscore/`, `scores365/` and `tool_tests/`, as the owner's zip holds them). Of the 6 pre-existing files in `tests/fixtures/flashscore/`, 5 are byte-identical. `_notes.md` is the one file that differs: the owner's new `_notes.md` is the old file plus appended entries (I checked that the old bytes are an exact prefix of the new bytes). It is the notes file, not a sample.
+- Formatting only (no behavior change), caused by build 24 having been made without ruff: `ruff check . --fix` fixed 6 findings (5 SIM300 comparison order, 1 unused import `fanfeed.scheduler.plan_command`) and `ruff format .` reformatted 16 older files (`scheduler/plan_command.py`, `scheduler/runner.py`, `tests/fakes/fixture_store.py` and 13 test files). `tests/contract_kit/runner.py` is byte-identical to the input (its `line()` is on one line).
+- Not changed: any pyproject.toml or ruff setting, any dependency, any migration, any foundation doc, `CLAUDE.md`, the sample tools, any A02 to A09a behavior.
+
+### Sample checksums (SHA-256) of `tests/fixtures/flashscore/`
+
+Before extracting (6 files):
+```
+e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855  tests/fixtures/flashscore/.gitkeep
+b26ce948309667610439f40e94be33f32904adc3f29f26ac7b632a94ff2a10db  tests/fixtures/flashscore/_notes.md
+4bd8a9876c5075242f9b5beb28593f43acd0ad70502fe7bc953514ebbf895076  tests/fixtures/flashscore/fixtures_na_20261129-091451.html
+08a2adca4a1faebd47f08cb76029eb7be02831deb4ff1e7e0fd944c921ceeaae  tests/fixtures/flashscore/fixtures_na_20261129-091452.json
+a5da13d2c685d1d9ad726adf247d0aa6de4f8b30239c0b33accd544ba446fc74  tests/fixtures/flashscore/fixtures_na_20261130-202219.html
+c1bd642677f91097a8cd5d9348066da479ef49ecb941ca3b22869e2850876ce0  tests/fixtures/flashscore/fixtures_na_20261130-202221.json
+```
+After extracting (28 files). Result: the 4 `fixtures_*` samples and `.gitkeep` are identical to before; `_notes.md` changed as explained above (append only); the 22 other files are new.
+```
+e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855  tests/fixtures/flashscore/.gitkeep
+18e8744b8ddc1c952db7fa940523f3c09aaae2ffbf405b901726090751e9a992  tests/fixtures/flashscore/_notes.md
+4bd8a9876c5075242f9b5beb28593f43acd0ad70502fe7bc953514ebbf895076  tests/fixtures/flashscore/fixtures_na_20261129-091451.html
+08a2adca4a1faebd47f08cb76029eb7be02831deb4ff1e7e0fd944c921ceeaae  tests/fixtures/flashscore/fixtures_na_20261129-091452.json
+a5da13d2c685d1d9ad726adf247d0aa6de4f8b30239c0b33accd544ba446fc74  tests/fixtures/flashscore/fixtures_na_20261130-202219.html
+c1bd642677f91097a8cd5d9348066da479ef49ecb941ca3b22869e2850876ce0  tests/fixtures/flashscore/fixtures_na_20261130-202221.json
+86d3ec99aa5f1a565ed304f8df638f813202d90e49f5037892824bc752c77850  tests/fixtures/flashscore/lineups_finished_20261207-105333.json
+f374656c534a7c1b4b37aee8a2973462e575d00fb2aac32ffac242e833123a2e  tests/fixtures/flashscore/match_detail_finished_20261207-105303.html
+4abcd0300816a136f109d98e6d15bd18312836e7579582a69c54d9689d1da41b  tests/fixtures/flashscore/match_detail_finished_20261207-105305.json
+d7152e96e932e2c0db47e1f51b8c77d3d9f662df26998cd3a7c190b7f1f16adb  tests/fixtures/flashscore/match_detail_finished_20261207-105306-2.json
+59611b3b070fe454c506f942b33e8e720344e15f7d3e32200c3c9755f349d8d7  tests/fixtures/flashscore/match_detail_finished_20261207-105306-3.json
+50e88c3e65d5dde508ab3e6cdf733ada3ec9dc910436abc43617d9a242fdfc61  tests/fixtures/flashscore/match_detail_finished_20261207-105306.json
+0ea6b588371de167c5793c527abf7cfaa1ae28eb607faea383c2d9c6d106d57e  tests/fixtures/flashscore/match_detail_finished_20261207-105333.json
+6404dc673b1373a73b7a02c13fe6b9d71ad5babacb78803975f5e604b2aa0a89  tests/fixtures/flashscore/match_detail_finished_20261207-105335-2.json
+13f24f148988aed5e55fc6e01c68b3db5a3e762d151e16ddb26b5e9ab3bb6af8  tests/fixtures/flashscore/match_detail_finished_20261207-105335.json
+394f50c6d93556d9cd5a5e726710813791f9f4d13daa9524eb030ee85b2a65ab  tests/fixtures/flashscore/match_detail_finished_20261207-105337-2.json
+3c6ae51af6dfbdb9f018802a822d840eeae648e08ba00e47b32450b5eae96341  tests/fixtures/flashscore/match_detail_finished_20261207-105337.json
+4abcd0300816a136f109d98e6d15bd18312836e7579582a69c54d9689d1da41b  tests/fixtures/flashscore/match_detail_finished_20261207-105339.json
+f59d787f8e2a9aac5abbdac81d0f5464aac4f54916a2048ad13d01ac50323e11  tests/fixtures/flashscore/match_detail_live_20261129-164504.json
+fd77c059a25ed3e78a76c41cf75c5fa288a8929ce43190d0428864d28e98e50c  tests/fixtures/flashscore/match_detail_live_20261129-164505-2.json
+a6997f65de373c2caf092ebf1ff6d807ae8c8434a41622ba9e8b6613b10ee3c8  tests/fixtures/flashscore/match_detail_live_20261129-164505-3.json
+144c34cdb08816cd88a253b635f069572b042c849859759b0cd139bb8156c437  tests/fixtures/flashscore/match_detail_live_20261129-164505.json
+3fb06197c853fa2cb4f255a6330fbf8d4c6970b6d31f1efa4c5fd3adbc3f21bf  tests/fixtures/flashscore/match_detail_live_20261129-164508.json
+f7b7ea49461d0e2bc513eccba55c1f7aac62c0c78b70f5db4d1b96dc5fa550c7  tests/fixtures/flashscore/match_detail_live_20261129-164509-2.json
+4a6e55b34535707bbafe394b060b5a8ab0d6046db954e79345a48ab0a082aa5f  tests/fixtures/flashscore/match_detail_live_20261129-164509.json
+7a631bd9d8cccb1950d0e9ea1ccd2b77e42f024871f86df35c6d908633c90778  tests/fixtures/flashscore/match_detail_live_20261129-164515.txt
+93a18b909ba21b0dc12d1e7c266df1b65cf3cae947fef1f390ab07bfb746e840  tests/fixtures/flashscore/match_detail_live_20261129-164521.txt
+7fb126af690c66d75983ac6161e6198ec9fa95f15e0ded9709f05423b6cd9147  tests/fixtures/flashscore/match_detail_live_20261129-164557.txt
+```
+The same hashes were computed again after ruff and the tests: identical to the "after" list (no test or tool changed a sample).
+
+### What the match detail samples show
+
+All entries are "observed in samples". File names were NOT changed; the labels below are the content-based corrections. "Request kind" is the URL pattern of `_notes.md` (host `26.ds.lsapp.eu`, path `/pq_graphql`, `_hash` value shown; event id written as `{id}`). Match A = Atletico Madrid v Betis (event `tUkaf7Sj`, finished, captured 2026-12-07). Match B = Arsenal v Manchester City (event `Y1N6nuy1`, captured 2026-11-29, about 15 minutes after kickoff; the owner's label "live").
+
+| File | Size (bytes) | Request kind | What it holds by content | Match | Useful for A13 |
+|---|---|---|---|---|---|
+| lineups_finished_20261207-105333.json | 68182 | `?_hash=dlie2&eventId={id}&projectId=26` | **Lineups of both teams AND the incidents of every player** (per-player `incidents` list, `usedSubstitutions`), formation, ratings. The label "lineups" is only half the truth: this is the incident source | A, finished | YES, the main one |
+| match_detail_finished_20261207-105306-3.json | 26379 | `?_hash=mmts&eventId={id}&providerId=7` | Match momentum chart: `matchEvents.entries` (11 goal events: type, playerId, teamId, minute) and a per-minute momentum curve. NO assists, cards or substitutions | A, finished | Cross-check only (goal ids, penalty type) |
+| match_detail_finished_20261207-105306-2.json | 16466 | `?_hash=mmte&eventId={id}&projectId=26` | Momentum legend: 5 event type names (yellow_red_card, red_card, goal, own_goal, penalty_goal), team ids, 46 player names. Not occurrences | A, finished | Hint only (type words) |
+| match_detail_finished_20261207-105303.html | 228380 | page `/match/football/atl-madrid-jaarqpLQ/betis-vJbTeCGP/?mid={id}` | Match page shell: `og:title` "Atlético Madrid - Betis 5-6", `participantsData` (team id and event participant id), page info with the event id. No incidents | A, finished | Score and id evidence only |
+| match_detail_finished_20261207-105306.json | 1964 | `?_hash=dsos2&eventId={id}&projectId=26` | Team statistics summary (xG, possession, shots, big chances, touches in box) | A, finished | No |
+| match_detail_finished_20261207-105333.json | 4861 | `?_hash=dmpe2&eventId={id}&projectId=26` | Missing players (injured or not selected) and 3 translation strings | A, finished | No (A13a at most) |
+| match_detail_finished_20261207-105335.json | 72741 | `?_hash=epmsse&eventId={id}&projectId=26` | Player statistics (teams, 46 players, stats groups) | A, finished | No |
+| match_detail_finished_20261207-105335-2.json | 1117020 | `?_hash=epmsd&eventId={id}&providerId=7` | Player statistics and ratings, full detail (the large file) | A, finished | No |
+| match_detail_finished_20261207-105337.json | 12845 | `?_hash=dtsse&eventId={id}&projectId=26` | Team statistics, stages and teams | A, finished | No |
+| match_detail_finished_20261207-105337-2.json | 38554 | `?_hash=dts&eventId={id}&providerId=101` | Team statistics, full | A, finished | No |
+| match_detail_finished_20261207-105305.json | 240 | `?_hash=dco&eventId={id}&projectId=26` | Detail page configuration flags (topScorers, showForm, ...) | A, finished | No |
+| match_detail_finished_20261207-105339.json | 240 | `?_hash=dco&eventId={id}&projectId=26` | Same configuration flags (the same request captured twice) | A, finished | No |
+| match_detail_live_20261129-164504.json | 51531 | `?_hash=dlie2&eventId={id}&projectId=26` | Same shape as the finished lineups file: lineups of both teams with per-player `incidents` (here 1 yellow card at 12'), `eventStage` 12 (first half) | B, in play | YES (the live layout of the same source) |
+| match_detail_live_20261129-164505-2.json | 3379 | `?_hash=dlieu&eventId={id}&projectId=26&providerId=7` | Lineup UPDATE (delta): per team `incidents` (3 yellow cards at 12', 13', 14'), `removedIncidents` (1), ratings, `usedSubstitutions`, `removedSubstitutions` | B, in play | Studied, live data: not for this build |
+| match_detail_live_20261129-164505-3.json | 337 | `?_hash=dmpeu&eventId={id}&providerId=7` | Missing players update (empty for both teams) | B, in play | No |
+| match_detail_live_20261129-164505.json | 3563 | `?_hash=dmpe2&eventId={id}&projectId=26` | Missing players and translation strings | B, in play | No |
+| match_detail_live_20261129-164508.json | 37320 | `?_hash=epmsspe&eventId={id}&projectId=26&playerId=ID32TGhp` | Statistics of ONE player | B, in play | No |
+| match_detail_live_20261129-164509.json | 23653 | `?_hash=epmsdp&eventId={id}&playerId=ID32TGhp&providerId=7` | Statistics detail of one player | B, in play | No |
+| match_detail_live_20261129-164509-2.json | 113986 | `?_hash=epmsu&eventId={id}&providerId=7` | Player statistics update (446 stat entries, ratings) | B, in play | No |
+| match_detail_live_20261129-164515.txt | 305 | `https://global.flashscore.ninja/26/x/feed/g_1_{id}` (headers x-fsign, x-signature) | A manifest of keys and hash-like values (CA, CD, CE, ... A1); no match data | B, in play | No (and its signature headers are NOT used) |
+| match_detail_live_20261129-164521.txt | 540 | `https://global.flashscore.ninja/26/x/feed/df_lcpo_1_{id}` | Live COMMENTARY text (minute, clock, free text; one entry marks a yellow card) | B, in play | No (live) |
+| match_detail_live_20261129-164557.txt | 606 | `https://global.flashscore.ninja/26/x/feed/df_lcpo_1_{id}` | Live COMMENTARY text, a later poll | B, in play | No (live) |
+
+Polling files: none exist for Flashscore. `fixtures_*` files are left out as asked. There is NO odds, head to head, or unrelated sample in the match detail set.
+
+### The incident source (evidence)
+
+**Which sample.** Request `?_hash=dlie2&eventId={id}&projectId=26` (files `lineups_finished_20261207-105333.json` and `match_detail_live_20261129-164504.json`). The same request also holds the lineups, so A13a reads the same answer.
+
+**Layout** (finished match A). `data.findEventById.eventParticipants` is a list of 2. Each has `type.side` (`HOME` or `AWAY`), its own `id` (the event participant id, for example `Kl4IpL2n`), `name`, and `lineup` with `players` (23 each: starters first, then substitutes; `groups` names them `STARTERS` and `SUBSTITUTES`), `usedSubstitutions` and `formation`. Every player has an `incidents` list (empty for most). There is NO single match-level incident list in this answer: the incidents of a match are the union of the players' lists, and the incidents of one team are in that team's players.
+
+**One incident:** `{"__typename": "EventIncidentGoal", "incident": {"__typename": "EventLineupIncidentData", "id": "tlsZW4uT", "playerId": "8EZ7QILP", "minute": "6'", "reasons": [], "isHidden": false}, "linkedIncidents": ["tlsZW4uT", "A1hxtrIq"]}`. The kind is the `__typename` of the wrapper.
+
+- **Team side:** by position: the incident sits inside a player of the participant whose `type.side` is HOME or AWAY. The incident itself has no side. (The momentum sample uses `teamId`, the team's own id: `jaarqpLQ` home, `vJbTeCGP` away. The event participant id `Kl4IpL2n` and the team id `jaarqpLQ` are two different ids of the same team; the page HTML `participantsData` holds both: `"id":"jaarqpLQ","eventParticipantId":"Kl4IpL2n"`.)
+- **Minute:** text in `incident.minute`, with the tick: `"6'"`, `"56'"`, and added time as `"90+9'"` and `"90+5'"`. No separate added-time field in this layout (the momentum sample has `elapsedMinute`, `displayTime` and `addedTime`: for the 90+9 goal `elapsedMinute` 98, `displayTime` `90+9'`, `addedTime` 9). Not parsed here (A13b).
+- **Players:** each player has `id` (equal to `participantId`), `fieldName` and `listName` (for example `Pubill M.`), `number`. `incident.playerId` equals the id of the player that holds the incident (checked for all 41 incidents: 0 mismatches). Names and ids are both present.
+- **Assist:** a separate `EventIncidentAssistance` incident in the assisting player's list, with its own id, `isHidden: true` (all 10 assists are hidden; goals are not) and `linkedIncidents: [goalId, assistId]`, the same list as its goal. All 10 regular goals have a linked assist in the file. The penalty goal has none.
+- **Penalty scored:** an `EventIncidentGoal` with `reasons: ["Penalty"]` (81', one in the file). Its `linkedIncidents` is `["GMBAM2sS", "nw07KFBs"]`: `nw07KFBs` is its own id here and `GMBAM2sS` is NOT an incident in this file; it is the id the momentum sample gives to the same goal (type `penalty_goal`). So for the 10 regular goals the lineup incident id equals the momentum event id, but for the penalty the two ids differ. Important for A14 dedupe.
+- **Own goals, penalties missed, red cards, second yellow cards, cancelled or VAR incidents:** NONE occur in any sample. The momentum legend names `red_card`, `yellow_red_card`, `own_goal`, `penalty_goal` as type words, but that is a legend, not an occurrence, and the `__typename` words of those incidents in this layout are UNVERIFIED. Live sample B shows one removal: a `removedIncidents` entry (id `A1nhZTkT`, 14') for a yellow card that the same update lists in `incidents` again with another `playerId` (the removed copy has `PltB92yKu`, the new one `lAbHYaQM`): a card re-assigned to another player. That is the only correction-like data in the samples.
+- **Card kinds seen:** yellow card only (2 in match A, 3 in the live update of match B). `reasons` holds a text such as `Tripping`, `Holding`, `Roughing` or is empty.
+- **Substitutions:** two incidents per change: `EventIncidentSubstitutionIn` (in the incoming player's list, `playerOutId` = the outgoing player) and `EventIncidentSubstitutionOut` (in the outgoing player's list, `playerInId` = the incoming player). They have different ids. `usedSubstitutions` of each team repeats each change once with `id` equal to the id of the `SubstitutionIn` incident, `playerId` (in), `playerOutId`, `minute`. I checked that all 9 agree with the incidents. The reason `Injury` appears on one SubstitutionOut.
+- **Order:** no global order. Inside a player's list there is usually one incident. Players are ordered starters then substitutes, not by time. A reader must sort by minute (the text needs added-time handling) and the incident ids are random text, so they give no order. Within one minute a goal and its assist have the same minute.
+- **Own id:** YES. Every incident has `incident.id` (8 letters and digits), unique in the file (41 unique ids of 41). Goal ids are shared with the momentum sample (10 of 11, see the penalty above).
+- **Hidden flag:** `isHidden` is true only for assists. Its meaning is UNVERIFIED (it looks like "not shown as its own line in the page").
+
+**Incident kinds in match A, with counts.** Counted two ways on `lineups_finished_20261207-105333.json`: (1) a walk over `eventParticipants[].lineup.players[].incidents[]` with `collections.Counter` on the wrapper `__typename`; (2) `grep -o '"EventIncident[A-Za-z]*"'` over all JSON samples (match A and match B together), which gives Goal 11, Assistance 10, SubstitutionIn 9, SubstitutionOut 9, YellowCard 6; the 4 extra yellow-card words are match B (1 in the 164504 snapshot, and 3 in the 164505-2 update, which repeats the 12' card). So for match A both ways agree: Goal 11 (HOME 5, AWAY 6, one with reason Penalty), Assistance 10 (HOME 4, AWAY 6), SubstitutionIn 9 (HOME 5, AWAY 4), SubstitutionOut 9 (HOME 5, AWAY 4), YellowCard 2 (both AWAY). Total 41. Red card, second yellow, own goal, missed penalty: 0 (no such word in any sample).
+
+**Cross-check with the score.** The score shown in the sample itself is the `og:title` of the match page: "Atlético Madrid - Betis 5-6". Goal incidents: HOME 5, AWAY 6. They MATCH. The external hint (ended 5 to 6) matches too. The momentum sample has 11 goal events (10 `goal`, 1 `penalty_goal`) with 5 for `jaarqpLQ` (home) and 6 for `vJbTeCGP` (away): also matches. No mismatch found.
+
+**The live sample (match B).** It holds incidents in the SAME layout (`dlie2`, per-player `incidents`, here 1 yellow card at 12') and a delta request (`dlieu`, `updateLineupEnriched`) with `incidents`, `removedIncidents`, `usedSubstitutions` and `removedSubstitutions` per team. The text feed samples (`df_lcpo`) are commentary only and are not an incident source (the yellow card shows as a free text line with a `y-card` tag). The snapshot (16:45:04) shows 1 yellow card while the update captured one second later shows 3: the snapshot lags or the update is fresher; not explained by the samples. Nothing was built for live data.
+
+**Does the event id equal the fixtures source match id?** YES, shown from the samples: in `fixtures_na_20261130-202219.html` (La Liga fixtures page) the entry `~AA÷tUkaf7Sj¬...¬AE÷Atl. Madrid¬...¬AF÷Betis¬` has match id `tUkaf7Sj` (the A07 `AA` field, which A07a maps to the source match id), and `eventId=tUkaf7Sj` is in every match A URL of `_notes.md`; in `fixtures_na_20261129-091451.html` (EPL) the entry for Arsenal v Manchester City has `AA÷Y1N6nuy1` and the match B URLs have `eventId=Y1N6nuy1`. A test does this comparison with a plain text scan, without the A07 reader.
+
+**Size and time of reading.** The largest sample (`match_detail_finished_20261207-105335-2.json`, 1117020 bytes, player statistics, not an incident file) parses with `json.loads` in 0.007 s with a process peak of 18 MB (including the interpreter). The incident file is 68182 bytes. Measured here on a fast machine; NOT measured on the 512 MB host.
+
+### Request configuration
+
+- URL pattern: `https://26.ds.lsapp.eu/pq_graphql?_hash=dlie2&eventId={event_id}&projectId=26` (observed in samples, both URLs). Built by `build_incidents_url(event_id)`; an empty id, an id with spaces or with anything but ASCII letters and digits raises `InvalidEventIdError`.
+- Headers (after A06 cleaning, only values equal in both sample entries): `accept: */*`, `cache-control: no-cache`, `origin: https://www.flashscore.in`, `pragma: no-cache`, `priority: u=1, i`, `referer: https://www.flashscore.in/`. Left out: `accept-language` (differs between the two samples), `if-none-match` (not on these requests). No cookie, set-cookie or authorization is in the notes for these requests. The `x-fsign` and `x-signature` headers exist only for the other host (the text feed); they look like token values, were NOT copied, and are listed as a question below.
+- **This IS a persisted-query endpoint** (`_hash` selects a stored query; the hash `dlie2` is the same in both captures 8 days apart, but that proves little). The hash lives in ONE named place: `INCIDENTS_QUERY_HASH` in `incidents_config.py`. Its stability is UNVERIFIED. **What the adapter will do when the value stops working:** the next steps will turn any answer that is not the expected shape (for example an error object, a missing `findEventById`, or no `eventParticipants`) into the typed `SourceFormatError` (changed format), and an answer that has the shape but no players into a typed empty-result error, never a guess and never silently zero incidents. The fix is then changing that one value to the new hash from a fresh browser capture, plus a new sample. This reader is step 2; nothing of it exists yet.
+
+### A13 step 1: sample study and request configuration (summary)
+
+**Real output of the checks.**
+- `uv sync --locked`: FAILED (no network: DNS lookup of the package index failed). Not a project problem.
+- `uv run ruff check .`: NOT run through uv; with the installed `ruff 0.16.9`: `All checks passed!` (after the 6 fixes listed above). `ruff format --check .`: `269 files already formatted` (ruff 0.16.9; the lockfile pins 0.17.6: NOT confirmed with that version).
+- `uv run mypy .`: NOT run (dependencies missing). With the installed mypy, `--strict --follow-imports=silent --ignore-missing-imports` on the two new files only: `Success: no issues found in 2 source files`. This is NOT the project's mypy run.
+- `uv run pytest`: NOT run. In a stand-in harness (the missing libraries replaced by empty stand-in modules, only in my scratch folder, NOT in the project) the new test file and `test_real_samples_unchanged.py` gave `26 passed, 0 skipped`. The rest of the unit suite gave `524 failed, 2576 passed, 21 skipped` in that harness; the failures come from the stand-in modules (code that really parses with selectolax or uses structlog), not from the code, but this is NOT proven: the owner's real run decides. A mutation check (changing the hash to `dlieX`) made the 2 URL tests fail, as intended.
+- `uv run python -m fanfeed.tools.samples check`: NOT run. Service start and `/health` 200: NOT run (fastapi not installed).
+- Samples: unchanged by this build's tests and tools (hashes above).
+
+**What was NOT verified.** Everything marked NOT run. That the request works without the other headers or without `accept-language`. That the hash `dlie2` stays valid. That a plain request (not from the browser page) is answered. What the incidents look like for red cards, second yellow cards, own goals, missed penalties and VAR corrections (not in the samples). What `isHidden` means. Whether the incident answer is complete for matches with extra time or a shoot-out. Anything on the live site.
+
+**Decisions and assumptions (PROPOSALS, not owner decisions).**
+- The incident source is the `dlie2` answer, read per player (there is no match-level list). The momentum answer (`mmts`) is not used as a source (goals and red cards only); it is a cross-check.
+- The event id check accepts ASCII letters and digits only, any length (the length of 8 is only observed).
+- The configuration is named for incidents but the same request serves lineups, so A13a can reuse it.
+- A second sample guard (`match_detail_*` and `lineups_*`) was added instead of changing the older guard, so no earlier test changed.
+- `_notes.md` of the owner's zip replaced the old one because it is the old file plus appended entries.
+
+**Open problems and risks.**
+- Penalty goals have two different ids (lineup incident id vs momentum id) and the lineup incident links to an id that is not in the file: A14 must pick ONE id source for dedupe.
+- Substitutions come as two incidents each (in and out) with different ids: A13b must map one substitution event from one of them (the `usedSubstitutions` entry is a third copy).
+- Assists are hidden incidents linked to goals and carry the minute of the goal: A13b must attach them to the goal.
+- Corrections exist (`removedIncidents`, a card moved to another player) only in the live delta request, which is outside A13.
+- Time text such as `90+9'` needs a parser (A13b).
+
+**Questions that block step 2 (the raw incident reader).** None blocking. For your decision: (1) one live-delta request (`dlieu`) exists with removed incidents; should the A13 reader also accept that shape later, or only the full snapshot (`dlie2`)? (2) Is the `x-fsign` header of the text feed needed anywhere? It is not used by this request and I did not copy it. (3) Can you capture a finished match with a red card, an own goal and a missed penalty, so their incident names are known before A13b?
+
+### Fix after the owner's check run of build 25 (build_25 re-issued)
+
+The owner ran the full check line on build 25 on Windows: ruff, `ruff format --check` (280 files) and mypy (251 files) passed; pytest gave `3 failed, 3116 passed, 88 skipped`. The 3 failures were all the same cause, not a code bug: three older tests pin the SHA-256 of `_notes.md` as it was before this build (`b26ce948...`), and the owner's new `_notes.md` (the old file with entries appended; the old bytes are an exact prefix) hashes to `18e8744b8ddc1c952db7fa940523f3c09aaae2ffbf405b901726090751e9a992`. Fix: the pinned `_notes.md` value in `tests/unit/test_due_jobs.py`, `tests/unit/test_matching_team_seed_sql.py` and `tests/unit/test_planning_matches.py` was changed to the new hash (one comment line added). Every other pinned hash is unchanged, and no test was weakened or deleted. My earlier remark that the harness failures "come from stand-in modules" was only partly right: these 3 were real. The earlier A13 note "the 5 other files are byte-identical" still holds.
+
+Not re-run here (no network): the full check. The three re-pinned tests were run in my stand-in harness and pass.
+
 ## Owner steps for next build
-One step, in Command Prompt (cmd), in the project folder. Extract `build_24.zip` over the project folder, then run these lines one after the other (this build was made WITHOUT ruff, so the first line lets ruff fix and format the new files; the second line is the full check):
+One step, in Command Prompt (cmd), in the project folder. Extract `build_25.zip` over the project folder, then run these lines one after the other (the first line is the full check; the second pushes to GitHub):
 
 ```
-uv run ruff check . --fix && uv run ruff format .
 uv sync --locked && uv run ruff check . && uv run ruff format --check . && uv run mypy . && uv run pytest && uv run python -m fanfeed.tools.samples check
-git add -A && git commit -m "A09a, scheduler runner" && git push
+git add -A && git commit -m "A13 step 1, match detail sample study and incident request configuration" && git push
 ```
 
-Then, with the secret typed only in your own window and never pasted into any chat, each `set` on its own line:
-
-```
-set DATABASE_URL=<the Supabase connection string>
-uv run python -m fanfeed.scheduler run --once
-uv run python -m fanfeed.scheduler run --once
-uv run python -m fanfeed.scheduler run --duration-min 3
-set DATABASE_URL=
-```
-
-- The second `--once` must report `inserted: 0, updated: 0` in its "last result" line.
-- Paste back only the printed output of those three runs (they do not contain the secret). Also paste the failing lines of the check, if any.
-- If the live fetch fails or is blocked, do NOT retry fast: repeat the three commands with `--from-samples` added and paste what is printed.
+If any part of the first line fails, paste the failing lines back (not secrets).

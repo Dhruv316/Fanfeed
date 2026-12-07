@@ -47,7 +47,8 @@ MAPPINGS_NAME = "20261205150000_create_source_mappings.sql"
 FIRST_SHA256 = "469f78ba9b007b9b7f425ecf2d4ebad54c75d97cf7629f69f1bfa9999f136919"
 # SHA-256 of the real Flashscore samples as they were before this build.
 SAMPLE_SHA256 = {
-    "_notes.md": "b26ce948309667610439f40e94be33f32904adc3f29f26ac7b632a94ff2a10db",
+    # Re-pinned in A13: the owner appended entries to _notes.md (old bytes are an exact prefix).
+    "_notes.md": "18e8744b8ddc1c952db7fa940523f3c09aaae2ffbf405b901726090751e9a992",
     "fixtures_na_20261129-091451.html": (
         "4bd8a9876c5075242f9b5beb28593f43acd0ad70502fe7bc953514ebbf895076"
     ),
