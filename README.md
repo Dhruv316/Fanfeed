@@ -101,6 +101,35 @@ set DATABASE_URL=
 Type the real connection string only in your own window, each `set` on its own line. In cmd a
 password with `&`, `%` or `^` in it must have those characters URL-encoded (`%26`, `%25`, `%5E`).
 
+## Run the scheduler (Windows Command Prompt, cmd)
+
+`python -m fanfeed.scheduler run` starts the scheduler runner by hand (A09a). It is NOT part of
+the Render service yet (that comes in A12). The only job that exists today is the fixtures
+refresh (both leagues). Run it from the project folder, after the migrations. Options:
+
+- no option: loop until you press Ctrl+C, then a clean shutdown.
+- `--once`: start, run every job that is due once, wait for it, stop. Exit code 0 when no job
+  failed, 1 when a job failed.
+- `--duration-min N`: loop for N minutes (0.1 to 10080), then stop cleanly and print the summary.
+- `--from-samples`: no network. The fixtures refresh replays the saved real pages in
+  `tests\fixtures\flashscore`.
+
+`--once` and `--duration-min` cannot be used together. A live fetch makes at most one request per
+league per refresh. If it fails or is blocked, do not retry fast: wait, or add `--from-samples`.
+The connection string is never printed. `python -m fanfeed.scheduler plan` still works as before.
+
+```
+set DATABASE_URL=postgresql://USER:PASSWORD@HOST:PORT/DBNAME
+uv run python -m fanfeed.scheduler run --once
+uv run python -m fanfeed.scheduler run --duration-min 3
+uv run python -m fanfeed.scheduler run --once --from-samples
+set DATABASE_URL=
+```
+
+Settings (all proposals, each `FANFEED_<NAME>`): `TICK_INTERVAL_SECONDS` 2,
+`MATCH_LIST_REFRESH_SECONDS` 60, `JOB_TIMEOUT_SECONDS` 60, `SHUTDOWN_GRACE_SECONDS` 10,
+`DB_RETRY_BASE_SECONDS` 5, `DB_RETRY_CAP_SECONDS` 60, `SUMMARY_LOG_INTERVAL_SECONDS` 300.
+
 ## Integration tests (need a real PostgreSQL, same major version as Supabase)
 
 Without `TEST_DATABASE_URL` the tests in `tests/integration/` are SKIPPED with a reason. The tests

@@ -28,9 +28,11 @@ THE RULES
   output. Keys are processed in sorted order and one draw is made per new key and one per fired
   jitter job. The fixtures refresh draws nothing.
 - Output order: sorted by due time, then by job key (kind, match id, source).
+- Enabled kinds (A09a): the optional `enabled_kinds` parameter limits the plan to the kinds that
+  have a handler. Without it (the default) every kind is planned, as in A09.
 """
 
-from collections.abc import Iterable
+from collections.abc import Collection, Iterable
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from enum import StrEnum
@@ -146,15 +148,23 @@ def _draw(rng: RandomSource) -> float:
     return value
 
 
-def _desired_keys(windows: Iterable["WatchWindow"]) -> set[JobKey]:
-    keys: set[JobKey] = {
-        JobKey.of(JobKind.FIXTURES_REFRESH, None, JOB_SOURCE[JobKind.FIXTURES_REFRESH])
-    }
+def _desired_keys(
+    windows: Iterable["WatchWindow"], enabled_kinds: frozenset[JobKind] | None
+) -> set[JobKey]:
+    """The keys that should exist. A kind that is not enabled gets no key (None: all enabled)."""
+
+    def wanted(kind: JobKind) -> bool:
+        return enabled_kinds is None or kind in enabled_kinds
+
+    keys: set[JobKey] = set()
+    if wanted(JobKind.FIXTURES_REFRESH):
+        keys.add(JobKey.of(JobKind.FIXTURES_REFRESH, None, JOB_SOURCE[JobKind.FIXTURES_REFRESH]))
     for window in windows:
         if not window.is_open:
             continue
         for kind in (JobKind.LIVE_POLL, JobKind.RATINGS_POLL):
-            keys.add(JobKey.of(kind, window.match_id, JOB_SOURCE[kind]))
+            if wanted(kind):
+                keys.add(JobKey.of(kind, window.match_id, JOB_SOURCE[kind]))
     return keys
 
 
@@ -182,13 +192,19 @@ def plan_due_jobs(
     settings: "SchedulerSettings",
     state: ScheduleState,
     rng: RandomSource,
+    enabled_kinds: Collection[JobKind] | None = None,
 ) -> DuePlan:
     """The jobs due at `now` and the updated state. See the module text for the rules.
+
+    `enabled_kinds` (added in A09a) limits the plan to the kinds that have a handler: a kind
+    that is not in it gets no key, so it is never due and uses up no schedule and no random
+    draw. The default None means every kind, which is the A09 behavior.
 
     Raises `ValueError` if `now` is not timezone-aware. Nothing is executed or read.
     """
     _require_aware(now)
-    desired = _desired_keys(windows)
+    enabled = None if enabled_kinds is None else frozenset(enabled_kinds)
+    desired = _desired_keys(windows, enabled)
     known = {job.key: job for job in state.jobs}
 
     due: list[DueJob] = []

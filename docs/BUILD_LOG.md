@@ -2194,15 +2194,80 @@ Also PROPOSAL: the 5 minute slack of the planning read (`DEFAULT_PLANNING_SLACK`
 
 **Questions that block A09a.** None blocking. For your decision: the open items for A09a above.
 
+## Build 24, prompt A09a: scheduler part 2, the runner (build_24)
+
+**Environment (first thing checked).** This sandbox has NO internet, only Python 3.12.3 (the project needs 3.13), and none of the project's packages. `uv sync --locked` FAILED (it tried to download Python 3.13: DNS error). So `uv sync --locked`, `ruff check`, `ruff format` / `ruff format --check`, `mypy`, the real `pytest` run, `python -m fanfeed.tools.samples check`, the integration tests and the `/health` check are all **NOT run**. No local PostgreSQL and no Docker were available. No live fetch was made.
+
+**What I could run.** A throw-away harness OUTSIDE the project (not in the zip) with small stand-ins for pydantic, structlog, psycopg and pytest, on Python 3.12, ran my new unit tests against the real new code. Result of the last harness run: 52 passed, 3 failed. The 3 failures are limits of the stand-ins, not of the code: the stand-in pydantic does not check field limits or the cap-below-base rule, so `test_wrong_runner_settings_are_a_usage_error_with_the_variable_name`, `test_wrong_values_are_clear_errors_that_name_the_variable` and `test_the_cap_cannot_be_below_the_base` cannot pass there. They have NOT run with the real pydantic. This is not the check and proves only the runner logic.
+
+**What changed.**
+- NEW `src/fanfeed/config/runner.py`: `RunnerSettings`, `load_runner_settings`, `PROPOSAL_FIELDS`. All seven values are PROPOSALS (below).
+- NEW `src/fanfeed/scheduler/jobs.py`: `JobContext`, `JobResult` (outcome ok, failed, skipped; a safe summary of counts and short identifiers; short redacted error lines), the `JobHandler` protocol, `HandlerRegistry` keyed by job kind.
+- NEW `src/fanfeed/scheduler/fixtures_job.py`: `FixturesRefresh`, the one real handler. It calls the A08b `load_fixtures` for both leagues in WRITE mode through the runner's pool and Flashscore fetcher. `load_fixtures` closes the pool and the fetchers when it ends, so the handler passes two thin wrappers whose close does nothing (A08b is unchanged). The report becomes the job result; a failed league makes the result failed and the other league's saved work stays.
+- NEW `src/fanfeed/scheduler/runner.py`: `Runner` (start, tick, run, run_once, request_stop, shutdown, snapshot).
+- NEW `src/fanfeed/scheduler/clock.py` (`RunnerClock`, `SystemClock`), `match_reader.py` (`DatabaseMatchReader`: the A09 read on the pool), `signals.py` (Ctrl+C and SIGTERM, Windows-safe), `run_command.py` (the `run` command).
+- CHANGED `src/fanfeed/scheduler/__main__.py`: it now sends `run` to the new command and everything else to the unchanged `plan` command. `run_command` is imported only for `run`, so `plan` still loads no source code.
+- CHANGED (A09 behavior, one addition): `plan_due_jobs` in `due_jobs.py` has a new optional last parameter `enabled_kinds` (default None = every kind = the A09 behavior). The private `_desired_keys` got a second argument. No A09 test was edited; they should pass unchanged (NOT run for real).
+- NEW tests: `tests/unit/test_runner_jobs.py` (12 functions), `test_runner_lifecycle.py` (12), `test_fixtures_job.py` (5), `test_run_command.py` (14), `test_due_jobs_enabled_kinds.py` (5), `test_runner_settings.py` (5), `test_runner_measurements.py` (2); `tests/fakes/runner_fakes.py`; `tests/integration/test_scheduler_run_integration.py` (3, skipped without TEST_DATABASE_URL).
+- Docs: `README.md` (new section "Run the scheduler"), `docs/08_DECISIONS_LOG.md` (D34 to D38), this file. `docs/07_ROADMAP_AND_BUILD_PLAN.md` was checked and NOT changed: the A09a row still matches what was built. No other foundation file, no `CLAUDE.md`, no migration, no dependency, no ruff setting, nothing under `tests/fixtures`.
+
+**How the runner works (short).** One async loop. Each tick (2 s) it computes the windows from the cached match list (no query), asks the A09 planner what is due (only for kinds with a handler) and starts due jobs, at most `max_concurrent_jobs` at once. A due job that finds its key still running is counted as `skipped_overlap`, logged once per run, and never queued; a due job that only lacks a free slot waits (one entry per key) and starts when a slot frees. The match list is read in a background task every 60 s and right after any fixtures refresh finished; on a database error it logs one "unreachable" line, keeps the cached list, retries with 5 s doubled up to 60 s and logs one "recovered" line. Every handler exception is caught, logged and counted; a timeout cancels the job and counts it as failed (and as timed out). Shutdown: no new job, grace time, cancel the rest, close the fetchers, then the pool, log a summary; a second stop skips the grace time and bounds every close.
+
+**`run` usage.** `uv run python -m fanfeed.scheduler run [--once | --duration-min N] [--from-samples]`. Example: `uv run python -m fanfeed.scheduler run --once --from-samples`. Exit codes: 0 clean (and `--once` with no failed job), 1 (`--once` with a failed job, or an unexpected error), 2 usage, settings, missing DATABASE_URL or missing samples.
+
+**Real output of the checks.**
+- `uv sync --locked`: NOT run (see above). `uv run ruff check .`: NOT run. `uv run ruff format --check .`: NOT run. `uv run mypy .`: NOT run. `uv run pytest`: NOT run (passed and skipped counts unknown; expected new skipped: the 3 new integration tests without TEST_DATABASE_URL). `uv run python -m fanfeed.tools.samples check`: NOT run.
+- I kept every line at 100 characters or less in the new and edited files (checked with a script), sorted imports by hand and checked for unused imports with a script. This does NOT replace ruff: the owner must run `uv run ruff check . --fix && uv run ruff format .` first (owner step below).
+- Samples: sha256 of every file under `tests/fixtures/` and under `supabase/` was compared between the input zip and the output tree: identical (tests/fixtures combined hash 33f8297b...5574e, supabase combined hash d3674fda...bf9e, both unchanged).
+
+**Measurements (all measured by me in the stand-in harness on Python 3.12, NOT with the real toolchain; the owner can repeat them with `uv run pytest tests/unit/test_runner_measurements.py -s`).**
+- CPU time of one idle tick (process time, mean of 200 ticks, a made-up list of mostly not-started and finished matches with some live): 100 matches 0.19 ms, 1000 matches 1.88 ms. These are with a stand-in pydantic for the `Match` object (attribute reads only, so the cost should be close, but it is not proven).
+- Memory over a simulated hour (1800 ticks, 1000 matches, tracemalloc): growth 625 KiB, peak 830 KiB. The growth is mostly the test's own handler recording its calls (about 20 live matches polled every 15 to 20 s); the runner keeps only counters and a schedule state of a few keys. NOT measured: real process memory (RSS) on the host.
+- Database queries in a simulated hour with the default settings: 60 match list reads (one SELECT each) and nothing else except the jobs' own queries (one fixtures refresh at the start of the hour, which makes its own queries in `load_fixtures`; its count was NOT measured here, A08b measured it).
+- Is the idle cost acceptable for about 0.15 CPU? On these numbers yes: 1.9 ms of CPU every 2 s is about 0.1 percent of one CPU, against a budget of 300 ms per tick. NOT measured on the real host (about 0.15 CPU, slower clock), so the real figure may be several times larger; it would still be far below the budget.
+
+**What was NOT verified.** Everything in the "NOT run" list above. The real pydantic validation of the new settings. The whole async behavior on Python 3.13 and on Windows (the harness ran Python 3.12 on Linux). Signal handling on Windows cmd (Ctrl+C is handled with `signal.signal` and wakes the loop within one tick; not tried). The integration tests on a real PostgreSQL, including the second-run-writes-nothing proof. A live Flashscore fetch through the runner. The service start and `/health` (no code in the service path was changed: `__main__.py` of the package, `service.py` and `api/` are untouched, and nothing imports the scheduler). Real log output (the logging tests use `structlog.testing.capture_logs`, not the JSON renderer).
+
+**Decisions and assumptions (every proposed default is a PROPOSAL, not an owner decision).**
+- Tick 2 s, match list re-read 60 s, job time limit 60 s, shutdown grace 10 s, database back-off base 5 s and cap 60 s (doubling), summary log every 300 s. Allowed ranges are in `config/runner.py`.
+- The job lock is the dict of running tasks (one thread, no await between the check and the start), not an `asyncio.Lock` object. A due job without a free slot waits one entry per key (my addition: without it a job lost its turn when the two slots were busy).
+- The re-read after a fixtures refresh happens after ANY finish of that job (also failed or timed out, because one league may have saved rows).
+- `timed_out` is a part of `failed` in the counts; `cancelled` (shutdown) is counted separately and is not a failure.
+- The match list read runs in its own task, so a slow database never delays a tick or a stop.
+- The time limit and the grace time use the real event loop timer (tests set tiny values); the clock, the sleep and the random source are injected. The three tests that wait for real wait at most 0.3 s.
+- The job result `now` (and so `updated_at` of changed rows) is the tick time of the runner clock.
+- `run --duration-min` exits 0 after a clean shutdown even if a job failed (the failure is in the printed summary and counted); only `--once` turns a failed job into exit code 1.
+- The `psycopg.pool` logger is silenced in the `run` command, because its warnings can repeat the database host name. The service path (A04) was NOT changed and may still print such a warning; this is a note, not a fix.
+- The A06a cool-down state of a fetcher is in memory and resets when the process restarts (D21), as before.
+- Change to A09: `enabled_kinds` only (above).
+
+**Open problems and risks.**
+- Nothing here has run on the real toolchain: expect possible ruff findings (import order, formatting) and mypy findings in the new files.
+- On Windows the Ctrl+C is noticed at the next wake-up of the loop (up to one tick); a handler stuck in blocking code would delay it.
+- The A09 open items are still open: the A06a spacing (2 s, 2 at once per source) against live polls (about 9 live matches at once reach one request per 2 s if a live poll is one request), the PROPOSAL values (fixtures refresh 8 h, hard cap 3 h, 2 jobs at once, 5 minute slack), whether ratings are polled in the grace time, the status set.
+- With only the fixtures refresh registered, the windows are computed every tick but no live or ratings job exists, so nothing polls live data yet.
+
+**Questions that block A10.** None blocking. For your decision: the A09 open items above, and what one live poll request returns (score, minute and events in one request or several).
+
 ## Owner steps for next build
-One step, in Command Prompt (cmd), in the project folder. Extract `build_23.zip` over the project folder, then run these lines one after the other:
+One step, in Command Prompt (cmd), in the project folder. Extract `build_24.zip` over the project folder, then run these lines one after the other (this build was made WITHOUT ruff, so the first line lets ruff fix and format the new files; the second line is the full check):
 
 ```
 uv run ruff check . --fix && uv run ruff format .
 uv sync --locked && uv run ruff check . && uv run ruff format --check . && uv run mypy . && uv run pytest && uv run python -m fanfeed.tools.samples check
-git status --short
-git add -A && git commit -m "A09 part 3.3, docs and closing summary" && git push
+git add -A && git commit -m "A09a, scheduler runner" && git push
 ```
 
-- Paste back the output of `git status --short` and the failing lines of the check if any.
-- This build was made WITHOUT ruff 0.17.6 and without the project's mypy and pytest. It changed only documents, so the check should give the same result as for build_23_3_2.
+Then, with the secret typed only in your own window and never pasted into any chat, each `set` on its own line:
+
+```
+set DATABASE_URL=<the Supabase connection string>
+uv run python -m fanfeed.scheduler run --once
+uv run python -m fanfeed.scheduler run --once
+uv run python -m fanfeed.scheduler run --duration-min 3
+set DATABASE_URL=
+```
+
+- The second `--once` must report `inserted: 0, updated: 0` in its "last result" line.
+- Paste back only the printed output of those three runs (they do not contain the secret). Also paste the failing lines of the check, if any.
+- If the live fetch fails or is blocked, do NOT retry fast: repeat the three commands with `--from-samples` added and paste what is printed.
