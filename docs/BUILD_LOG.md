@@ -2536,12 +2536,153 @@ Everything marked NOT run above (ruff, ruff format, mypy, the real pytest, the s
 4. For a substitution, should the event record take the minute from the `SubstitutionIn` or the `SubstitutionOut` entry? (In the finished sample all 9 pairs show the same minute and point to each other; checked in this build with a plain script.)
 5. How should A13b treat the `isHidden` flag (UNVERIFIED meaning): ignore it, or keep goals and cards only when it is false?
 
+## A13b step 1: mapping table, minute parsing, team side (build 26)
+
+**Environment of this build.** I could run Python code, but only Python 3.12.3 (the project needs 3.13). I could NOT run ruff, mypy, pytest or `uv sync --locked`: none of them is installed, and there was NO internet (the same as in build 25). So `uv run ruff check .`, `uv run ruff format --check .`, `uv run ruff format .`, `uv run mypy .`, the real `uv run pytest`, the samples `check` command and the service start with `/health` were all NOT run. What I did instead is listed under "Real output of checks". The owner's run of the check line decides.
+
+**What changed.**
+- New: `src/fanfeed/sources/flashscore/incident_kinds.py` (the mapping table `INCIDENT_KIND_TABLE` of typed immutable rows, the pure lookup `lookup_incident_kind`, and the small goal reason table `GOAL_REASON_TABLE` with `map_goal_reasons`).
+- New: `src/fanfeed/sources/flashscore/incident_minute.py` (`ParsedMinute`, `parse_incident_minute(text, position)`).
+- New: `src/fanfeed/sources/flashscore/incident_side.py` (`resolve_team_name(side, position, home_team_name, away_team_name)`).
+- New tests: `tests/unit/test_flashscore_incident_kinds.py`, `tests/unit/test_flashscore_incident_minute.py`, `tests/unit/test_flashscore_incident_side.py` (139 test cases in all).
+- Edited: `docs/BUILD_LOG.md` only (this section and the new "Owner steps for next build").
+- Not changed: any sample, `tests/contract_kit/runner.py`, `tests/unit/conftest.py`, `pyproject.toml` or any ruff setting, the lockfile, any dependency, any foundation doc, `CLAUDE.md`, the A13 reader and configuration, and any A02 to A13 behavior (no change to earlier behavior was needed). Nothing of step 2 exists: no `parse_match_events`, no assembly of event records, no adapter, no registry entry.
+
+### Sample checksums (SHA-256) of `tests/fixtures/flashscore/`
+
+Computed with `sha256sum` on the input zip's files before any work, and again at the end. Result: `diff` of the two lists is empty (28 of 28 files identical). Before:
+```
+e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855  tests/fixtures/flashscore/.gitkeep
+18e8744b8ddc1c952db7fa940523f3c09aaae2ffbf405b901726090751e9a992  tests/fixtures/flashscore/_notes.md
+4bd8a9876c5075242f9b5beb28593f43acd0ad70502fe7bc953514ebbf895076  tests/fixtures/flashscore/fixtures_na_20261129-091451.html
+08a2adca4a1faebd47f08cb76029eb7be02831deb4ff1e7e0fd944c921ceeaae  tests/fixtures/flashscore/fixtures_na_20261129-091452.json
+a5da13d2c685d1d9ad726adf247d0aa6de4f8b30239c0b33accd544ba446fc74  tests/fixtures/flashscore/fixtures_na_20261130-202219.html
+c1bd642677f91097a8cd5d9348066da479ef49ecb941ca3b22869e2850876ce0  tests/fixtures/flashscore/fixtures_na_20261130-202221.json
+86d3ec99aa5f1a565ed304f8df638f813202d90e49f5037892824bc752c77850  tests/fixtures/flashscore/lineups_finished_20261207-105333.json
+f374656c534a7c1b4b37aee8a2973462e575d00fb2aac32ffac242e833123a2e  tests/fixtures/flashscore/match_detail_finished_20261207-105303.html
+4abcd0300816a136f109d98e6d15bd18312836e7579582a69c54d9689d1da41b  tests/fixtures/flashscore/match_detail_finished_20261207-105305.json
+d7152e96e932e2c0db47e1f51b8c77d3d9f662df26998cd3a7c190b7f1f16adb  tests/fixtures/flashscore/match_detail_finished_20261207-105306-2.json
+59611b3b070fe454c506f942b33e8e720344e15f7d3e32200c3c9755f349d8d7  tests/fixtures/flashscore/match_detail_finished_20261207-105306-3.json
+50e88c3e65d5dde508ab3e6cdf733ada3ec9dc910436abc43617d9a242fdfc61  tests/fixtures/flashscore/match_detail_finished_20261207-105306.json
+0ea6b588371de167c5793c527abf7cfaa1ae28eb607faea383c2d9c6d106d57e  tests/fixtures/flashscore/match_detail_finished_20261207-105333.json
+6404dc673b1373a73b7a02c13fe6b9d71ad5babacb78803975f5e604b2aa0a89  tests/fixtures/flashscore/match_detail_finished_20261207-105335-2.json
+13f24f148988aed5e55fc6e01c68b3db5a3e762d151e16ddb26b5e9ab3bb6af8  tests/fixtures/flashscore/match_detail_finished_20261207-105335.json
+394f50c6d93556d9cd5a5e726710813791f9f4d13daa9524eb030ee85b2a65ab  tests/fixtures/flashscore/match_detail_finished_20261207-105337-2.json
+3c6ae51af6dfbdb9f018802a822d840eeae648e08ba00e47b32450b5eae96341  tests/fixtures/flashscore/match_detail_finished_20261207-105337.json
+4abcd0300816a136f109d98e6d15bd18312836e7579582a69c54d9689d1da41b  tests/fixtures/flashscore/match_detail_finished_20261207-105339.json
+f59d787f8e2a9aac5abbdac81d0f5464aac4f54916a2048ad13d01ac50323e11  tests/fixtures/flashscore/match_detail_live_20261129-164504.json
+fd77c059a25ed3e78a76c41cf75c5fa288a8929ce43190d0428864d28e98e50c  tests/fixtures/flashscore/match_detail_live_20261129-164505-2.json
+a6997f65de373c2caf092ebf1ff6d807ae8c8434a41622ba9e8b6613b10ee3c8  tests/fixtures/flashscore/match_detail_live_20261129-164505-3.json
+144c34cdb08816cd88a253b635f069572b042c849859759b0cd139bb8156c437  tests/fixtures/flashscore/match_detail_live_20261129-164505.json
+3fb06197c853fa2cb4f255a6330fbf8d4c6970b6d31f1efa4c5fd3adbc3f21bf  tests/fixtures/flashscore/match_detail_live_20261129-164508.json
+f7b7ea49461d0e2bc513eccba55c1f7aac62c0c78b70f5db4d1b96dc5fa550c7  tests/fixtures/flashscore/match_detail_live_20261129-164509-2.json
+4a6e55b34535707bbafe394b060b5a8ab0d6046db954e79345a48ab0a082aa5f  tests/fixtures/flashscore/match_detail_live_20261129-164509.json
+7a631bd9d8cccb1950d0e9ea1ccd2b77e42f024871f86df35c6d908633c90778  tests/fixtures/flashscore/match_detail_live_20261129-164515.txt
+93a18b909ba21b0dc12d1e7c266df1b65cf3cae947fef1f390ab07bfb746e840  tests/fixtures/flashscore/match_detail_live_20261129-164521.txt
+7fb126af690c66d75983ac6161e6198ec9fa95f15e0ded9709f05423b6cd9147  tests/fixtures/flashscore/match_detail_live_20261129-164557.txt
+```
+After:
+```
+e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855  tests/fixtures/flashscore/.gitkeep
+18e8744b8ddc1c952db7fa940523f3c09aaae2ffbf405b901726090751e9a992  tests/fixtures/flashscore/_notes.md
+4bd8a9876c5075242f9b5beb28593f43acd0ad70502fe7bc953514ebbf895076  tests/fixtures/flashscore/fixtures_na_20261129-091451.html
+08a2adca4a1faebd47f08cb76029eb7be02831deb4ff1e7e0fd944c921ceeaae  tests/fixtures/flashscore/fixtures_na_20261129-091452.json
+a5da13d2c685d1d9ad726adf247d0aa6de4f8b30239c0b33accd544ba446fc74  tests/fixtures/flashscore/fixtures_na_20261130-202219.html
+c1bd642677f91097a8cd5d9348066da479ef49ecb941ca3b22869e2850876ce0  tests/fixtures/flashscore/fixtures_na_20261130-202221.json
+86d3ec99aa5f1a565ed304f8df638f813202d90e49f5037892824bc752c77850  tests/fixtures/flashscore/lineups_finished_20261207-105333.json
+f374656c534a7c1b4b37aee8a2973462e575d00fb2aac32ffac242e833123a2e  tests/fixtures/flashscore/match_detail_finished_20261207-105303.html
+4abcd0300816a136f109d98e6d15bd18312836e7579582a69c54d9689d1da41b  tests/fixtures/flashscore/match_detail_finished_20261207-105305.json
+d7152e96e932e2c0db47e1f51b8c77d3d9f662df26998cd3a7c190b7f1f16adb  tests/fixtures/flashscore/match_detail_finished_20261207-105306-2.json
+59611b3b070fe454c506f942b33e8e720344e15f7d3e32200c3c9755f349d8d7  tests/fixtures/flashscore/match_detail_finished_20261207-105306-3.json
+50e88c3e65d5dde508ab3e6cdf733ada3ec9dc910436abc43617d9a242fdfc61  tests/fixtures/flashscore/match_detail_finished_20261207-105306.json
+0ea6b588371de167c5793c527abf7cfaa1ae28eb607faea383c2d9c6d106d57e  tests/fixtures/flashscore/match_detail_finished_20261207-105333.json
+6404dc673b1373a73b7a02c13fe6b9d71ad5babacb78803975f5e604b2aa0a89  tests/fixtures/flashscore/match_detail_finished_20261207-105335-2.json
+13f24f148988aed5e55fc6e01c68b3db5a3e762d151e16ddb26b5e9ab3bb6af8  tests/fixtures/flashscore/match_detail_finished_20261207-105335.json
+394f50c6d93556d9cd5a5e726710813791f9f4d13daa9524eb030ee85b2a65ab  tests/fixtures/flashscore/match_detail_finished_20261207-105337-2.json
+3c6ae51af6dfbdb9f018802a822d840eeae648e08ba00e47b32450b5eae96341  tests/fixtures/flashscore/match_detail_finished_20261207-105337.json
+4abcd0300816a136f109d98e6d15bd18312836e7579582a69c54d9689d1da41b  tests/fixtures/flashscore/match_detail_finished_20261207-105339.json
+f59d787f8e2a9aac5abbdac81d0f5464aac4f54916a2048ad13d01ac50323e11  tests/fixtures/flashscore/match_detail_live_20261129-164504.json
+fd77c059a25ed3e78a76c41cf75c5fa288a8929ce43190d0428864d28e98e50c  tests/fixtures/flashscore/match_detail_live_20261129-164505-2.json
+a6997f65de373c2caf092ebf1ff6d807ae8c8434a41622ba9e8b6613b10ee3c8  tests/fixtures/flashscore/match_detail_live_20261129-164505-3.json
+144c34cdb08816cd88a253b635f069572b042c849859759b0cd139bb8156c437  tests/fixtures/flashscore/match_detail_live_20261129-164505.json
+3fb06197c853fa2cb4f255a6330fbf8d4c6970b6d31f1efa4c5fd3adbc3f21bf  tests/fixtures/flashscore/match_detail_live_20261129-164508.json
+f7b7ea49461d0e2bc513eccba55c1f7aac62c0c78b70f5db4d1b96dc5fa550c7  tests/fixtures/flashscore/match_detail_live_20261129-164509-2.json
+4a6e55b34535707bbafe394b060b5a8ab0d6046db954e79345a48ab0a082aa5f  tests/fixtures/flashscore/match_detail_live_20261129-164509.json
+7a631bd9d8cccb1950d0e9ea1ccd2b77e42f024871f86df35c6d908633c90778  tests/fixtures/flashscore/match_detail_live_20261129-164515.txt
+93a18b909ba21b0dc12d1e7c266df1b65cf3cae947fef1f390ab07bfb746e840  tests/fixtures/flashscore/match_detail_live_20261129-164521.txt
+7fb126af690c66d75983ac6161e6198ec9fa95f15e0ded9709f05423b6cd9147  tests/fixtures/flashscore/match_detail_live_20261129-164557.txt
+```
+The built-in session guards (`real_sample_guard`, `match_detail_sample_guard`) are unchanged. Each of the three new test files also hashes the whole folder before and after it reads the samples (`test_the_real_samples_are_unchanged_by_these_tests`).
+
+### The mapping table, with the sample evidence per row
+
+Looked up by the wrapper `__typename` of a raw incident entry (`RawIncidentEntry.typename`), exact text, no trimming and no change of case. All values are "observed in samples". Counts: finished = `lineups_finished_20261207-105333.json` (Atletico Madrid v Betis, 41 incidents), live = `match_detail_live_20261129-164504.json` (Arsenal v Manchester City, 1 incident). Counted by a JSON walk and by `grep -o`/`str.count` on the raw text: both agree. "Position" is the reader's index of the entry.
+
+| Raw kind (exact text) | Our kind and role | Colour | Count in the samples | Where seen |
+|---|---|---|---|---|
+| `EventIncidentGoal` | goal, role GOAL | none | finished 11 (10 with `reasons: []`, 1 with `["Penalty"]`); live 0 | position 0 (`i=0, j=2, k=0`, Pubill M., 6'); 30 (`90+9'`); 40 (last) |
+| `EventIncidentAssistance` | goal, role GOAL_ASSIST (part of a goal, never an event of its own) | none | finished 10; live 0 | position 10 (`i=0, j=10, k=0`, Lee Kang-In, 6', hidden) |
+| `EventIncidentYellowCard` | card, role CARD | yellow | finished 2; live 1 (the snapshot). The live update `match_detail_live_20261129-164505-2.json` (not read by A13) holds 3 more cards in the same words | finished position 21 (`i=1, j=2, k=0`, Bartra M., 78', `Tripping`) and 36 (`90+5'`); live position 0 (Calafiori R., 12', `Holding`) |
+| `EventIncidentSubstitutionIn` | substitution, role SUBSTITUTION_ON (the player coming on) | none | finished 9; live 0 | position 12 (`i=0, j=13, k=0`, Grimaldo A., 73') |
+| `EventIncidentSubstitutionOut` | substitution, role SUBSTITUTION_OFF (the player going off) | none | finished 9; live 0 | position 4 (`i=0, j=5, k=2`, Simeone G., 87', reason `Injury`) |
+
+Total in the finished sample: 11 + 10 + 2 + 9 + 9 = 41, as in A13. One substitution is TWO raw entries (In and Out); step 2 puts them together.
+
+The goal reason table (also "observed in samples"): `reasons: []` (10 goals) maps to REGULAR and `reasons: ["Penalty"]` (1 goal, position 13, `i=0, j=13, k=1`, Grimaldo A., 81') maps to PENALTY. `map_goal_reasons` matches the exact list. Any other list, and a missing list, gives None (unrecognised), never a guess.
+
+### Decisions on the special cases
+
+- **Own goals: UNOBSERVED.** No sample has one. The momentum legend sample (`match_detail_finished_20261207-105306-2.json`) names an `own_goal` type word, but that is another request with its own vocabulary and no occurrence, so it proves nothing about this layout. Nothing is mapped. An own goal would reach the lookup as an unrecognised kind (or, if the site writes it as a goal with another reason, as a goal whose `reasons` are not in the goal reason table, which `map_goal_reasons` reports as None). Either way it is NOT counted for any team. Which team an own goal counts for, and how the sample shows it, is unknown: the holder's side would be the team of the player who scored it, which is the opposite of the team it counts for. `incident_side.py` documents this and does not decide it.
+- **Penalty goals: observed, mapped as goals.** A penalty is a goal with `reasons: ["Penalty"]`, not another kind. The A06b `GoalRecord` has no penalty field, so in the record it is an ordinary goal. `map_goal_reasons` still tells the two apart, so step 2 can keep the raw reason text available. (Open since A13 and unchanged: the lineup id of this goal differs from the momentum id, A14.)
+- **Missed penalties and every other incident that is not a goal, card or substitution: UNOBSERVED, not mapped.** The lookup returns the "unrecognised" result with the raw text kept. The parser skips and counts them in step 2. No event is invented. `SEEN_BUT_UNMAPPED_INCIDENT_KINDS` is empty because all five kinds that the samples hold are mapped; a test fails if a sample ever holds a kind that is in neither place.
+- **Second yellow cards: UNOBSERVED, not mapped.** The A02 `CardColour` has only yellow and red ("a second yellow is not modelled"), so the rule cannot express one. No colour is invented. When one is seen, its raw kind stays available in the lookup result. A red card is not mapped either: no sample has one, and `RED` exists in A02 but its incident name here is unknown. A test pins that only yellow is mapped.
+- **Goals cancelled by VAR: UNOBSERVED, nothing implemented.** No sample shows a cancelled incident, so `EventStatus.VOIDED` is not used anywhere. The only correction-like data is in the live update (`removedIncidents`, a yellow card re-assigned to another player at 14'): that is a re-assignment, not a cancelled event, and it is in the delta request that A13 does not read.
+
+### Minute parsing
+
+`parse_incident_minute(text, position)` reads exactly two forms, both ending in the tick `'`: `6'` (plain) and `90+9'` (added time). Seen in the samples: 55 `"minute"` values in the JSON samples (46 are incidents of the full answer, the live update and its removed entry, 9 are in `usedSubstitutions`), 22 distinct texts, all of the two forms: plain 1 or 2 digits (`6'`, `12'`, `56'`, `87'`, ...), added time only `90+5'` and `90+9'`. NOT in any sample: first-half added time (`45+2'`), extra time, a shoot-out, a text without the tick. The same two forms (digits, optional plus and digits, the tick) are accepted for them but this is UNVERIFIED; at most 3 digits for the minute and 2 for the added time (a guess to keep absurd numbers out). `45+0'` raises (the A06b `AddedTime` is at least 1). Nothing is trimmed: a leading or trailing space, a text without the tick, a curly apostrophe or non-ASCII digits raise. A leading zero (`06'`) is read as 6 (made up, not in the samples). A text that cannot be read, or None, raises `SourceFormatError` through `changed_format`; the message names the entry's position and what was wrong, never the text.
+
+### Team side
+
+`resolve_team_name(side, position, home_team_name, away_team_name)`: the marker `HOME` gives the home name and `AWAY` gives the away name, exactly as passed. These are the only two values in the samples (`"side":"HOME"` and `"side":"AWAY"`, once each in both `dlie2` samples), compared exactly. Any other marker, or None, raises `SourceFormatError` naming the position (never the marker). A blank name for the chosen side raises `ValueError` (a caller error); the name of the other side is not judged. A test counts the goals of the finished sample by team (Atl. Madrid 5, Betis 6, the score of the page title) using the Flashscore names of the A07 fixtures entry (`AE` and `AF`).
+
+### Real output of checks
+
+- `uv sync --locked`, `uv run ruff check .`, `uv run ruff format --check .`, `uv run ruff format .`, `uv run mypy .`, `uv run pytest`, `uv run python -m fanfeed.tools.samples check`: all NOT run (no uv-managed Python 3.13, no packages, no internet).
+- `ruff format` was NOT run, so I wrote every line the way ruff formats it and checked it with crude scripts: no line is longer than 100 characters (`awk`); no trailing spaces; no unused import (an `ast` script); `python -m py_compile` passes on all six files; a script that looks for a bracketed block without a magic trailing comma that would fit on one line (which ruff would join) found none. This does NOT prove `ruff format --check` passes: if it fails, `uv run ruff format .` fixes it.
+- mypy: NOT run. The new files are written for `strict` (every function typed, no `Any` in the source files, `Final` constants). NOT proven.
+- Tests in a scratch runner OUTSIDE the project (`/tmp`, 60 lines: a stand-in for `skip`, `raises`, `param` and `parametrize`, and empty stand-ins for pydantic and the other missing libraries): `139 passed, 0 failed, 0 skipped` for the three new files. The earlier `test_flashscore_incidents_reader.py` gave `43 passed` and `test_flashscore_status_mapping.py` gave `32 passed` there. This is not the real pytest; the owner's run decides (expected for the three new files: 139 passed, 0 skipped, when the samples are present).
+- Mutation checks in the scratch runner (the original file restored after each, checked): table colour yellow to red (2 tests failed), penalty row mapped as regular (4), lookup trimming the text (3), minute pattern made loose (10), added time plus one (8), `match` instead of `fullmatch` (3), away name returned for HOME (6), case-insensitive side (1), marker echoed in the error (13). Every mutation was caught.
+- Samples: unchanged (checksums above, 28 of 28 identical). Service start and `/health` 200: NOT run (fastapi is not installed).
+
+### What was NOT verified
+
+Everything marked NOT run (ruff, ruff format, mypy, the real pytest, the samples `check` command, the service and `/health`). Python 3.13 behavior. The incident names of own goals, red cards, second yellow cards, missed penalties and VAR cancellations (no sample). Whether a first-half added time, extra time or a shoot-out is written like `90+9'` (no sample). Whether the site ever writes a side other than `HOME` and `AWAY`. Whether a goal reason other than `Penalty` exists (the `reasons` of the other incident kinds, `Tripping`, `Holding`, `Roughing`, `Injury`, are free texts that are not mapped here). The meaning of `isHidden` (open since A13). Anything on the live site.
+
+### Decisions and assumptions (PROPOSALS, not owner decisions)
+
+- The assist is mapped as a role of a goal (`GOAL_ASSIST`), not as an event of its own, because the A06b record of a goal carries the assist name. Step 2 attaches it through `linkedIncidents`.
+- Substitution In and Out are two roles of one substitution (`SUBSTITUTION_ON` and `SUBSTITUTION_OFF`); which of the two entries gives the minute is still open (A13 question 4).
+- A penalty is a goal variant that the record cannot hold; it is kept only in the mapping result.
+- A goal whose `reasons` are not exactly `[]` or `["Penalty"]` (or are missing) is reported as unrecognised, so that an unknown reason such as an own goal is never counted for the wrong team. Step 2 should skip and count it. This is stricter than strictly needed and can be relaxed when a sample shows the reasons.
+- Exact text matching everywhere (the A07a convention): no trimming, no case change.
+- The three pieces are separate modules, each with its own tests, so step 2 can use them without importing each other.
+- `position` is a plain `int` (the reader's `RawIncidentEntry.position`).
+
+### Open problems and risks
+
+- All the A13 questions for step 2 are still open: which id is the event's `source_event_id` (the lineup incident id differs from the momentum id for the penalty goal), the minute of a substitution (In or Out entry; the 9 pairs of the finished sample agree), how to treat `isHidden`, and whether the live update (`dlieu`, `removedIncidents`) is read later.
+- A finished match with a red card, an own goal, a second yellow and a missed penalty is still missing from the samples; until one exists, those incidents are skipped and counted, never mapped.
+- `ruff format --check` and mypy have not been run on these files (see above).
+
+**Questions that block step 2 (the parse function).** None block it if the proposals above are accepted. For your decision: (1) the id for `source_event_id` (see above); (2) In or Out entry for the minute of a substitution; (3) how to treat `isHidden`; (4) is skipping and counting an unrecognised incident, and a goal with unrecognised reasons, the behavior you want, or should step 2 raise the changed-format error?
+
 ## Owner steps for next build
-One step, in Command Prompt (cmd), in the project folder. Extract `build_25.zip` over the project folder (replace the files), then run these lines one after the other (the first line is the full check; the second pushes to GitHub, only if the first passed):
+One step, in Command Prompt (cmd), in the project folder. Extract `build_26.zip` over the project folder (replace the files), then run this line (the full check), and push to GitHub only if it passed:
 
 ```
 uv sync --locked && uv run ruff check . && uv run ruff format --check . && uv run mypy . && uv run pytest && uv run python -m fanfeed.tools.samples check
-git add -A && git commit -m "A13 step 2, raw incident reader, roadmap and decision log" && git push
+git add -A && git commit -m "A13b step 1, incident mapping table, minute parsing, team side" && git push
 ```
 
 If only `ruff format --check` fails, run `uv run ruff format .`, then the first line again. If any other part fails, paste the failing lines back (not secrets).
