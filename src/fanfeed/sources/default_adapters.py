@@ -5,7 +5,8 @@ rely on that. This module adds the one place that says WHICH adapters are regist
 
 - `register_default_adapters(registry)` registers each adapter with the fetcher the registry
   already holds for its source (one `ResilientFetcher` per source, made by the existing factory).
-  Today that is the Flashscore fixtures adapter, for the fixtures capability only.
+  Today that is the Flashscore fixtures adapter (fixtures capability only) and the Flashscore
+  events adapter (match detail capability only), both on the same Flashscore fetcher.
 - `build_registry(settings, inner_fetchers)` is `from_settings` followed by that registration.
 
 Rules:
@@ -25,6 +26,7 @@ from fanfeed.sources.fetch.clock import Clock
 from fanfeed.sources.fetch.protocol import Fetcher
 from fanfeed.sources.fetch.resilient import _utc_now
 from fanfeed.sources.flashscore.adapter import FlashscoreFixturesAdapter
+from fanfeed.sources.flashscore.events_adapter import FlashscoreEventsAdapter
 from fanfeed.sources.parsing import Capability
 from fanfeed.sources.registry import AdapterRegistry
 
@@ -33,13 +35,15 @@ if TYPE_CHECKING:
 
 
 def register_default_adapters(registry: AdapterRegistry) -> None:
-    """Register the Flashscore fixtures adapter (fixtures capability only) on `registry`.
+    """Register the Flashscore fixtures and events adapters, each for its own capability only.
 
     The registry must have been built with fetchers (`from_settings`): the adapter gets the
     registry's own `ResilientFetcher` for Flashscore, so no second fetcher is created.
     """
     adapter = FlashscoreFixturesAdapter(registry.fetcher(Source.FLASHSCORE))
     registry.register(adapter, [Capability.FIXTURES])
+    events = FlashscoreEventsAdapter(registry.fetcher(Source.FLASHSCORE))
+    registry.register(events, [Capability.MATCH_DETAIL])
 
 
 def build_registry(

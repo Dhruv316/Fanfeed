@@ -43,6 +43,11 @@ from fanfeed.sources.flashscore.pq_answer import (
 )
 from fanfeed.sources.parsing import changed_format
 
+# Media types accepted for the events answer (A13c step 2). The samples are JSON; a header that is
+# missing, or has no media type, is accepted (the same rule as the fixtures parser).
+JSON_MEDIA_TYPE: Final = "application/json"
+JSON_SUFFIX: Final = "+json"
+
 MAX_PLAUSIBLE_MINUTE: Final = 130
 MAX_GOALS_PER_SIDE: Final = 25
 # Characters of an id that a warning shows (the same cut as the fixtures parser).
@@ -116,3 +121,16 @@ def check_participants(raw: RawResponse) -> list[object]:
                     raw, f"{where}, player at position {player_index}", "it has no incidents list"
                 )
     return participants
+
+
+def check_content_type(raw: RawResponse) -> None:
+    """A `content-type` header whose media type is not JSON raises `SourceFormatError`.
+
+    A missing header, or one with no media type, is accepted. The text never holds the header.
+    """
+    value = next((v for name, v in raw.headers.items() if name.lower() == "content-type"), None)
+    if value is None:
+        return
+    media = value.split(";", 1)[0].strip().lower()
+    if media and media != JSON_MEDIA_TYPE and not media.endswith(JSON_SUFFIX):
+        raise changed_format(raw.source, "the content type is not JSON")

@@ -2906,9 +2906,73 @@ Live site behaviour; the 512 MB host; the 39 HAR tests and the chained command e
 ## A13c step 1 summary
 Truncation, duplicates, missing parts, structure, garbage and the stale-query shapes all end in the typed error or a flagged result. Next: step 2 (contract kit, adapter, registry entry).
 
+## A13c step 2: contract kit, adapter, registry (build 27)
+
+Ran code: yes. Ran ruff: yes (0.17.x from `uv.lock`). Internet: yes, but only for `uv sync`; nothing was fetched from Flashscore.
+
+### What changed
+- NEW `src/fanfeed/sources/flashscore/events_adapter.py`: `FlashscoreEventsAdapter`, the A06b match detail (events) capability on an injected `Fetcher`.
+- EDITED `src/fanfeed/sources/default_adapters.py`: `register_default_adapters` also registers the events adapter, for `Capability.MATCH_DETAIL` only, on the registry's one Flashscore `ResilientFetcher`. The fixtures registration is untouched.
+- EDITED (the one earlier-behavior change this step needs) `events_checks.py` and `events_parser.py`: `check_content_type`. A `content-type` header whose media type is not `application/json` (or `*+json`) raises `SourceFormatError` ("the content type is not JSON", header value never shown). A missing header, or one with no media type, is accepted (the fixtures parser's rule). It runs AFTER the empty-answer check, so an empty answer is still the valid empty result. Needed because the kit's rule 3 feeds a wrong content type and the parser used to return 22 records for it. Real samples are served as `application/json`: nothing else changed.
+- EDITED `tests/unit/test_flashscore_registration.py`: 4 tests asserted that Flashscore had ONLY the fixtures capability. They now expect fixtures + match detail (assertions made more exact, none removed): the registry grew by design.
+- NEW tests: `test_flashscore_events_contract_kit.py` (8), `test_flashscore_events_fetch_and_parse.py` (21), `test_flashscore_events_adapter.py` (30), `test_flashscore_events_registration.py` (11).
+- Not touched: `tests/contract_kit/` (read only, `runner.py` unchanged), the real samples, pyproject.toml, docs/07, 08, 09, CLAUDE.md.
+
+### The adapter
+- Input: `fetch_events(match: SourceMatchRef, home_team_name, away_team_name)`. `match.match_id` is the Flashscore event id (the A07 fixture source match id, proved in A13). The two names are as Flashscore writes them in the answer ("Atl. Madrid", "Betis"). The names have a default of `None` only so the method fits the A06b protocol (`fetch_events(match)`); without both names it raises `ValueError` before any fetch (same pattern as the fixtures adapter's `league_key`).
+- Request: URL from `build_incidents_url` (for the finished match: `https://26.ds.lsapp.eu/pq_graphql?_hash=dlie2&eventId=tUkaf7Sj&projectId=26`), headers from `FlashscoreIncidentsConfig.request_headers()` (6 headers; no cookie, no authorization), `expect="json"`. Then `fetch_and_parse` with `parse_match_events` bound to the id and names.
+- Before any fetch: a reference of another source is a `ValueError`; an event id with a space or any non-alphanumeric character is `InvalidEventIdError`. A blank id never gets that far: `SourceMatchRef` itself refuses it (pydantic `ValueError`, "at least 1 character").
+- Fetch errors and parse errors pass through unchanged. No state, no I/O, no URL or header written in the module (a test reads the module text).
+
+### Contract kit result
+- 5 rules x 2 real samples (finished `lineups_finished_20261207-105333.json`, in play `match_detail_live_20261129-164504.json`) = 10 checks, all passed.
+- Rule 3, sub-case "empty body": CANNOT APPLY as the kit states it. The kit wants `SourceFormatError` for an empty 200 body; the A06b table makes an empty answer a valid empty result for match detail and A13c step 1 follows it. So the test runs the kit with a local copy of rule 3 in which only that sub-case is turned around (an empty body must give an empty result, never an error or a crash); "truncated JSON" and "wrong content type" are the kit's own and pass (the kit builds all three for these `.json` samples; a test records that). The kit itself is not changed. A test runs the STOCK kit and proves it fails on exactly that one sub-case and nothing else.
+- Before the content-type check the stock kit also failed on "wrong content type"; that is why the check was added.
+
+### HTTP 204, empty body, wrong content type (made-up responses, labeled)
+Through `fetch_and_parse`: HTTP 204 (also with a stray body), and bodies `""`, spaces, newlines: valid empty result (0 records, 0 skipped, no warnings), even with a wrong content type header. A JSON body with `image/png`, `text/html` or `text/html; charset=utf-8`: exactly `SourceFormatError`, no header text in the message. `application/json` in any case, with parameters, a missing header, an empty header: accepted. 301, 403, 404, 429, 500, 503 never reach the parser (`SourceHttpStatusError`).
+
+### Registry
+After `build_registry` Flashscore has fixtures (the A07c adapter, unchanged) and match detail (the events adapter), both on the same fetcher; no other source or capability. Building twice gives two registries with the adapter once each; `register_default_adapters` twice, or a second events adapter, is `DuplicateAdapterError`, and nothing changes. The events adapter cannot be registered for fixtures.
+
+### End to end with the real finished sample
+`ReplayFetcher` serves `lineups_finished_20261207-105333.json`: the adapter's records, `skipped`, `warnings`, `body_sha256` and `fetched_at` (2026-12-07 10:53:33 UTC from the file name) equal calling the parser directly. Goals: Atl. Madrid 5, Betis 6, 11 in all. External hint: the owner said the finished match ended Atletico Madrid 5, Real Betis 6; the sample's own goal events agree. The in-play sample gives its 1 yellow card. The replay fetcher is asked for exactly the configured URL.
+
+### Real output of checks
+Sample checksums (SHA-256 of all 28 files in `tests/fixtures/flashscore`) before and after: `diff` empty, 28 of 28 identical.
+```
+uv sync --locked            Checked 37 packages
+uv run ruff check .         All checks passed!
+uv run ruff format --check .  287 files already formatted
+uv run mypy .               Success: no issues found in 269 source files
+uv run pytest               3526 passed, 86 skipped, 39 errors
+uv run python -m fanfeed.tools.samples check   No rule violations. Missing items are only a report, not an error.
+```
+- The 86 skips are the integration tests (`TEST_DATABASE_URL` not set). The new tests skip only when a real sample is absent; none skipped here.
+- The 39 errors are all in `test_samples_inspect`, `test_samples_poll`, `test_samples_request_and_check`, `test_samples_save`: the fixture `tests/fixtures/tool_tests/HANDMADE_small.har` is not in the zip (the owner's rule leaves out `*.har`). They errored for that reason only, and did before this step. On the owner's folder, where the file exists, they run.
+- Service started (`python -m fanfeed`, port 8123) and `/health` answered 200.
+
+### What was NOT verified
+- Live behavior: nothing was fetched from Flashscore. The request headers, the `dlie2` hash and what the site answers to 204, an empty body or another content type are all UNVERIFIED; the made-up responses prove only the code.
+- The 39 HAR-dependent tests (above) on this machine.
+- The `Content-Type` Flashscore really sends for `pq_graphql`: UNVERIFIED. If it is something other than `application/json` or `*+json`, every live answer would raise `SourceFormatError` (the smoke test of step 3 will show it).
+- The 512 MB host.
+
+### Decisions and assumptions (PROPOSALS)
+- Input is `SourceMatchRef` plus two names, to fit the A06b `MatchDetailProvider` registration check.
+- Content type: JSON only, missing header accepted, empty answer judged first.
+- Rule 3 handled with a local copy of the rule in the test, not by changing the kit or the parser's empty-body behavior.
+
+### Open problems
+- The kit's rule 3 and the A06b table disagree about an empty body for live state, match detail, lineups and ratings; every later parser will meet this. Left to the owner.
+- Nothing calls the events adapter yet (A14).
+
+## A13c step 2 summary
+The events parser passes the contract kit (10 checks; one sub-case documented as not applicable), the adapter is built and registered for match detail, and the real finished sample gives 5 and 6 goals end to end. Next: step 3 (smoke test, decision, open items, roadmap).
+
 ## Owner steps for next build
 One step, in cmd, in the project folder: extract `build_27.zip` over it, run the full check, then push:
 
 ```
-uv sync --locked && uv run ruff check . && uv run ruff format --check . && uv run mypy . && uv run pytest && uv run python -m fanfeed.tools.samples check && git add -A && git commit -m "A13c step 1, parser hardening" && git push
+uv sync --locked && uv run ruff check . && uv run ruff format --check . && uv run mypy . && uv run pytest && uv run python -m fanfeed.tools.samples check && git add -A && git commit -m "A13c step 2, events adapter" && git push
 ```

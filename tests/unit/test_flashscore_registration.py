@@ -30,6 +30,8 @@ SAMPLES = Path(__file__).resolve().parents[2] / "tests" / "fixtures" / "flashsco
 PAGE = SAMPLES / "fixtures_na_20261129-091451.html"
 # MADE UP: near the 2026/27 kickoffs, so the parser raises no far-kickoff warning.
 FETCHED_AT = datetime(2026, 12, 1, 8, 0, 0, tzinfo=UTC)
+# A13c step 2: the fixtures adapter and the events adapter.
+FLASHSCORE_CAPABILITIES = {Capability.FIXTURES, Capability.MATCH_DETAIL}
 
 
 class ForbiddenInner:
@@ -109,13 +111,15 @@ def test_the_build_registers_the_flashscore_fixtures_adapter() -> None:
     assert registry.sources_with(Capability.FIXTURES) == (Source.FLASHSCORE,)
 
 
-def test_it_is_registered_for_the_fixtures_capability_only() -> None:
+def test_the_fixtures_adapter_is_registered_for_the_fixtures_capability_only() -> None:
     registry = built_registry()
-    assert registry.capabilities(Source.FLASHSCORE) == {Capability.FIXTURES}
-    for capability in Capability:
-        if capability is not Capability.FIXTURES:
-            assert not registry.has(Source.FLASHSCORE, capability), capability
-            assert registry.sources_with(capability) == (), capability
+    assert registry.capabilities(Source.FLASHSCORE) == FLASHSCORE_CAPABILITIES
+    fixtures = registry.adapter(Source.FLASHSCORE, Capability.FIXTURES)
+    # A13c step 2: match detail belongs to the events adapter, never to the fixtures adapter.
+    assert registry.adapter(Source.FLASHSCORE, Capability.MATCH_DETAIL) is not fixtures
+    for capability in (Capability.LIVE_STATE, Capability.LINEUPS, Capability.RATINGS):
+        assert not registry.has(Source.FLASHSCORE, capability), capability
+        assert registry.sources_with(capability) == (), capability
 
 
 def test_no_other_source_and_no_other_entry_is_registered() -> None:
@@ -124,7 +128,10 @@ def test_no_other_source_and_no_other_entry_is_registered() -> None:
         if source is not Source.FLASHSCORE:
             assert registry.capabilities(source) == frozenset(), source
     entries = [(s, c) for s in Source for c in Capability if registry.has(s, c)]
-    assert entries == [(Source.FLASHSCORE, Capability.FIXTURES)]
+    assert entries == [
+        (Source.FLASHSCORE, Capability.FIXTURES),
+        (Source.FLASHSCORE, Capability.MATCH_DETAIL),
+    ]
 
 
 def test_from_settings_alone_still_registers_nothing() -> None:
@@ -139,7 +146,7 @@ def test_building_twice_gives_two_registries_with_the_adapter_once_each() -> Non
     first, second = built_registry(), built_registry()
     assert first is not second
     for registry in (first, second):
-        assert registry.capabilities(Source.FLASHSCORE) == {Capability.FIXTURES}
+        assert registry.capabilities(Source.FLASHSCORE) == FLASHSCORE_CAPABILITIES
     assert first.fixtures(Source.FLASHSCORE) is not second.fixtures(Source.FLASHSCORE)
 
 
@@ -149,9 +156,10 @@ def test_registering_the_defaults_again_on_one_registry_is_the_typed_error() -> 
     with pytest.raises(DuplicateAdapterError) as caught:
         register_default_adapters(registry)
     assert caught.value.source is Source.FLASHSCORE
+    # The fixtures adapter is registered first; the registry stops at the first duplicate.
     assert caught.value.capabilities == (Capability.FIXTURES,)
     assert registry.fixtures(Source.FLASHSCORE) is original
-    assert registry.capabilities(Source.FLASHSCORE) == {Capability.FIXTURES}
+    assert registry.capabilities(Source.FLASHSCORE) == FLASHSCORE_CAPABILITIES
 
 
 def test_an_explicit_second_registration_raises_the_typed_error() -> None:

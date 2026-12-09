@@ -20,6 +20,8 @@ RULES (docs/BUILD_LOG.md, "A13b step 2")
 HARDENING (A13c step 1, docs/BUILD_LOG.md, "A13c step 1: parser hardening"). The mapping above is
 unchanged. Added, in the order the checks run:
 1. EMPTY BODY or HTTP 204: a valid empty result (A06b: `answer_is_empty`, match detail).
+1b. CONTENT TYPE (A13c step 2): a `content-type` header whose media type is not JSON raises
+   `SourceFormatError`; a missing header is accepted (the fixtures parser's rule).
 2. ANY BODY THAT IS NOT THE EXPECTED JSON raises `SourceFormatError`: not JSON text, not UTF-8,
    too deeply nested, not an object, no `data.findEventById.eventParticipants` list, a top-level
    `errors` key (UNVERIFIED for Flashscore). A made-up stale-query answer (an error object, `{}`,
@@ -54,6 +56,7 @@ from fanfeed.domain.common import same_name
 from fanfeed.domain.errors import SourceFormatError
 from fanfeed.sources.fetch.models import RawResponse
 from fanfeed.sources.flashscore.events_checks import (
+    check_content_type,
     check_goal_counts,
     check_participants,
     minute_warning,
@@ -247,6 +250,7 @@ def parse_match_events(
     """Parse a Flashscore `dlie2` answer into event records. Pure: see the module text."""
     if answer_is_empty(raw, Capability.MATCH_DETAIL):
         return empty_result(raw)
+    check_content_type(raw)
     reading = read_raw_incident_entries(raw)
     participants = check_participants(raw)
     _check_team_names(raw, participants, home_team_name, away_team_name)
