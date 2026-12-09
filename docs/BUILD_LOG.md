@@ -2804,9 +2804,111 @@ Live site behaviour; the `&&` chain end to end (see above); the 86 skipped tests
 
 **Open questions for A13c.** (1) Is an answer without lineups an error? (2) Should the record gain a raw kind field? (3) In live data, should an unpaired substitution or assist raise, or skip? (4) Can you capture a match with a red card, own goal, second yellow and missed penalty? Until then an unknown own goal would make the goal count lower than the score.
 
+## A13c step 1: parser hardening (build 27)
+
+**Environment.** Code, ruff 0.17.6, mypy and pytest ran on Python 3.13.14 (installed with `uv python install 3.13`). Package index reachable. The live sites were not accessed.
+
+**What changed.**
+- New `src/fanfeed/sources/flashscore/events_checks.py`: the two limits, the structure check, the warning text helpers.
+- `src/fanfeed/sources/flashscore/events_parser.py`: hardened (rules below). The A13b mapping is unchanged: the 27 A13b tests pass without edit, and the real samples give the same 22 + 1 events.
+- `src/fanfeed/sources/flashscore/incidents_reader.py`: ONE additive change, listed as asked: `RawIncidentMarker` and `RawIncidentEntries.markers` (default empty), so the parser can tell a harmless marker from a known incident that lost its data. `position`, `skipped_markers` and all reader tests are unchanged.
+- New `tests/unit/test_flashscore_events_hardening.py` (165 cases). No earlier test was edited, weakened or deleted. No `ParseResult` change: the warning room (`warnings`) from A07b was enough. No dependency, setting, sample or other doc was touched.
+
+### Sample checksums (SHA-256) of `tests/fixtures/flashscore/`, before
+```
+e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855  tests/fixtures/flashscore/.gitkeep
+18e8744b8ddc1c952db7fa940523f3c09aaae2ffbf405b901726090751e9a992  tests/fixtures/flashscore/_notes.md
+4bd8a9876c5075242f9b5beb28593f43acd0ad70502fe7bc953514ebbf895076  tests/fixtures/flashscore/fixtures_na_20261129-091451.html
+08a2adca4a1faebd47f08cb76029eb7be02831deb4ff1e7e0fd944c921ceeaae  tests/fixtures/flashscore/fixtures_na_20261129-091452.json
+a5da13d2c685d1d9ad726adf247d0aa6de4f8b30239c0b33accd544ba446fc74  tests/fixtures/flashscore/fixtures_na_20261130-202219.html
+c1bd642677f91097a8cd5d9348066da479ef49ecb941ca3b22869e2850876ce0  tests/fixtures/flashscore/fixtures_na_20261130-202221.json
+86d3ec99aa5f1a565ed304f8df638f813202d90e49f5037892824bc752c77850  tests/fixtures/flashscore/lineups_finished_20261207-105333.json
+f374656c534a7c1b4b37aee8a2973462e575d00fb2aac32ffac242e833123a2e  tests/fixtures/flashscore/match_detail_finished_20261207-105303.html
+4abcd0300816a136f109d98e6d15bd18312836e7579582a69c54d9689d1da41b  tests/fixtures/flashscore/match_detail_finished_20261207-105305.json
+d7152e96e932e2c0db47e1f51b8c77d3d9f662df26998cd3a7c190b7f1f16adb  tests/fixtures/flashscore/match_detail_finished_20261207-105306-2.json
+59611b3b070fe454c506f942b33e8e720344e15f7d3e32200c3c9755f349d8d7  tests/fixtures/flashscore/match_detail_finished_20261207-105306-3.json
+50e88c3e65d5dde508ab3e6cdf733ada3ec9dc910436abc43617d9a242fdfc61  tests/fixtures/flashscore/match_detail_finished_20261207-105306.json
+0ea6b588371de167c5793c527abf7cfaa1ae28eb607faea383c2d9c6d106d57e  tests/fixtures/flashscore/match_detail_finished_20261207-105333.json
+6404dc673b1373a73b7a02c13fe6b9d71ad5babacb78803975f5e604b2aa0a89  tests/fixtures/flashscore/match_detail_finished_20261207-105335-2.json
+13f24f148988aed5e55fc6e01c68b3db5a3e762d151e16ddb26b5e9ab3bb6af8  tests/fixtures/flashscore/match_detail_finished_20261207-105335.json
+394f50c6d93556d9cd5a5e726710813791f9f4d13daa9524eb030ee85b2a65ab  tests/fixtures/flashscore/match_detail_finished_20261207-105337-2.json
+3c6ae51af6dfbdb9f018802a822d840eeae648e08ba00e47b32450b5eae96341  tests/fixtures/flashscore/match_detail_finished_20261207-105337.json
+4abcd0300816a136f109d98e6d15bd18312836e7579582a69c54d9689d1da41b  tests/fixtures/flashscore/match_detail_finished_20261207-105339.json
+f59d787f8e2a9aac5abbdac81d0f5464aac4f54916a2048ad13d01ac50323e11  tests/fixtures/flashscore/match_detail_live_20261129-164504.json
+fd77c059a25ed3e78a76c41cf75c5fa288a8929ce43190d0428864d28e98e50c  tests/fixtures/flashscore/match_detail_live_20261129-164505-2.json
+a6997f65de373c2caf092ebf1ff6d807ae8c8434a41622ba9e8b6613b10ee3c8  tests/fixtures/flashscore/match_detail_live_20261129-164505-3.json
+144c34cdb08816cd88a253b635f069572b042c849859759b0cd139bb8156c437  tests/fixtures/flashscore/match_detail_live_20261129-164505.json
+3fb06197c853fa2cb4f255a6330fbf8d4c6970b6d31f1efa4c5fd3adbc3f21bf  tests/fixtures/flashscore/match_detail_live_20261129-164508.json
+f7b7ea49461d0e2bc513eccba55c1f7aac62c0c78b70f5db4d1b96dc5fa550c7  tests/fixtures/flashscore/match_detail_live_20261129-164509-2.json
+4a6e55b34535707bbafe394b060b5a8ab0d6046db954e79345a48ab0a082aa5f  tests/fixtures/flashscore/match_detail_live_20261129-164509.json
+7a631bd9d8cccb1950d0e9ea1ccd2b77e42f024871f86df35c6d908633c90778  tests/fixtures/flashscore/match_detail_live_20261129-164515.txt
+93a18b909ba21b0dc12d1e7c266df1b65cf3cae947fef1f390ab07bfb746e840  tests/fixtures/flashscore/match_detail_live_20261129-164521.txt
+7fb126af690c66d75983ac6161e6198ec9fa95f15e0ded9709f05423b6cd9147  tests/fixtures/flashscore/match_detail_live_20261129-164557.txt
+```
+After the work, ruff, the tests and the full check: the same list (`diff` empty, 28 of 28 lines identical, computed again with `sha256sum`). No sample differs.
+
+### The parser rules (also in the parser docstring)
+1. Empty body or HTTP 204: valid empty result (A06b: match detail). Whitespace only is the same.
+2. Not the expected JSON: typed `SourceFormatError` (not JSON, not UTF-8, nested too deeply, not an object, no `data.findEventById.eventParticipants` list, or a top-level `errors` key; the `errors` key is a GraphQL habit and UNVERIFIED for Flashscore, no sample has it).
+3. Structure (`check_participants`): no participant; a participant that is not an object, has no `lineup.players` list, has a side other than HOME or AWAY or a side twice; a player that is not an object or has no `incidents` list: all raise, naming positions. Exactly two participants is not demanded (the A13b made-up tests use one).
+4. Markers: an item with a known kind but no `incident` object, or with an `incident` object but no readable kind, raises (names `item index`, which equals the entry position when there is no marker). Other non-incident items are counted as before.
+5. Duplicates: same incident id twice: first kept, later dropped, one warning each, same form as the fixtures parser: `duplicate incident id '<id>': kept the entry at position <a>, dropped the entry at position <b>` (id cut at 30 characters). Applies across kinds (an id is an id). A dropped copy of a known kind is still checked (minute, side), so a broken copy raises. Entries without an id are never merged. Dropped copies are not added to `skipped`.
+6. Unknown kinds and unknown goal reasons: skipped and counted, as in A13b.
+7. Required parts (a known incident missing one raises, naming the position, never content): goal: id, minute, side, player name, `reasons` list; card: id, minute, side, player name; substitution in: id, minute, side, player name, holder id, `playerOutId`; substitution out: player name, minute, holder id, `playerInId`. The assist needs `linkedIncidents`, minute and player name. The id of an assist or of a substitution out is NOT required (A13b never used it), so such an incident without an id is kept.
+8. Sanity: player on equals player off (same holder id, or the same name ignoring case): raises, naming both positions. Minute above `MAX_PLAUSIBLE_MINUTE` = 130: FLAGGED, event kept, warning `implausible minute at position <n>: above 130, the event was kept` (A06b has no minute threshold and no flag-or-error choice; the A07b kickoff precedent is warning, kept). More than `MAX_GOALS_PER_SIDE` = 25 goal events for one side: raises (the real maximum is 6).
+9. Zero incidents in a well-formed answer (lineups present, all `incidents` lists empty): empty result. Tested with a real copy emptied by the test (MADE UP).
+
+### The truncation finding, per sample kind
+- Finished `dlie2` answer (`lineups_finished_20261207-105333.json`, 68,182 B) and in-play `dlie2` answer (`match_detail_live_20261129-164504.json`, 51,531 B): truncation CAN be detected from the format. Evidence: each file is one JSON object written on one line, with no trailing newline (the last byte is `}`). A proper prefix of a single JSON object is never valid JSON, so `json.loads` fails for every cut. The build 26 parser already did this; it is now proved by 16 cuts, not changed. No plausibility guard was added and no count was invented.
+- Limit: this catches a cut body. A body that is complete JSON but has fewer events is caught only by rules 3, 4 and 7. Content-Length is not compared (not in the samples; fetcher territory).
+- No other sample kind is read by the events parser.
+
+### Measurements (this machine, not the 512 MB host)
+- `lineups_finished_20261207-105333.json` (68,182 B, 22 events): 1.71 ms per parse (mean of 200), tracemalloc peak 357 KiB, 42 KiB held.
+- `match_detail_live_20261129-164504.json` (51,531 B, 1 event): 1.22 ms, peak 250 KiB, 20 KiB held.
+- Process peak RSS of the measuring script: 36.5 MiB (the interpreter and imports dominate).
+- The test asserts less than 2 s per parse and less than 64 MiB peak: far above the measured values, so it cannot flake, far below 512 MB.
+
+### Tests and mutations (165 cases, all offline; the socket is blocked in the module)
+- Truncation: 16 cuts (2 samples x 8: 1 byte, 10, 25, 50, 75, 90, 99 %, full length minus 1). All raise `SourceFormatError`; the message never holds sample text.
+- Missing part: 33 cases (28 on the finished copy: goal 7, card 5, substitution in 7, substitution out 5, assist 4; 5 on the live copy). Each removes one part from ONE incident and expects the typed error naming that position (or another incident of the same player, the partner half, or the participant for a side).
+- Duplicates: 10 cases (each of the 5 kinds duplicated; a copy on another team; same id with two kinds; a broken later copy; ids removed from 19 incidents; an id-less copy that must not merge).
+- Garbage: 80 cases (60 seeded random bodies, 19 fixed garbage bodies including `null`, `[]`, nested lists and objects, non-UTF-8, a 6,000 digit number, and the empty body, which follows the contract).
+- Stale-query bodies (MADE UP, UNVERIFIED): 8. Structure: 9. Markers: 1 test (3 harmless markers counted, 2 broken ones raise). Sanity: 4 tests (made up). Zero incidents: 1. Size and memory: 1. Samples unchanged: 2.
+- Mutation total (truncation, missing part, duplicates, garbage, stale, structure): 156.
+- Checked against the build 26 parser: 27 of the new cases fail there (duplicates, structure, missing incident objects, sanity, stale `errors` key). The truncation and garbage cases already passed there.
+
+### Real output of checks
+```
+uv sync --locked             -> Checked 37 packages
+uv run ruff check .          -> All checks passed!
+uv run ruff format --check . -> 282 files already formatted
+uv run mypy .                -> Success: no issues found in 264 source files
+uv run pytest                -> 3456 passed, 86 skipped, 39 errors
+uv run python -m fanfeed.tools.samples check -> No rule violations.
+```
+The 39 pytest errors are the same as in build 26: `test_samples_{inspect,poll,request_and_check,save}.py` need `tests/fixtures/tool_tests/HANDMADE_small.har`, and the project zip does not carry `*.har` files (the owner's rule). In a clean unzip the `&&` chain therefore stops at pytest. On the owner's machine the file is already there (the zip is extracted over the project), so those tests are expected to pass: NOT verified here. 3291 earlier tests + 165 new = 3456 passed. Service start with `PORT=18080 uv run python -m fanfeed`: `/health` answered 200.
+
+### What was NOT verified
+Live site behaviour; the 512 MB host; the 39 HAR tests and the chained command end to end (see above); what Flashscore really answers to a stale `dlie2` hash (all stale bodies are MADE UP and UNVERIFIED); an unpublished lineup; own goals, red cards, second yellows, extra time, first-half added time (no samples); the `errors` key; HTTP 204 and content type through `fetch_and_parse` (step 2).
+
+### Decisions and assumptions (PROPOSALS, not owner decisions)
+- A participant with no `lineup.players` list raises instead of returning an empty result. Reason: with one team's lineup missing, that team's events would vanish silently (a half result). Trade-off: if Flashscore answers a match before the lineups are published in this form, polling it raises until they exist. UNVERIFIED either way.
+- The empty body returns an empty result, as the A06b table says for match detail. The task's garbage list also named the empty body as "typed error"; rule 3 said to follow A06b exactly, so A06b won.
+- Minute above 130 is a warning (record kept); more than 25 goals for a side is an error. Both limits are guesses and live in `events_checks.py`.
+- Duplicate ids are compared as exact text across all kinds over the whole answer.
+
+### Open problems
+- The A06b records still have no raw kind or penalty field.
+- Own goals, red cards and second yellows are unknown kinds: skipped and counted, so a goal count can be lower than the score (A13b open question 4 stands).
+- The parser decodes the JSON twice (reader and structure check, as build 26 did for the names). Measured peak is 357 KiB, so left as it is.
+
+## A13c step 1 summary
+Truncation, duplicates, missing parts, structure, garbage and the stale-query shapes all end in the typed error or a flagged result. Next: step 2 (contract kit, adapter, registry entry).
+
 ## Owner steps for next build
-One step, in cmd, in the project folder: extract `build_26.zip` over it, then run the check and push:
+One step, in cmd, in the project folder: extract `build_27.zip` over it, run the full check, then push:
 
 ```
-uv sync --locked && uv run ruff check . && uv run ruff format --check . && uv run mypy . && uv run pytest && uv run python -m fanfeed.tools.samples check && git add -A && git commit -m "A13b step 2, parse_match_events" && git push
+uv sync --locked && uv run ruff check . && uv run ruff format --check . && uv run mypy . && uv run pytest && uv run python -m fanfeed.tools.samples check && git add -A && git commit -m "A13c step 1, parser hardening" && git push
 ```

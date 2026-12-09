@@ -96,12 +96,32 @@ class RawIncidentEntry:
 
 
 @dataclass(frozen=True, slots=True)
+class RawIncidentMarker:
+    """An item of an `incidents` list that is not an incident entry (added in A13c step 1).
+
+    `item_index` counts ALL items of the `incidents` lists in source order, entries and markers
+    alike (0, 1, 2...). It equals the entry position when the answer has no marker. `typename`
+    is the wrapper `__typename` if the item is an object with a text one, else None.
+    `has_incident` is True when the item is an object with an object `incident`.
+    """
+
+    item_index: int
+    typename: str | None
+    has_incident: bool
+
+
+@dataclass(frozen=True, slots=True)
 class RawIncidentEntries:
-    """What the reader returns: the entries in source order and how many markers were skipped."""
+    """What the reader returns: the entries in source order and how many markers were skipped.
+
+    `markers` (added in A13c step 1, default none) says where each skipped marker sat, so a later
+    step can tell a harmless marker from a known incident that lost its data.
+    """
 
     entries: tuple[RawIncidentEntry, ...]
     # Items of `incidents` lists that are not incident entries (see the module text). Observed: 0.
     skipped_markers: int
+    markers: tuple[RawIncidentMarker, ...] = ()
 
 
 def _entry(position: int, slot: LineupPlayerSlot, item: object) -> RawIncidentEntry | None:
@@ -133,13 +153,26 @@ def _entry(position: int, slot: LineupPlayerSlot, item: object) -> RawIncidentEn
     )
 
 
+def _marker(item_index: int, item: object) -> RawIncidentMarker:
+    """The marker for an item that `_entry` did not turn into an entry."""
+    wrapper = mapping_of(item)
+    if wrapper is None:
+        return RawIncidentMarker(item_index=item_index, typename=None, has_incident=False)
+    return RawIncidentMarker(
+        item_index=item_index,
+        typename=text_of(wrapper, "__typename"),
+        has_incident=mapping_of(wrapper.get("incident")) is not None,
+    )
+
+
 def read_raw_incident_entries(raw: RawResponse) -> RawIncidentEntries:
     """Read the raw incident entries of a Flashscore `dlie2` answer. Pure: see the module text.
 
     Raises `SourceFormatError` only when the overall structure is not recognised.
     """
     entries: list[RawIncidentEntry] = []
-    skipped = 0
+    markers: list[RawIncidentMarker] = []
+    item_index = 0
     for slot in read_lineup_players(raw):
         items = list_of(slot.player.get("incidents"))
         if items is None:
@@ -147,7 +180,10 @@ def read_raw_incident_entries(raw: RawResponse) -> RawIncidentEntries:
         for item in items:
             entry = _entry(len(entries), slot, item)
             if entry is None:
-                skipped += 1
+                markers.append(_marker(item_index, item))
             else:
                 entries.append(entry)
-    return RawIncidentEntries(entries=tuple(entries), skipped_markers=skipped)
+            item_index += 1
+    return RawIncidentEntries(
+        entries=tuple(entries), skipped_markers=len(markers), markers=tuple(markers)
+    )
