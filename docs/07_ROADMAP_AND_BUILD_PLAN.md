@@ -5,7 +5,7 @@ The project has two parts, built one after the other:
 - **Part A: data source and pipeline.** Setup, first deployment, database, scrapers, matching, validation, scheduling, fallback.
 - **Part B: API infrastructure.** REST API, access rules, Realtime, load testing, app contract, hand-off.
 
-Part A is A01 to A20 plus the inserted steps A02a, A05a, A06a, A06b, A07a to A07c, A08a, A08b, A09a, A13a, A13b, A13c, A14a and A14b. Part B is B01 to B20 plus B06a. The count is a plan, not a cap. Inserted steps use letter suffixes and existing IDs never change.
+Part A is A01 to A20 plus the inserted steps A02a, A05a, A06a, A06b, A07a to A07c, A08a, A08b, A09a, A13a, A13b, A13c, A14a, A14b, A15a and A15b. Part B is B01 to B20 plus B06a. The count is a plan, not a cap. Inserted steps use letter suffixes and existing IDs never change.
 
 Why two parts and not "all parts growing together": the builder does one kind of work at a time, which keeps quality high. The owner decided this and it replaced the earlier vertical-slice idea.
 
@@ -18,7 +18,7 @@ Rules for the planned prompts:
 
 P0 is the owner saving real samples (06_SAMPLE_COLLECTION_GUIDE.md). It runs in parallel with A01 to A06. The helper tool built in A05 makes P0 small for the owner.
 
-## Part A: Data source and pipeline (A01 to A20 plus A02a, A05a, A06a, A06b, A07a, A07b, A07c, A08a, A08b, A09a, A13a, A13b, A13c, A14a, A14b)
+## Part A: Data source and pipeline (A01 to A20 plus A02a, A05a, A06a, A06b, A07a, A07b, A07c, A08a, A08b, A09a, A13a, A13b, A13c, A14a, A14b, A15a, A15b)
 | ID | Step | Needs | Done when |
 |---|---|---|---|
 | A01 | Project skeleton and tooling: pyproject, lockfile, ruff, mypy, pytest, folder structure, settings loader, logging | none | Install, lint, typecheck and tests pass, with real output |
@@ -50,8 +50,10 @@ P0 is the owner saving real samples (06_SAMPLE_COLLECTION_GUIDE.md). It runs in 
 | A14 | Events pipeline: `match_events` (substitutions required), dedupe keys, voided goals and corrections | A12, A13c | Tests pass incl. a disallowed goal. Score and goal events stay consistent. Duplicates rejected |
 | A14a | Lineups storage: migration for `match_lineups`, dedupe, handling lineup changes before kickoff | A13a, A14 | Real samples land in the database, repeat runs create no duplicates and a changed lineup updates correctly |
 | A14b | Lineup polling window in the scheduler, wired to the pipeline | A12, A14a | Tests pass for the window, no overlapping polls and a simulated restart |
-| A15 | Rubiscore adapter: player ratings | A06, A06b, P0 (Rubiscore samples, live and full time) | Offline tests pass on real samples |
-| A16 | Player matching and ratings pipeline: `player_ratings`, save; uses lineup shirt numbers if the samples show them | A14, A14a, A15 | Real samples link to the right players. Unmatched players flagged, never guessed |
+| A15 | Rubiscore ratings part 1: sample study, request configuration, raw ratings reader | A06, A06b, P0 (Rubiscore samples, live and full time) | Offline tests pass on the real samples: the raw rating entries equal an independent count and hand-checked players match the sample |
+| A15a | Rubiscore ratings part 2: raw entries to rating records (rating scale check, team side, players) | A15 | Offline tests pass on the real samples with hand-checked ratings and the observed range is recorded |
+| A15b | Rubiscore ratings part 3: parser hardening, contract kit, adapter, registry, smoke test | A15a | Error and truncation tests and the contract kit pass and the smoke test returns ratings |
+| A16 | Player matching and ratings pipeline: `player_ratings`, save; uses lineup shirt numbers if the samples show them | A14, A14a, A15b | Real samples link to the right players. Unmatched players flagged, never guessed |
 | A17 | 365Scores adapter: fallback fields (lineups and substitutions only if the 365Scores samples show them) | A06, A06b, P0 (365Scores samples) | Offline tests pass on real samples |
 | A18 | Cross-source match linking, `source_mappings`, 365Scores normalized into the same format | A08b, A17 | Real samples link the same match across sources. Unknowns flagged |
 | A19 | Source health and fallback: switching to 365Scores (assists empty) and back (lineups and substitutions only if the 365Scores samples show them) | A14, A18 | A simulated main-source failure switches and recovers |
@@ -91,7 +93,7 @@ Starts when A20 is done.
 | A10, A11, A12 | Flashscore live data in every match state |
 | A13, A14 | Flashscore match detail, ideally with a correction; also a finished match with a red card, an own goal and a missed penalty (their incident names are not in any sample) |
 | A13a, A14a | Flashscore lineup samples |
-| A15, A16 | Rubiscore match pages, live and full time |
+| A15, A15a, A16 | Rubiscore match data (the JSON of `/api/match/{id}`): live, at full time (a substitute with a rating), and before kickoff. The polling files `match_detail_poll_*` must be in the project |
 | A17, A18 | 365Scores fixtures and live data; 365Scores lineup samples if they exist |
 
 ## Build rules (apply to every build)

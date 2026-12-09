@@ -3259,15 +3259,167 @@ uv sync --locked && uv run ruff check . && uv run ruff format --check . && uv ru
 
 The ratings are in `data.match.playerStats` of `GET /api/match/{eventId}?locale=en-US` (also embedded in the page's RSC payload), not in the lineups' `rating` (always null). Unrated players show `rating: 0` with `minutes: 0`. Observed range of the two snapshots: 5.89 to 6.95, scale not shown. Ratings move a lot minute to minute (18 of 22 changed in one minute). 9 of 40 `playerStats` ids are not lineup ids. The poll comparison is BLOCKED: `fixtures_all.zip` was not provided.
 
-## Owner steps for next build
-One step, in cmd, in the project folder:
+## A15 step 2: raw ratings reader and roadmap (build 28)
 
-1. Extract `build_28.zip` over the project folder. Then run the full check (one line):
+**Environment of this build.** I could run code. I could run ruff (the lockfile version; `uv sync --locked` worked) and mypy, so the full check ran. The package registry was reachable (`uv sync` downloaded packages); no other site was tried and no live Rubiscore request was made: only the real samples were read.
+
+**STOP, again: the polling files were NOT in the inputs.** The prompt says the zip holds "ALL the real samples, including the polling files". It does not. `build_28.zip` holds 8 files in `tests/fixtures/rubiscore/` (`.gitkeep`, `_notes.md` and 6 samples) and no `match_detail_poll_*.json`, `live_list_poll_*.json` or `_poll_*.jsonl`. `_notes.md` lists them (87 match data polls in two runs, 123 live list polls), but they are not in the project. So everything that needs the real polls is NOT done and is marked BLOCKED (never invented): the reader on an early, a middle and the last poll; the per-poll count check on the real polls; the time and memory of parsing the real polls; a substitute with a rating (no real sample shows one); the observed rating range at full time. The poll tests are written, proven on a MADE UP folder, and skip with a reason here. The `build_28.zip` of this step holds the same samples as the input (no polling files, none added, none lost). If the owner's own project folder has the polling files, extracting the zip over it leaves them in place and the poll tests will then run for the first time on the owner's machine (see "Owner steps").
+
+**What changed.**
+- New: `src/fanfeed/sources/rubiscore/match_answer.py`: the format helpers (decode the body, find `data.match`, whole-number and number readers, `MatchTeamIds` with `side_of`). Nothing about ratings, so a later lineups or events reader can use it.
+- New: `src/fanfeed/sources/rubiscore/ratings_reader.py`: `RawRatingEntry`, `RawRatingEntries`, `read_raw_rating_entries(raw)`.
+- New: `tests/unit/test_rubiscore_ratings_reader.py` (48 tests) and `tests/unit/test_rubiscore_ratings_polls.py` (7 tests, 3 skipped here).
+- Edited: `docs/07_ROADMAP_AND_BUILD_PLAN.md` (A15 row rewritten; rows A15a and A15b added after it; A15a and A15b added to the Part A list of inserted steps, in the paragraph and in the heading; A16 now needs A15b; the "Sample needs" row for A15, A15a, A16 now says: the match data JSON of `/api/match/{id}`, live, at full time with a substitute with a rating, and before kickoff, and that the polling files must be in the project). `docs/BUILD_LOG.md` (this section, "A15 summary", owner steps).
+- Not changed: any pyproject.toml or ruff setting, any dependency (no new runtime dependency), `RATING_RANGE`, any other foundation doc, `CLAUDE.md`, `tests/contract_kit/runner.py`, the sample tools, `tests/unit/conftest.py` (its Rubiscore guard already hashes every file), the A15 step 1 configuration, any A02 to A13c behavior, any sample. No registry entry, no adapter.
+
+### Sample checksums (SHA-256)
+
+Computed with `sha256sum` before any change and again at the end. Number of files in `tests/fixtures/rubiscore/`: **8 before, 8 after** (0 polling files, 0 added, 0 removed). Files in all of `tests/fixtures/`: 47 before, 47 after. **Result: no sample differs** (`diff` of the two sorted lists is empty, for `rubiscore/` and for the whole of `tests/fixtures/`). No polling file exists, so the full list below is the whole folder:
+```
+e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855  .gitkeep
+5745d23841e79bf6b846e0533bde355ea55015fef1546482836bd9866c7eed1c  _notes.md
+81bbd7240009f7ce67962146ca391794eee6208fba14f4a4d125361c4338561b  fixtures_na_20261129-092201.json
+4b2f97362712a077d5d7bb75a9a39fa78798dbc2b8ffa8cdf8e093a9864d4195  live_list_na_20261129-092138.json
+8b5bf81a6f19753370959a336e67a086b9858d390c2354026380125031d87d43  live_list_na_20261129-092200.html
+6f823f282a2dd55e1ab57d15b05f55ef2af23284434f8d053616dd9fa99f2d60  live_list_na_20261129-164103.json
+ac0e5999cff4dcd76f369f0a0cf9e2fa683a3c035c86b5247c656c4bbb9ce813  match_detail_live_20261129-164002.txt
+b77fa289fb06be65fb7f10094b045a0d231434f2ac147c35ce95c35029d9d7cf  match_detail_live_20261129-164103.json
+```
+These equal the list in "A15 step 1" above.
+
+### The reader
+
+`read_raw_rating_entries(raw: RawResponse) -> RawRatingEntries`. Input: the A06b raw response of `GET /api/match/{eventId}?locale=en-US`. Source chosen in step 1: `data.match.playerStats` of the JSON (the RSC payload holds the same list but is not JSON text and is NOT read). Pure: no I/O, no network, no clock, no logging. One `json.loads` of the body, no regex in the reader, no copy of the body; the entries are built and the decoded answer is dropped.
+
+Output: `RawRatingEntries(entries: tuple[RawRatingEntry, ...], skipped_markers: int)`. Both classes are frozen dataclasses with slots.
+
+| Field of `RawRatingEntry` | Where it sits in the sample | Status |
+|---|---|---|
+| `position` | the index of the entry in `playerStats`, 0, 1, 2... (markers not counted) | not a sample field: the place in the list |
+| `team_side` | `home` or `away`: `playerStats[].teamId` compared with `data.match.home.teamId` and `data.match.away.teamId`. The words are the sample's own (`motm.side`, `events[].side`). None when the id is missing, equals neither side or both | observed in samples (the three ids); the rule is worked out here |
+| `player_id` | `playerStats[].playerId`, whole number, always set | observed in samples (40 of 40) |
+| `team_id` | `playerStats[].teamId`, whole number | observed in samples (40 of 40) |
+| `rating` | `playerStats[].rating`: a float (22 entries) or the integer `0` (18 entries), kept as the file writes it (`6.9` stays 6.9, `0` stays the int 0) | observed in samples (40 of 40) |
+| `minutes` | `playerStats[].minutes`, whole number (10 or 0) | observed in samples (40 of 40) |
+| `passes` | `playerStats[].passes`, whole number | observed in samples (21 of 40); meaning UNVERIFIED, not used for ratings |
+| `passes_accurate` | `playerStats[].passesAccurate`, whole number | observed in samples (20 of 40, always together with `passes`); meaning UNVERIFIED |
+
+Fields I would like and the samples do not hold, NOT invented: a player name, a shirt number, a position and a starter or substitute flag in `playerStats` (they are only in `lineups`, joined by `playerId`, which fails for 9 of 40, see step 1); a rating scale; a "rated" flag; a timestamp of the rating. These are questions for A15a.
+
+How markers are counted: an item of `playerStats` is an entry when it is an object with a whole-number `playerId` (a bool, a text or a float id does not count). Any other item is a skipped marker, counted and not read. UNVERIFIED: the real sample has 0 such items (0 skipped), so this rule is a guess; it is proven only on made up input.
+
+When it raises: `SourceFormatError` through `changed_format` (source and a short safe description, never the body, no `__cause__` or `__context__`) only when the structure is not recognised at all: the body is not JSON text (or not UTF-8, or nested too deeply), the top level is not an object, there is no `data` object, no `data.match` object, or `data.match` has no `playerStats` list. `ok` is not looked at. An empty `playerStats` list gives an empty result. Real samples of other kinds (the RSC text, the home page HTML, the on-air, fixtures and live-events lists) all raise this error, which is tested. Single broken entries, truncation and partial results are A15b.
+
+Anything odd in the samples, as seen by the reader: (1) `playerStats` is sorted by `playerId`, so the two teams are mixed (the first entry is an away player, the first 6 sides are away, home, home, home, home, away); (2) `rating` is the integer `0` for the 18 unrated players while rated values are floats, so a reader or test that converts to float would hide the difference; (3) `passes` can be present without `passesAccurate` (position 10), and a rated player can have neither (position 29); (4) the RSC copy parses as 40 entries by plain count but is not JSON, so the reader refuses it on purpose.
+
+### Tests (offline)
+
+- Entry count on the real browser-captured JSON: 40 by the reader, 40 by a fixed-pattern count of `{"playerId":N,"teamId":N,"rating":` in the raw bytes and 40 by counting `{` in the raw text of the `playerStats` list (no JSON decoding in either); 0 skipped. 20 per team id (44 and 66) by plain count; the raw text proves 44 is the object `"home":{"code":"ARSE"` and 66 is `"away":{"code":"MANC"`.
+- Source order: each entry's raw text occurs once, offsets grow, positions are 0 to 39, ids ascend, sides start away, home, home, home, home, away.
+- Ten players hand-checked in full (below). Each expected value was typed from the raw sample, and a second test proves from the raw bytes that the exact entry text (built from the expected values only) occurs once, sits at the expected index (that many entry starts come before it), is in the expected lineup group (`home starting`, `away subs`, ...) and has the expected team side. A mutation check was done by hand: rounding the rating, swapping the sides, turning `0` into None, sorting, not counting markers, converting the rating to float and putting body text in the error each made tests fail (7 of 7 caught); the reader was then restored byte for byte.
+- Made up input (labelled MADE UP, built in the test): values stay exactly as given (7.25, 6.0 float, 0 int), a marker object and a text item are counted as 2 skipped, a team id that is neither side gives no side, missing keys are None (not 0), values of another type are None, ids of another type make markers, the same team id for both sides gives no side, empty list gives empty result.
+- 14 made up unrecognised bodies (empty, not JSON, not UTF-8, nested 200,000 deep, list at the top, text at the top, error object, `data` a list, no `match`, `match` null, `match` a list, no `playerStats`, `playerStats` text, `playerStats` an object) raise the changed-format error; the message does not contain the secret text in the body, in `str`, `repr` or `args`, and there is no `__cause__` or `__context__`.
+- No network: a fetcher that fails if called is never called, and `socket.socket`, `getaddrinfo` and `create_connection` are patched to fail; made up and real input.
+- Polling files: see below.
+
+### The ten hand-checked players
+
+Read by hand from `match_detail_live_20261129-164103.json` (Arsenal v Manchester City, about 10 minutes in; home team id 44 Arsenal, away team id 66 Manchester City), position = index in `data.match.playerStats`. Role from `data.match.lineups` (the `starting` and `subs` lists).
+
+| Position | playerId | Who (from lineups) | Side | Role | rating | minutes | passes | passesAccurate |
+|---|---|---|---|---|---|---|---|---|
+| 0 | 135295 | Jeremy Doku | away | starter | 6.46 | 10 | 1 | 1 |
+| 2 | 201898 | Ben White | home | substitute, not played | 0 | 0 | none | none |
+| 5 | 254579 | Phil Foden | away | substitute, not played | 0 | 0 | none | none |
+| 10 | 468228 | Jurrien Timber | home | starter | 6.48 | 10 | 2 | none |
+| 12 | 586156 | Marc Guehi | away | starter | 5.89 (the lowest of the file) | 10 | 3 | 2 |
+| 17 | 691401 | Noni Madueke | home | starter | 6.9 (the highest of the file, equals `motm.rating`) | 10 | 3 | 3 |
+| 19 | 774583 | David Raya | home | starter | 6.83 | 10 | 5 | 5 |
+| 29 | 10000275432 | not in `lineups` (one of the 9 ids that do not join) | away | role UNVERIFIED | 6.01 | 10 | none | none |
+| 38 | 10000759190 | Ayyoub Bouaddi | away | starter | 6.24 | 10 | 4 | 3 |
+| 39 | 10000921471 | Floyd Samba | away | substitute, not played | 0 | 0 | none | none |
+
+They cover: starters with a rating on both teams (6), unrated players on both teams (3 unused substitutes, shown as `rating` 0, `minutes` 0, no pass keys), the first and the last entry, and all three shapes of the optional keys. **A substitute WITH a rating is NOT covered: no real sample that exists shows one** (about 10 minutes in, no substitution yet, 22 rated = 22 starters, 18 unrated = 18 substitutes). That requirement of the prompt is BLOCKED until the polling files (second half to full time) are available. A test (`test_a_substitute_with_a_rating_is_not_in_the_real_samples`) says so in the results.
+
+### Polling results
+
+- **Real polls: BLOCKED (files absent).** Nothing was parsed. The 3 real-poll tests skip with the reason "the polling files (match_detail_poll_*.json) are not in tests/fixtures/rubiscore". Per-poll player count, any change of it, the early, middle and last poll comparison and the full time behaviour of `playerStats` are NOT known.
+- What the tests check once the files exist: every file parses and none raises; per file, the entry count equals two plain raw-text counts; positions are 0, 1, 2...; every entry has a side; the count is the same in every poll unless the file is listed in `EXPLAINED_COUNT_CHANGES` (empty; a change makes the test fail with a message that says to report it); total time under 120 s and peak memory under 128 MiB (far above the numbers below, far below the 512 MB host).
+- The same code was run on a MADE UP folder in the tests (stable counts pass; a count change is found unless explained; a poll that cannot be read fails; tracing is always stopped). It was also run by hand, outside the project, on a STAND-IN: the one real JSON sample copied 87 times into `/tmp` as `match_detail_poll_standin_NN.json` (87 is the poll count in `_notes.md`). This is NOT the real polls and says nothing about them.
+
+### Time and memory (stand-in, NOT the real polls)
+
+- One real answer (23,873 bytes): median 0.26 ms per parse (200 runs, max 0.49 ms, no tracemalloc); peak traced memory 135 KiB.
+- 87 parses in a row (the stand-in): 3,480 entries, 22 ms without tracemalloc; with tracemalloc on (as the poll test measures, which slows it) 131 to 144 ms in 3 runs; peak traced memory 201 KiB each time (only one answer is alive at a time). Count 40 in all 87.
+- The real polls' numbers still have to be recorded (BLOCKED). Run `uv run pytest tests/unit/test_rubiscore_ratings_polls.py -s` on a machine that has them: the test prints files, entries, markers, seconds, peak KiB and the distinct counts.
+
+### Real output of the full check
+
+Full check line (rule 4), run in this build:
 ```
 uv sync --locked && uv run ruff check . && uv run ruff format --check . && uv run mypy . && uv run pytest && uv run python -m fanfeed.tools.samples check
 ```
-Then push to GitHub:
+- `uv sync --locked`: OK ("Resolved 39 packages", "Checked 37 packages").
+- `uv run ruff check .`: All checks passed!
+- `uv run ruff format --check .`: 296 files already formatted. (`uv run ruff format .` was run after the last code change, and the files were never wrapped by hand.)
+- `uv run mypy .`: Success: no issues found in 278 source files.
+- `uv run pytest`: **3653 passed, 91 skipped, 39 errors.** All 39 errors are the same `FileNotFoundError` for `tests/fixtures/tool_tests/HANDMADE_small.har` (8 in `test_samples_inspect.py`, 1 in `test_samples_poll.py`, 8 in `test_samples_request_and_check.py`, 22 in `test_samples_save.py`). That made up file is in git but is NOT in the zip (the zip rule leaves out `*.har`), exactly as in build 28 step 1 and build 25. It is not caused by A15 (no file of those tests was touched). On the owner's machine the file exists, so the line should show 0 errors. Because of these errors, the `&&` chain stops at pytest in this workspace, so the last item was run on its own. Before this step: 3601 passed, 88 skipped, 39 errors; this step adds 52 passed and 3 skipped (the new tests). The 91 skips: 3 are the new real-poll tests (reason: the polling files are absent), 1 is the step 1 polling-files guard test, 1 is the old smoke test needing `FANFEED_SMOKE_REQUEST_FILE`, 2 are Flashscore smoke tests, 84 need `TEST_DATABASE_URL` (a real PostgreSQL).
+- `uv run python -m fanfeed.tools.samples check`: "No rule violations. Missing items are only a report, not an error." (exit 0).
+- Service start: `python -m fanfeed` started and `GET http://127.0.0.1:8000/health` answered `200` (`{"status":"ok","environment":"local",...,"database":{"status":"not_configured",...}}`).
+- Sample checksums before and after: identical (8 files in `tests/fixtures/rubiscore/`, 47 in `tests/fixtures/`).
+
+### What was NOT verified
+
+- Everything that needs the polling files (see the STOP above): the reader on an early, middle and last poll, the per-poll count, the time and memory on the real polls, a substitute with a rating, the rating range and behaviour at full time.
+- The rating scale and what `0` means (A15a). `RATING_RANGE` was not touched.
+- The marker rule (no real marker exists), and what an answer for a match that has not started looks like (no sample: does `playerStats` exist? An answer without the key raises now).
+- That `playerStats` always lists the full squad (40 in the one real sample).
+- Anything live: no request was made.
+- The 39 HAR-based sample tool tests ran as errors here (see the check output): the made up `HANDMADE_small.har` is not in the zip.
+
+### Decisions and assumptions
+
+1. The reader reads the JSON endpoint only. The RSC payload is refused (not JSON). This follows the step 1 request configuration.
+2. Team side is the sample's own words `home` and `away` as text (None when unknown). Turning it into an enum or a domain value is A15a.
+3. `team_side` is worked out from three ids because `playerStats` has no side. If both home and away ids are equal, or the entry's id is neither, the side is None: nothing is guessed.
+4. An entry needs a whole-number `playerId`; everything else is optional and None when missing or of another type (as the Flashscore reader does). Distinguishing the two is A15b.
+5. A missing `playerStats` list raises (the structure is not the one observed); an empty list does not. A15b may change the first once a pre-match sample exists.
+6. `match_answer.py` repeats four tiny helpers of the Flashscore `pq_answer.py` instead of importing them, so one source does not depend on the other and no Flashscore code was touched.
+7. The poll test fails on an unexplained count change instead of only printing it, because the prompt asks for changes to be explained or reported. It cannot be tuned here without the files; if it fails on the owner's machine the output says which files differ.
+
+### Open problems
+
+- The polling files must be put in the project (or sent) so that the poll tests and the full time facts can be done.
+- The 9 `playerStats` ids that are not lineup ids (A15a and A16).
+- `0` as "no rating" versus the domain rating range of 0 to 10 (A15a).
+
+## A15 summary
+
+**What A15 built.** Step 1: the Rubiscore sample study (`What the Rubiscore samples show`, the ratings source study) and the request configuration `src/fanfeed/sources/rubiscore/match_config.py` (match data URL, referer builder, four headers) with tests and a guard that hashes every Rubiscore sample. Step 2: the raw ratings reader (`match_answer.py`, `ratings_reader.py`) with 55 tests (52 pass, 3 skipped: the real-poll tests), the roadmap rewrite (A15 part 1, new A15a and A15b, A16 needs A15b) and this log. Not built, by plan: rating records and scale (A15a), hardening, contract kit, adapter, registry, smoke test (A15b), linking (A16, A18).
+
+**What the samples showed (five lines).**
+1. The ratings are in `data.match.playerStats` of `GET /api/match/{eventId}?locale=en-US` (40 entries, 20 per team, sorted by `playerId`), also embedded in the page's RSC payload; `lineups[].rating` is always null.
+2. An entry has `playerId`, `teamId`, `rating`, `minutes` and sometimes `passes` and `passesAccurate`; there is no name, shirt number, position or side.
+3. A player who has not played is `rating` 0 (integer) with `minutes` 0; all 18 are unused substitutes, all 22 starters are rated.
+4. Ratings move a lot between two snapshots one minute apart (18 of 22 changed, by -0.80 to +0.71).
+5. 9 of 40 `playerStats` ids are not lineup ids (one alias proven: Khusanov 10000606219 versus 1646651), so joining by id fails for them.
+
+**Observed rating range.** Over the two real snapshots (about 10 minutes in): minimum 5.89, maximum 6.95 (JSON 5.89 to 6.9, RSC 6.05 to 6.95). The scale is NOT shown. The range over a whole match is BLOCKED (polls absent).
+
+**Everything still UNVERIFIED.** The rating scale and the domain range 0 to 10; what `0` means in every case; whether a starter on the pitch can be unrated; a substitute with a rating; full time behaviour; the real polls (count, change, time, memory); a pre-kickoff answer; the marker rule; whether any header is needed; whether `internalId` works as well as `eventId`; rate limits and terms; how long the endpoint stays as it is; `tz` behaviour; the meaning of `passes` and `passesAccurate`.
+
+**Open questions for A15a.**
+1. Please put the polling files (or `fixtures_all.zip`) in the project so the real polls can be read. Without them the rating range, the full time behaviour and a substitute with a rating cannot be recorded.
+2. Is `rating` 0 (with `minutes` 0) "not rated", always? (A15a would turn it into "no record", not a rating of 0.)
+3. What is the rating scale? The samples only show 5.89 to 6.95 so far. Should `RATING_RANGE` stay 0.0 to 10.0 until the polls say otherwise?
+4. For the 9 ids that are not in `lineups`: should A15a keep the raw `playerId` and leave the player unlinked (A16 matches), as proposed?
+5. Should the record carry the side as the text `home` or `away`, or the existing domain side type?
+
+## Owner steps for next build
+One step, in cmd, in the project folder:
+
+1. Extract `build_28.zip` over the project folder (your own folder keeps any polling files that are already in it; the zip has none). Then run the full check (one line), then push to GitHub:
 ```
-git add -A && git commit -m "A15 step 1, Rubiscore sample study and request configuration" && git push
+uv sync --locked && uv run ruff check . && uv run ruff format --check . && uv run mypy . && uv run pytest && uv run python -m fanfeed.tools.samples check && git add -A && git commit -m "A15 step 2, Rubiscore raw ratings reader" && git push
 ```
-(For the next chat, attach `fixtures_all.zip` again: it did not arrive with this build.)
+(For the next chat, attach `fixtures_all.zip` or the `tests/fixtures/rubiscore` folder with the polling files: they did not arrive with this build either.)
