@@ -2970,9 +2970,161 @@ uv run python -m fanfeed.tools.samples check   No rule violations. Missing items
 ## A13c step 2 summary
 The events parser passes the contract kit (10 checks; one sub-case documented as not applicable), the adapter is built and registered for match detail, and the real finished sample gives 5 and 6 goals end to end. Next: step 3 (smoke test, decision, open items, roadmap).
 
-## Owner steps for next build
-One step, in cmd, in the project folder: extract `build_27.zip` over it, run the full check, then push:
+## A13c step 3: smoke test and docs (build 27)
 
+**Environment.** I could run code. I could run ruff 0.16.9 (the lockfile pins 0.17.6, so the owner's run is the final word on formatting). I had NO internet: `uv sync --locked` failed with a DNS error, so selectolax, curl_cffi, structlog, psycopg, fastapi and pytest-asyncio were not installed. The full check line (rule 4), the full `uv run mypy .`, the full `uv run pytest`, and the service start with `/health` were therefore NOT run. What I did run, and how, is under "Real output of checks". The live sites were not accessed.
+
+### What changed
+- NEW `tests/integration/test_flashscore_detail_smoke.py`: the opt-in smoke test `test_flashscore_match_detail_real_world_smoke`. Skipped with a clear reason unless `FANFEED_SMOKE_FLASHSCORE_DETAIL` is exactly `1`. It builds the real `CurlFetcher` inside a `ResilientFetcher` (one attempt, no retry), asks `FlashscoreEventsAdapter` for the events of the finished sample match ONCE, and asserts (1) more than zero events and (2) the goal events per team equal what the parser gives on the saved finished sample (`lineups_finished_20261207-105333.json`, replayed offline). The event id is read from the `_notes.md` entry of that sample and the team names from the saved answer (`Atl. Madrid`, `Betis`); no URL or header is written in the file. Overrides: `FANFEED_SMOKE_DETAIL_EVENT_ID`, `FANFEED_SMOKE_DETAIL_HOME`, `FANFEED_SMOKE_DETAIL_AWAY` (empty means default). With another event id the saved sample cannot be compared, so only the first check applies and the report says so. It prints only counts and the first three events (minute, kind, player), never raw data. The name holds `detail`, so `-k detail` selects it.
+- NEW `tests/unit/test_flashscore_detail_smoke_guard.py` (48 offline tests): skipped for every value except exactly 1 (11 values, as the file mark and as a real child pytest run for 3 of them: "1 skipped", nothing passed or failed); the file imports no network library (checked with `ast`), builds nothing at import, holds no URL-like text, no credential word, reads only its four variables and uses `os.environ` once; import and collection make no network attempt (also with the switch set to 1, collection only); the default match comes from `_notes.md` and the saved answer (the configured builder gives back the exact notes URL); the overrides; one request, no retry, typed error text without body text; the report (`events: 22`, goals home 5 away 6, three event lines, no raw fragments); the two checks fail with clear reasons; the real finished answer still has its recorded SHA-256. Plain functions with their own event loop, so they do not depend on the pytest-asyncio mode.
+- EDITED `tests/integration/conftest.py`: `SMOKE_TEST_FILES` gained `test_flashscore_detail_smoke.py`. Without it the database skip of that conftest would hide the new test behind the wrong reason. Test setup only; a guard test covers it. The earlier guard test of that conftest is unchanged.
+- No change to the parser, adapter, registry, pyproject.toml, any sample tool or any real sample. No new dependency. No file under `tests/fixtures/flashscore`, `rubiscore` or `scores365`. No bug found.
+
+### Docs edits (each one)
+- `docs/08_DECISIONS_LOG.md`: added D40 (Flashscore is the source for match events), D41 (the parser rules, ten rules in one row: nine from "A13c step 1" and the content type rule from step 2), D42 (the query hash lives in one place, failure ends in a typed error, the smoke test is the early warning). D1 to D39 untouched (a diff of the old and new file shows no removed line). D40 to D42 are PROPOSALS, marked as not yet confirmed by the owner.
+- `docs/09_OPEN_ITEMS.md`: REMOVED: nothing. I checked all 13 old items: none is answered by A13 to A13c (the samples from all three sources are still not all there; the builder's internet and code access is still open; the Render CPU question was measured only on this machine, not on the host). ADDED 8: the hash stability and headers (UNVERIFIED); the real content type (UNVERIFIED); the unobserved incident kinds (own goal, red card, second yellow, missed penalty, VAR, extra time, first-half added time); the unpublished lineup case (UNVERIFIED); the empty body conflict between kit rule 3 and the A06b table (owner decision); the two guessed limits and the `errors` key rule; the missing raw kind or penalty field; the team names A14 must pass.
+- `docs/07_ROADMAP_AND_BUILD_PLAN.md`: no change needed. The A13, A13b and A13c rows already match what was built (A13c: parser hardening, contract kit, adapter, registry, smoke test; "done when" holds, the smoke test returning events is the owner's run).
+- `docs/BUILD_LOG.md`: this section, "A13c summary", and the new owner steps. No other foundation file and not CLAUDE.md.
+
+### Sample checksums (SHA-256) of `tests/fixtures/flashscore/`
+Before (computed from the input zip, 28 files with `.gitkeep`):
 ```
-uv sync --locked && uv run ruff check . && uv run ruff format --check . && uv run mypy . && uv run pytest && uv run python -m fanfeed.tools.samples check && git add -A && git commit -m "A13c step 2, events adapter" && git push
+e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855  .gitkeep
+18e8744b8ddc1c952db7fa940523f3c09aaae2ffbf405b901726090751e9a992  _notes.md
+4bd8a9876c5075242f9b5beb28593f43acd0ad70502fe7bc953514ebbf895076  fixtures_na_20261129-091451.html
+08a2adca4a1faebd47f08cb76029eb7be02831deb4ff1e7e0fd944c921ceeaae  fixtures_na_20261129-091452.json
+a5da13d2c685d1d9ad726adf247d0aa6de4f8b30239c0b33accd544ba446fc74  fixtures_na_20261130-202219.html
+c1bd642677f91097a8cd5d9348066da479ef49ecb941ca3b22869e2850876ce0  fixtures_na_20261130-202221.json
+86d3ec99aa5f1a565ed304f8df638f813202d90e49f5037892824bc752c77850  lineups_finished_20261207-105333.json
+f374656c534a7c1b4b37aee8a2973462e575d00fb2aac32ffac242e833123a2e  match_detail_finished_20261207-105303.html
+4abcd0300816a136f109d98e6d15bd18312836e7579582a69c54d9689d1da41b  match_detail_finished_20261207-105305.json
+d7152e96e932e2c0db47e1f51b8c77d3d9f662df26998cd3a7c190b7f1f16adb  match_detail_finished_20261207-105306-2.json
+59611b3b070fe454c506f942b33e8e720344e15f7d3e32200c3c9755f349d8d7  match_detail_finished_20261207-105306-3.json
+50e88c3e65d5dde508ab3e6cdf733ada3ec9dc910436abc43617d9a242fdfc61  match_detail_finished_20261207-105306.json
+0ea6b588371de167c5793c527abf7cfaa1ae28eb607faea383c2d9c6d106d57e  match_detail_finished_20261207-105333.json
+6404dc673b1373a73b7a02c13fe6b9d71ad5babacb78803975f5e604b2aa0a89  match_detail_finished_20261207-105335-2.json
+13f24f148988aed5e55fc6e01c68b3db5a3e762d151e16ddb26b5e9ab3bb6af8  match_detail_finished_20261207-105335.json
+394f50c6d93556d9cd5a5e726710813791f9f4d13daa9524eb030ee85b2a65ab  match_detail_finished_20261207-105337-2.json
+3c6ae51af6dfbdb9f018802a822d840eeae648e08ba00e47b32450b5eae96341  match_detail_finished_20261207-105337.json
+4abcd0300816a136f109d98e6d15bd18312836e7579582a69c54d9689d1da41b  match_detail_finished_20261207-105339.json
+f59d787f8e2a9aac5abbdac81d0f5464aac4f54916a2048ad13d01ac50323e11  match_detail_live_20261129-164504.json
+fd77c059a25ed3e78a76c41cf75c5fa288a8929ce43190d0428864d28e98e50c  match_detail_live_20261129-164505-2.json
+a6997f65de373c2caf092ebf1ff6d807ae8c8434a41622ba9e8b6613b10ee3c8  match_detail_live_20261129-164505-3.json
+144c34cdb08816cd88a253b635f069572b042c849859759b0cd139bb8156c437  match_detail_live_20261129-164505.json
+3fb06197c853fa2cb4f255a6330fbf8d4c6970b6d31f1efa4c5fd3adbc3f21bf  match_detail_live_20261129-164508.json
+f7b7ea49461d0e2bc513eccba55c1f7aac62c0c78b70f5db4d1b96dc5fa550c7  match_detail_live_20261129-164509-2.json
+4a6e55b34535707bbafe394b060b5a8ab0d6046db954e79345a48ab0a082aa5f  match_detail_live_20261129-164509.json
+7a631bd9d8cccb1950d0e9ea1ccd2b77e42f024871f86df35c6d908633c90778  match_detail_live_20261129-164515.txt
+93a18b909ba21b0dc12d1e7c266df1b65cf3cae947fef1f390ab07bfb746e840  match_detail_live_20261129-164521.txt
+7fb126af690c66d75983ac6161e6198ec9fa95f15e0ded9709f05423b6cd9147  match_detail_live_20261129-164557.txt
+```
+After (computed from the output folder):
+```
+e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855  .gitkeep
+18e8744b8ddc1c952db7fa940523f3c09aaae2ffbf405b901726090751e9a992  _notes.md
+4bd8a9876c5075242f9b5beb28593f43acd0ad70502fe7bc953514ebbf895076  fixtures_na_20261129-091451.html
+08a2adca4a1faebd47f08cb76029eb7be02831deb4ff1e7e0fd944c921ceeaae  fixtures_na_20261129-091452.json
+a5da13d2c685d1d9ad726adf247d0aa6de4f8b30239c0b33accd544ba446fc74  fixtures_na_20261130-202219.html
+c1bd642677f91097a8cd5d9348066da479ef49ecb941ca3b22869e2850876ce0  fixtures_na_20261130-202221.json
+86d3ec99aa5f1a565ed304f8df638f813202d90e49f5037892824bc752c77850  lineups_finished_20261207-105333.json
+f374656c534a7c1b4b37aee8a2973462e575d00fb2aac32ffac242e833123a2e  match_detail_finished_20261207-105303.html
+4abcd0300816a136f109d98e6d15bd18312836e7579582a69c54d9689d1da41b  match_detail_finished_20261207-105305.json
+d7152e96e932e2c0db47e1f51b8c77d3d9f662df26998cd3a7c190b7f1f16adb  match_detail_finished_20261207-105306-2.json
+59611b3b070fe454c506f942b33e8e720344e15f7d3e32200c3c9755f349d8d7  match_detail_finished_20261207-105306-3.json
+50e88c3e65d5dde508ab3e6cdf733ada3ec9dc910436abc43617d9a242fdfc61  match_detail_finished_20261207-105306.json
+0ea6b588371de167c5793c527abf7cfaa1ae28eb607faea383c2d9c6d106d57e  match_detail_finished_20261207-105333.json
+6404dc673b1373a73b7a02c13fe6b9d71ad5babacb78803975f5e604b2aa0a89  match_detail_finished_20261207-105335-2.json
+13f24f148988aed5e55fc6e01c68b3db5a3e762d151e16ddb26b5e9ab3bb6af8  match_detail_finished_20261207-105335.json
+394f50c6d93556d9cd5a5e726710813791f9f4d13daa9524eb030ee85b2a65ab  match_detail_finished_20261207-105337-2.json
+3c6ae51af6dfbdb9f018802a822d840eeae648e08ba00e47b32450b5eae96341  match_detail_finished_20261207-105337.json
+4abcd0300816a136f109d98e6d15bd18312836e7579582a69c54d9689d1da41b  match_detail_finished_20261207-105339.json
+f59d787f8e2a9aac5abbdac81d0f5464aac4f54916a2048ad13d01ac50323e11  match_detail_live_20261129-164504.json
+fd77c059a25ed3e78a76c41cf75c5fa288a8929ce43190d0428864d28e98e50c  match_detail_live_20261129-164505-2.json
+a6997f65de373c2caf092ebf1ff6d807ae8c8434a41622ba9e8b6613b10ee3c8  match_detail_live_20261129-164505-3.json
+144c34cdb08816cd88a253b635f069572b042c849859759b0cd139bb8156c437  match_detail_live_20261129-164505.json
+3fb06197c853fa2cb4f255a6330fbf8d4c6970b6d31f1efa4c5fd3adbc3f21bf  match_detail_live_20261129-164508.json
+f7b7ea49461d0e2bc513eccba55c1f7aac62c0c78b70f5db4d1b96dc5fa550c7  match_detail_live_20261129-164509-2.json
+4a6e55b34535707bbafe394b060b5a8ab0d6046db954e79345a48ab0a082aa5f  match_detail_live_20261129-164509.json
+7a631bd9d8cccb1950d0e9ea1ccd2b77e42f024871f86df35c6d908633c90778  match_detail_live_20261129-164515.txt
+93a18b909ba21b0dc12d1e7c266df1b65cf3cae947fef1f390ab07bfb746e840  match_detail_live_20261129-164521.txt
+7fb126af690c66d75983ac6161e6198ec9fa95f15e0ded9709f05423b6cd9147  match_detail_live_20261129-164557.txt
+```
+`diff` of the two lists is empty: 28 of 28 identical. No sample differs.
+
+### Real output of checks
+Run here (Python 3.13.18, ruff 0.16.9, no internet):
+```
+uv sync --locked             FAILED: failed to lookup address information (no internet). NOT run.
+ruff check .                 All checks passed!
+ruff format --check .        289 files already formatted   (287 before + 2 new)
+```
+`ruff format` was run after every code change (it reformatted one of my new files; the second pass changed nothing).
+The next lines were run with local STAND-IN modules for the packages that could not be installed (a permissive fake of structlog, psycopg, psycopg_pool, fastapi, selectolax, tenacity and curl_cffi, kept outside the project and NOT in the zip). This is NOT the real check: with stand-ins, 557 tests fail and 39 error (everything that really needs selectolax, fastapi, pytest-asyncio or the `.har` file). To prove my change caused none of them I ran the same command on the unchanged input zip:
+```
+input zip, stand-ins:   557 failed, 2948 passed, 107 skipped, 39 errors
+this build, stand-ins:  557 failed, 2996 passed, 108 skipped, 39 errors
+```
+The two lists of failed and errored tests are identical (diff empty). The difference is +48 passed (the new guard tests) and +1 skipped (the smoke test, skipped with its reason: "FANFEED_SMOKE_FLASHSCORE_DETAIL is not set to 1 ..."). The 48 new tests also passed on their own: `48 passed`. `python -m fanfeed.tools.samples check`: No rule violations. NOT run: `uv run mypy .` (only the two new files were checked, with no error of their own; the other errors were the missing packages), the full `uv run pytest` with the real packages, the service start and `/health`. On the owner's machine the expected counts are the build 27 step 2 numbers plus 48 passed and 1 skipped (3526 + 48 passed, 86 + 1 skipped, and the 39 HAR tests passing there): that is an expectation, NOT verified.
+
+### What was NOT verified
+- The smoke test itself (it needs the live site and the owner's machine). The owner runs it (see "Owner steps").
+- The full check line, mypy for the whole project, and the service start with real packages (no internet here).
+- The format check with ruff 0.17.6 (I had 0.16.9).
+- Everything the A13c summary lists as UNVERIFIED.
+
+### Decisions and assumptions (PROPOSALS)
+- The saved-sample comparison is made only for the default event id; a different match has no saved answer.
+- The report prints the saved sample's goal counts too, so the owner's pasted output shows both sides.
+- The smoke test has its own policy (one attempt) like the fixtures smoke test; it does not import from that file.
+- The smoke test file name is added to the integration conftest's list; no other file of that list changed.
+
+### Open problems
+- If Flashscore sends another content type, or the hash is stale, the owner's run will fail with a typed error (`SourceFormatError` or a fetch error) naming it: that is the intended early warning, not a bug.
+- The 39 `.har` tests cannot run from the project zip alone (the owner's rule leaves `*.har` out). They run in the owner's folder.
+
+## A13c summary
+
+**What A13c built.**
+- Step 1 (parser hardening): `events_checks.py` and a hardened `events_parser.py` (rules below), one additive change to the raw incident reader (`markers`), 165 offline tests.
+- Step 2: the contract kit run, `events_adapter.py` (`FlashscoreEventsAdapter`, match detail capability), its registry entry, the JSON content type check, 70 offline tests.
+- Step 3: the opt-in smoke test (`-k detail`), its 48 guard tests, D40 to D42, 8 open items, this summary.
+
+**The parser rules (D41).** (1) Empty body or 204: valid empty result. (2) Not the expected JSON, or an `errors` key: `SourceFormatError`. (3) Malformed participants, players, `incidents` lists or sides: raise. (4) A known kind with no `incident` object, or the reverse: raise. (5) Duplicate incident ids: first kept, one warning per dropped copy. (6) Unknown kinds and goal reasons: skipped and counted. (7) A known incident missing a required part: raise, naming the position. (8) Player on equals player off: raise; minute above 130: warning, kept; more than 25 goals for a side: raise. (9) No incidents in a well-formed answer: empty result. (10) A non-JSON content type: raise; missing header accepted.
+
+**The truncation finding.** The finished and in-play answers are one JSON object on one line with no trailing newline. A cut of one JSON object never parses, so truncation is detected from the format (proved with 16 cuts). It cannot catch a complete JSON with fewer events: rules 3, 4 and 7 do. Content-Length is not compared.
+
+**The measurements (this machine, not the 512 MB host).** Finished answer (68,182 B, 22 events): 1.71 ms per parse, tracemalloc peak 357 KiB. In-play answer (51,531 B, 1 event): 1.22 ms, 250 KiB. Process peak RSS 36.5 MiB. The test limits (2 s, 64 MiB) are far above these and far below 512 MB.
+
+**The contract kit result.** 5 rules x 2 real samples = 10 checks, all passed. Rule 3, "empty body", cannot apply as the kit states it: the kit wants an error, the A06b table makes it a valid empty result. A local copy of the rule turns only that sub-case around; the stock kit is unchanged and a test proves it fails on exactly that sub-case. End to end with the real finished sample: Atl. Madrid 5 goals, Betis 6 (the owner's external hint said Atletico Madrid 5, Real Betis 6; the sample agrees).
+
+**Everything still UNVERIFIED.**
+- Live behaviour of everything: the smoke test is the first real request; the six request headers; whether a plain client works; how long the hash `dlie2` stays valid; the content type of the real answer.
+- Own goals, red cards, second yellows, missed penalties, VAR or cancelled goals, extra time, first-half added time (no samples): skipped and counted, so a goal count can be lower than the score.
+- The unpublished lineup case (the parser raises), the `errors` key, the meaning of `isHidden` (ignored), the limits 130 and 25 (guesses).
+- The 512 MB host, ruff 0.17.6 on this build's new files, the full check on this build, the 39 HAR tests here.
+
+**Open questions for A14.**
+1. Which team names does A14 pass to the adapter, and where do they come from (the fixture record's names may differ from the incidents answer's names, which the parser checks exactly)?
+2. A14 dedupe: is the lineup incident id (`source_event_id`) the dedupe base? A penalty goal's id differs from the momentum answer's id.
+3. Does A14 want a raw incident kind or a penalty field on the event records (not there today)?
+4. How should A14 treat an unpublished lineup (the parser raises) and an empty body (A06b says valid empty result, kit rule 3 says error)?
+5. Voided goals and corrections: no sample shows one. Can the owner capture a finished match with a red card, an own goal, a second yellow, a missed penalty and a disallowed goal?
+6. Should live polling use the full answer only (`dlie2`) or also the delta (`dlieu`, with `removedIncidents`)?
+
+## Owner steps for next build
+One step, in cmd, in the project folder:
+
+1. Extract `build_27.zip` over the project folder. Then run the full check (one line):
+```
+uv sync --locked && uv run ruff check . && uv run ruff format --check . && uv run mypy . && uv run pytest && uv run python -m fanfeed.tools.samples check
+```
+Then the optional real-world test (one real request to Flashscore), three separate lines:
+```
+set FANFEED_SMOKE_FLASHSCORE_DETAIL=1
+uv run pytest tests\integration -k detail -s -v
+set FANFEED_SMOKE_FLASHSCORE_DETAIL=
+```
+Paste the printed output back to the chat. It shows only counts and three events. A failure with a typed error name is also useful: paste it too. Then push to GitHub:
+```
+git add -A && git commit -m "A13c step 3, smoke test and docs" && git push
 ```
