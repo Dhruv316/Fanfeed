@@ -15,6 +15,7 @@ import pytest
 FIXTURES = Path(__file__).resolve().parents[1] / "fixtures"
 HANDMADE_HAR = FIXTURES / "tool_tests" / "HANDMADE_small.har"
 FLASHSCORE_SAMPLES = FIXTURES / "flashscore"
+RUBISCORE_SAMPLES = FIXTURES / "rubiscore"
 MIGRATIONS = Path(__file__).resolve().parents[2] / "supabase" / "migrations"
 
 HarFactory = Callable[[list[dict[str, Any]]], Path]
@@ -82,6 +83,37 @@ def match_detail_sample_guard() -> Iterator[dict[str, str]]:
         every_name = before.keys() | after.keys()
         names = sorted(name for name in every_name if before.get(name) != after.get(name))
         message = "a test changed the real match detail samples in tests/fixtures/flashscore: "
+        pytest.fail(message + ", ".join(names))
+
+
+def hash_rubiscore_samples(folder: Path) -> dict[str, str]:
+    """File name -> SHA-256 of EVERY file in the Rubiscore samples folder (A15).
+
+    That is the samples, the polling files and `_notes.md`. A missing folder gives an empty
+    result. The files are only read.
+    """
+    if not folder.is_dir():
+        return {}
+    return {
+        path.name: hashlib.sha256(path.read_bytes()).hexdigest()
+        for path in sorted(folder.iterdir())
+        if path.is_file()
+    }
+
+
+@pytest.fixture(scope="session", autouse=True)
+def rubiscore_sample_guard() -> Iterator[dict[str, str]]:
+    """Hash the real Rubiscore samples before the session, check them after it (A15).
+
+    Yields the hashes taken before. No test may change a real sample.
+    """
+    before = hash_rubiscore_samples(RUBISCORE_SAMPLES)
+    yield before
+    after = hash_rubiscore_samples(RUBISCORE_SAMPLES)
+    if after != before:
+        every_name = before.keys() | after.keys()
+        names = sorted(name for name in every_name if before.get(name) != after.get(name))
+        message = "a test changed the real samples in tests/fixtures/rubiscore: "
         pytest.fail(message + ", ".join(names))
 
 

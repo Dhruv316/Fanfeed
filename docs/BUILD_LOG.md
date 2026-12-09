@@ -3111,20 +3111,163 @@ The two lists of failed and errored tests are identical (diff empty). The differ
 5. Voided goals and corrections: no sample shows one. Can the owner capture a finished match with a red card, an own goal, a second yellow, a missed penalty and a disallowed goal?
 6. Should live polling use the full answer only (`dlie2`) or also the delta (`dlieu`, with `removedIncidents`)?
 
-## Owner steps for next build
-One step, in cmd, in the project folder:
+## Build 28, prompt A15 step 1 of 2: Rubiscore ratings, sample study and request configuration (build_28)
 
-1. Extract `build_27.zip` over the project folder. Then run the full check (one line):
+**Environment of this build.** I could run code. I could run ruff 0.17.6 (the lockfile version) and `uv sync --locked` worked, so the full check ran. The package registry was reachable ( worked); no other site was tried. No live Rubiscore request was made: only the real samples were read.
+
+**STOP: `fixtures_all.zip` was NOT in the inputs of this build.** Only the prompt and `build_27_2.zip` arrived. The build 27 zip holds 8 files in `tests/fixtures/rubiscore/` and none of the polling files (`match_detail_poll_*`, `live_list_poll_*`, `_poll_*.jsonl`). So everything below that needs the polls is NOT done and is marked BLOCKED: the early, middle and last poll comparison, the observed rating minimum and maximum over the polls, and the full time behaviour. Nothing was invented to fill the gap. The owner must send `fixtures_all.zip` (see "Questions" in the report and "Owner steps for next build"). `build_28.zip` therefore holds the samples that build 27 had, NOT the polling files.
+
+**What changed.**
+- New: `src/fanfeed/sources/rubiscore/match_config.py` (typed immutable configuration, two pure URL builders, no I/O).
+- New: `tests/unit/test_rubiscore_match_config.py` and `tests/unit/test_rubiscore_samples_unchanged.py`.
+- Edited: `tests/unit/conftest.py` gained a session guard, `rubiscore_sample_guard`, that hashes EVERY file in `tests/fixtures/rubiscore` (polling files and `_notes.md` included) before and after the session. Earlier guards are unchanged.
+- Not changed: any pyproject.toml or ruff setting, any dependency, `RATING_RANGE`, any foundation doc, `CLAUDE.md`, `tests/contract_kit/runner.py`, the sample tools, any A02 to A13c behavior. No sample was added, edited or renamed.
+
+### Sample checksums (SHA-256)
+
+`fixtures_all.zip` was absent, so nothing was extracted. Before and after: 47 files in `tests/fixtures/` (flashscore 28, rubiscore 8, scores365 9, tool_tests 1, plus the flashscore.zip file), 0 added, 0 changed, 0 pre-existing sample differs (`diff` of the two sorted checksum lists is empty). Full checksums of `tests/fixtures/rubiscore/` (identical before and after):
+```
+e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855  .gitkeep
+5745d23841e79bf6b846e0533bde355ea55015fef1546482836bd9866c7eed1c  _notes.md
+81bbd7240009f7ce67962146ca391794eee6208fba14f4a4d125361c4338561b  fixtures_na_20261129-092201.json
+4b2f97362712a077d5d7bb75a9a39fa78798dbc2b8ffa8cdf8e093a9864d4195  live_list_na_20261129-092138.json
+8b5bf81a6f19753370959a336e67a086b9858d390c2354026380125031d87d43  live_list_na_20261129-092200.html
+6f823f282a2dd55e1ab57d15b05f55ef2af23284434f8d053616dd9fa99f2d60  live_list_na_20261129-164103.json
+ac0e5999cff4dcd76f369f0a0cf9e2fa683a3c035c86b5247c656c4bbb9ce813  match_detail_live_20261129-164002.txt
+b77fa289fb06be65fb7f10094b045a0d231434f2ac147c35ce95c35029d9d7cf  match_detail_live_20261129-164103.json
+```
+
+## What the Rubiscore samples show
+
+All entries "observed in samples" unless marked. The labels in the file names were assigned by guess; the corrected labels are in this table only (no file was renamed). Times are UTC.
+
+| Kind (file name) | Size | Request (from `_notes.md`) | What it holds, by content | Match | Useful for ratings |
+|---|---|---|---|---|---|
+| `live_list_na_20261129-092138.json` | 10,944 B | `GET /api/onair?locale=en-US&tz=Asia%2FCalcutta` | NOT a live list. One league block (English Premier League, `competitionId` 66): 30 matches, all `status: "pre"`, kickoffs 2026-11-29 12:00 to 2026-12-12 17:30. Entry: `time`, `status`, `home`/`away` (`code`, `name`, `score`, `id`, `countryCode`), `ts`, `eventId`, `internalId`, `customId`, `slug`, `hasOdds`, `indexable` | Arsenal v Manchester City is entry with `eventId` 10000167312 | No ratings. Identifiers only |
+| `live_list_na_20261129-092200.html` | 371,448 B | `GET https://rubiscore.com/` | The Rubiscore homepage as HTML (title "Live Football Scores, Fixtures, Results & Standings"), 55 match links of the form `/football/match/{slug}-{customId}`. No `/api/` path, no `playerStats` | Contains `arsenal-manchester-city-laR` | No |
+| `fixtures_na_20261129-092201.json` | 17,010 B | `GET /api/scheduled-events?date=2026-11-29&locale=en-US&page=1&limit=40&tz=Asia%2FCalcutta&_geo=IN&tzOffset=19800` | Fixtures of one day, page 1 of more (`hasNextPage: true`): 12 league groups, 40 matches, kickoffs 2026-11-28 19:30 to 2026-11-29 17:30, same entry shape as the on-air list | Arsenal v Manchester City, `status: "pre"` | No ratings. Identifiers only |
+| `live_list_na_20261129-164103.json` | 18,765 B | `GET /api/live-events?locale=en-US` | A light live scoreboard: 154 matches, all `status: "live"`, entries `id`, `status`, `statusDesc` ("1st half", "2nd half", missing for 11), `periodTs`, `ts`, `homeScore`, `awayScore`. No team names | Entry `id` 10000167312, "1st half", 0-0 | No ratings. Gives status and score only |
+| `match_detail_live_20261129-164103.json` | 23,873 B | `GET /api/match/10000167312?locale=en-US`, 2026-11-29 16:41:03 | **The match data JSON** (`{"ok": true, "data": {"match", "tabs", "breadcrumb", "seo"}}`), one line. `data.match` has 49 keys: identity, teams, `events`, statistics, `lineups`, `playerStats`, `motm`, `highlights`, `h2h`, `recentForm` | Arsenal v Manchester City, status `live`, about 10 minutes in | **YES: the ratings source** (`data.match.playerStats`) |
+| `match_detail_live_20261129-164002.txt` | 46,195 B | `GET /football/match/arsenal-manchester-city-laR?_rsc=vnK4PaYVN0qlWCna` with header `rsc: 1`, 2026-11-29 16:40:02 | NOT plain match data. A Next.js "RSC" flight payload (content type `text/x-component`, 24 lines). Line 20 (`13:["$","$L14",null,{"initialMatch":{...`) embeds the SAME match model as the JSON, with the same `playerStats`, plus page chrome (messages, SEO) | Same match, about 10 minutes in | Yes, as a second copy of the same data. Harder to read than the JSON |
+| `match_detail_poll_*.json` with `_poll_match_detail_*.jsonl` manifests | **files ABSENT in this build** | `GET /api/match/10000167312?locale=en-US` repeated every 60 s | Per `_notes.md` only (NOT observed in samples here): run 20261129-165211, 75 polls 16:52:12 to 18:06:12; run 20261129-181937, 12 polls 18:19:38 to 18:30:37; total 87, all "ok" per the notes | Arsenal v Manchester City, second half to full time | Expected to be the key kind. BLOCKED |
+| `live_list_poll_*.json` with `_poll_live_list_*.jsonl` manifests | **files ABSENT in this build** | `GET /api/onair?locale=en-US&tz=Asia%2FCalcutta` | Per `_notes.md` only: runs 20261129-141710 (1 poll), 141739 (2), 142214 (120, 14:22:14 to 16:21:14); 123 polls; note says "EPL 14:05 UTC block". Given the content of the same URL in the sample above, they may hold the same league block, UNVERIFIED | Another set of matches | Probably no. BLOCKED |
+| `_notes.md` | 20,837 B | not a response | Sampler notes; the unlabeled entries and the TODO fields are still empty. "Headers that were needed" is empty for every entry | | Source of URLs and headers |
+
+## A15 step 1: sample study and request configuration
+
+### Where the ratings are (observed in samples)
+
+- **Location.** `data.match.playerStats` (JSON) or `initialMatch.playerStats` (RSC text). A list of 40 objects, one per squad member (20 per team, sorted by `playerId` ascending). Keys: `playerId` (int), `teamId` (int), `rating` (number), `minutes` (int), and sometimes `passes` and `passesAccurate` (21 of 40 have `passes`, 20 of those have `passesAccurate`).
+- **NOT in `lineups`.** Every `lineups.home|away.starting|subs[].rating` (40 of 40, in both files) is `null`. The `rating` there must not be used.
+- **Two more places repeat one rating:** `data.match.motm` (`name`, `side`, `playerId`, `rating`, `award: "topRated"`) and `highlights.topRated` (`name`, `team` code, `rating`, `side`, `href`). Both repeat a `playerStats` value.
+- **Team side.** `teamId` equals `home.teamId` (44, Arsenal) or `away.teamId` (66, Manchester City): 20 entries each.
+- **Player identity in `playerStats`:** only `playerId` and `teamId`. No name, shirt number or position. Those are in `lineups` (`num`, `name`, `pos` one of G, D, M, F, `playerId`, `href`, `club`, `clubCode`, `age`, `captain` on starters, `nav` on some) which is a separate list.
+- **Joining the two by `playerId` works for 31 of 40 and FAILS for 9.** 9 `playerStats` ids are not in the lineups (10000275432, 10000276700, 10000296867, 10000305755, 10000356694, 10000468760, 10000606219, 10000696603, 10000707204) and 9 lineup players are not in `playerStats` (Tzolis, Calafiori, Saliba, Hincapie Reyna for Arsenal; Ndiaye, Gvardiol, Khusanov, Vitor nunes, allan for Manchester City). The counts agree per side and per role (2 unmatched Arsenal starters and 2 rated unmatched Arsenal ids; 3 and 3 for City; 2 and 2 unused substitutes each side), but nothing in the payload says which is which. ONE alias is proven: in the RSC file `motm` is Abdukodir Khusanov with `playerId` 10000606219 and rating 6.95, while the lineup gives him 1646651; `highlights.topRated.href` is `/football/player/abdukodir-khusanov-nc9nuz`, a third form. So a player can have a numeric lineup id and a long `1000...` stats id. UNVERIFIED for the other 8: do NOT guess (A16 matching, and a question for the owner below).
+
+### The rating value (observed in samples)
+
+- JSON number. Non-zero values are floats with 1 or 2 decimals (trailing zeros are dropped: 6.3, 6.5, 6.9, 5.89, 6.01). The unrated value is the integer `0`.
+- **Observed minimum and maximum over the real samples that exist (non-zero):** minimum 5.89 (JSON file), maximum 6.95 (RSC file). Per file: JSON 5.89 to 6.9, RSC 6.05 to 6.95.
+- **How counted, independently of any parser:** `grep -o '"rating":[0-9][0-9.]*'` on each raw file, drop the `0` lines, `sort -n`, take the first and last. Each file gives 42 numeric tokens (40 `playerStats` + `motm` + `highlights.topRated`), of which 18 are `0` and 24 are non-zero (22 distinct players + the 2 repeats). `grep -c '"rating":null'` gives 40 (the lineups). A Python read of the JSON gave the same numbers.
+- **The scale is NOT shown.** Both files are about 10 minutes into the match, so the range is narrow (5.89 to 6.95). The site text in the RSC messages says only "Ratings combine 130+ on-ball events with positional impact and game state — updated live every 60 seconds." (key `rubiMethodDescription`); it gives no scale. The domain `RATING_RANGE` (0.0 to 10.0) is NOT changed in this build and is still UNVERIFIED. The observed range over the polls (which cover full time) is BLOCKED. Note that `0` is below any observed real rating, so the domain lower bound 0.0 would let a "not rated" 0 through as a real rating: A15a must treat `0` as "no rating", not convert it.
+
+### Players without a rating (observed in samples)
+
+- In `playerStats`: `rating: 0` together with `minutes: 0` and no `passes` keys. 18 of 40 in each file, and all 18 are the substitutes (9 per team; 14 checked through the lineups, the other 4 by team and count only). All 22 starters have a non-zero rating and `minutes` > 0.
+- In `lineups`: `rating: null` for everybody.
+- A starter who is on the pitch but not yet rated: NOT observed (no sample). Whether such a player shows `0` or a missing entry is UNVERIFIED.
+
+### Early, middle and last poll: BLOCKED (polls absent)
+
+I could not do the comparison the prompt asks for. What the two snapshots I do have show (RSC 16:40:02 and JSON 16:41:03, about one minute apart, both about 10 minutes into the match): the same 40 ids; 22 rated in both; **18 of the 22 ratings differ**, by -0.80 to +0.71 (for example 135295: 6.41 to 6.46; 240440: 6.7 to 6.3; 428410: 6.79 to 6.09); `minutes` goes from 7 to 10; `motm` changes (Khusanov 6.95 to Madueke 6.9); `lineups`, statistics and `momentum` also differ. So ratings move strongly early in a match, but the early to full time behaviour is not shown.
+
+### What else is in the same payload (observed, nothing built for it)
+
+- Lineups: `lineups.home|away.starting` (11) and `subs` (9), `lineupsStatus: "confirmed"`, `formation` empty, managers, `absentees` (injured or doubtful players).
+- Events: `events` list (here one goal: `side`, `min` 10, `eid` "1:goal:1-0", `type`, `player` empty, `score` "1–0").
+- Score and clock: `home.goals`, `away.goals`, `status` and `eventLifecycle` ("live"), `kickoffTs`, `periodTs`. A `minute` key exists only in the RSC file and then as the string `"$undefined"` (RSC's marker for a missing value); `finishKind`, `suspendedMs`, `statusDesc`, `penalties` are the same.
+- Statistics, momentum per minute, `possessionHalves`, `h2h`, `recentForm`, referee, venue, weather.
+- The on-air, fixtures and live-events lists hold NO ratings and no lineups: they give identifiers, kickoff, status and score only.
+
+### Oddities (observed in samples)
+
+1. The JSON (16:41:03) shows score 0-0 but its `events` list a goal at minute 10 with score 1-0; the RSC file captured a minute earlier shows 1-0. The `live-events` list at 16:41:03 shows 0-0 too. So `goals` can lag `events` or the reverse.
+2. In the RSC file `playerStats.minutes` is 7 while the goal event is at minute 10.
+3. `time` in the lists (e.g. "16:30") equals the UTC time of `ts` although the requests carried `tz=Asia/Calcutta` (UTC+05:30). UNVERIFIED what `tz` does.
+4. The on-air endpoint returned an upcoming-matches league block, not live matches.
+
+### Identifiers per match (for A16 and A18; nothing is linked here)
+
+| Source (sample) | Fields |
+|---|---|
+| on-air and fixtures lists (`/api/onair`, `/api/scheduled-events`) | `eventId` (int, 10000167312; all 214 ids in the three lists are 11 digits starting 10000, but the rule is not proven), `internalId` (always equal to `eventId`), `customId` ("laR", mixed case, 2 to 4 letters in the samples), `slug` ("arsenal-manchester-city", home then away), `ts` (epoch seconds, UTC), `time` ("16:30", the UTC clock time, see oddity 3), `status` ("pre"), `home`/`away`: `id` (team id, 44 and 66), `name`, `code` (4 letters, "ARSE", "MANC", but "LIVE" for Liverpool FC), `score`, `countryCode`; league: `competitionId` 66, `leagueId` "premier-league-66" (on-air) or `leagueId` int, `leagueSlug` (fixtures) |
+| live-events list | `id` (= `eventId`), `ts`, `periodTs`, `statusDesc`, `homeScore`, `awayScore`; no names |
+| match data | `eventId`, `internalId`, `slug`, `shortcode` (= `customId`), `date` ("Sun, 29 Nov 2026"), `kickoff` ("16:30"), `kickoffTs` (1795969800 = 2026-11-29 16:30:00 UTC), `home`/`away`: `teamId`, `name`, `code`, `slug`, `href` |
+| match page URL | `/football/match/{slug}-{customId}` |
+
+### The request configuration
+
+- **URL:** `https://rubiscore.com/api/match/{match_id}?locale=en-US`, `match_id` = `eventId`. The built URL for 10000167312 equals the URL in `_notes.md` for the live JSON sample and the URL of both polling runs (a test reads `_notes.md` itself).
+- **Headers (4, all observed in every match data request):** `accept: */*`, `cache-control: no-cache`, `pragma: no-cache`, `priority: u=1, i`. Referer is built per match by `build_match_page_url(slug, short_code)` (`https://rubiscore.com/football/match/arsenal-manchester-city-laR`, equal to the notes' referer) and added with `request_headers(referer=...)`. Left out: `accept-language` (the owner's browser setting, `en-GB,en-US;q=0.9,en;q=0.8,hi;q=0.7` in these samples; `locale=en-US` already fixes the language), and everything A06 drops (accept-encoding, user-agent, sec-*).
+- **Not copied:** `_rsc=vnK4PaYVN0qlWCna` and the `rsc`, `next-router-state-tree`, `next-url` headers of the page request. The `_rsc` value looks like a build or session token. Not needed, because the JSON endpoint holds the same data (question 3 below).
+- **UNVERIFIED (also in code comments):** whether any header is needed (the polls used six headers plus browser impersonation and got 87 "ok" answers per the notes; no plainer request was tried); whether `internalId` works as well as `eventId`; the rate limits and terms (`_notes.md` terms field is empty); how long this endpoint stays as it is.
+
+### Real output of the checks
+
+See "Real output of the full check" below.
+
+### What was NOT verified
+
+- Everything about the polls: early, middle and last behaviour, full time, the rating range at full time, any change of the status or score fields (files absent).
+- The rating scale. The domain range constant was not touched.
+- Any live behaviour: no request was made.
+- How the 9 unmatched ids map to players (one alias proven).
+- Whether a starter on the pitch can be unrated.
+- Whether the site needs any header, or the referer.
+
+### Decisions and assumptions
+
+1. Match id is a digits-only string (the samples' ids are plain integers); the length is not enforced.
+2. `eventId` is the match id; `internalId` is equal in all samples but not used.
+3. The referer builder is part of the configuration because all three match data requests in the notes show a match-specific referer; it is optional (`request_headers()` works without it).
+4. Accept-language left out like in the Flashscore configuration.
+5. The Rubiscore guard hashes every file in the folder (not only some patterns), so polling files are covered once they are present; one guard test skips with a reason until they are.
+
+### Open problems
+
+- Polling files missing (see top).
+- The id mismatch in `playerStats` versus `lineups` (A16 and A15a).
+- The `0` rating and the domain lower bound.
+
+## Real output of the full check
+
+Full check line (rule 4), run in this build:
 ```
 uv sync --locked && uv run ruff check . && uv run ruff format --check . && uv run mypy . && uv run pytest && uv run python -m fanfeed.tools.samples check
 ```
-Then the optional real-world test (one real request to Flashscore), three separate lines:
+- `uv sync --locked`: OK (37 packages checked).
+- `uv run ruff check .`: All checks passed!
+- `uv run ruff format --check .`: 292 files already formatted.
+- `uv run mypy .`: Success: no issues found in 274 source files.
+- `uv run pytest`: **3601 passed, 88 skipped, 39 errors.** All 39 errors are the same `FileNotFoundError` for `tests/fixtures/tool_tests/HANDMADE_small.har`. That made-up file is in git (`.gitignore` allows `HANDMADE_*.har`) but is NOT in the build 27 zip (the zip rule leaves out `*.har`), so the 39 HAR-based sample tool tests cannot run in this workspace. It is not caused by A15 (no file of those tests was touched). Same note as build 25 ("the 39 HAR tests"). On the owner's machine the file exists, so the line should show 0 errors. The 88 skips: 1 is the new polling-files guard test (reason above), 1 is the old smoke test needing `FANFEED_SMOKE_REQUEST_FILE`, 2 are Flashscore smoke tests, 84 need `TEST_DATABASE_URL` (a real PostgreSQL).
+- New tests alone: 27 passed, 1 skipped (`tests/unit/test_rubiscore_match_config.py`, `tests/unit/test_rubiscore_samples_unchanged.py`).
+- `uv run python -m fanfeed.tools.samples check`: "No rule violations." (it lists the 2 unlabeled samples of the other sources as TODO only).
+- Service start: `python -m fanfeed` started and `GET /health` answered `200` (`{"status":"ok","environment":"local",...,"database":{"status":"not_configured"}}`).
+- Sample checksums before and after: identical (see above).
+
+## A15 step 1 summary
+
+The ratings are in `data.match.playerStats` of `GET /api/match/{eventId}?locale=en-US` (also embedded in the page's RSC payload), not in the lineups' `rating` (always null). Unrated players show `rating: 0` with `minutes: 0`. Observed range of the two snapshots: 5.89 to 6.95, scale not shown. Ratings move a lot minute to minute (18 of 22 changed in one minute). 9 of 40 `playerStats` ids are not lineup ids. The poll comparison is BLOCKED: `fixtures_all.zip` was not provided.
+
+## Owner steps for next build
+One step, in cmd, in the project folder:
+
+1. Extract `build_28.zip` over the project folder. Then run the full check (one line):
 ```
-set FANFEED_SMOKE_FLASHSCORE_DETAIL=1
-uv run pytest tests\integration -k detail -s -v
-set FANFEED_SMOKE_FLASHSCORE_DETAIL=
+uv sync --locked && uv run ruff check . && uv run ruff format --check . && uv run mypy . && uv run pytest && uv run python -m fanfeed.tools.samples check
 ```
-Paste the printed output back to the chat. It shows only counts and three events. A failure with a typed error name is also useful: paste it too. Then push to GitHub:
+Then push to GitHub:
 ```
-git add -A && git commit -m "A13c step 3, smoke test and docs" && git push
+git add -A && git commit -m "A15 step 1, Rubiscore sample study and request configuration" && git push
 ```
+(For the next chat, attach `fixtures_all.zip` again: it did not arrive with this build.)
