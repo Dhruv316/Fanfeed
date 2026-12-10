@@ -3415,11 +3415,82 @@ uv sync --locked && uv run ruff check . && uv run ruff format --check . && uv ru
 4. For the 9 ids that are not in `lineups`: should A15a keep the raw `playerId` and leave the player unlinked (A16 matches), as proposed?
 5. Should the record carry the side as the text `home` or `away`, or the existing domain side type?
 
+## A15a step 1: mapping decisions, record fields, rating range (build 29)
+
+**Environment.** I could run code and ruff (0.17.6, `uv sync --locked` worked, so the full check ran). The package registry was reachable; no other site was tried and no live Rubiscore request was made. Only the real samples were read.
+
+**STOP, third time: the polling files are NOT in the zip.** The prompt says `build_28.zip` holds the polling files. It holds 8 files in `tests/fixtures/rubiscore/` (`.gitkeep`, `_notes.md` and 6 samples) and no `match_detail_poll_*`, `live_list_poll_*` or `_poll_*.jsonl`. So the observed rating minimum and maximum below are over the TWO answers that hold ratings, not over a whole match, and the scale is NOT established.
+
+**STOP, new: names, shirt numbers and positions are not in the raw entries.** The prompt expects them in the player entry. In the samples `playerStats` has only `playerId`, `teamId`, `rating`, `minutes`, `passes`, `passesAccurate`. `name`, `num` and `pos` are only in `lineups`, joined by `playerId`, which works for 31 of 40 players. The other 9 (5 of them rated starters, 4 unused substitutes) have no name anywhere (checked by hand in the JSON sample). So 5 of the 22 rated players cannot get a `player_name` today. This is question 1 of the report.
+
+**What changed.**
+- New: `src/fanfeed/sources/rubiscore/rating_mapping.py` (all mapping decisions, small pure functions).
+- Edited: `src/fanfeed/sources/records.py`: `PlayerRatingRecord` gained three OPTIONAL fields (`source_player_id`, `shirt_number`, `position`, all default None; same types as `LineupEntryRecord`; every old field and way of building the record is unchanged). Docstring updated.
+- Edited: `src/fanfeed/domain/models.py`: comment on `RATING_RANGE` only. The value is unchanged (0.0, 10.0).
+- New tests: `tests/unit/test_rubiscore_rating_mapping.py`, `tests/unit/test_rubiscore_rating_range.py`, `tests/unit/test_rating_record_extension.py`. No earlier test was edited, weakened or deleted (the A02 range tests pass unchanged).
+- Not changed: pyproject.toml or any ruff setting, any dependency, any foundation doc, `CLAUDE.md`, `tests/contract_kit/runner.py`, the reader, the sample tools, any sample.
+
+### Sample checksums (SHA-256)
+`tests/fixtures/rubiscore/`: **8 files before, 8 after** (0 polling files). All of `tests/fixtures/`: 47 before, 47 after. `diff` of the sorted lists: empty, **no sample differs**.
+```
+e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855  .gitkeep
+5745d23841e79bf6b846e0533bde355ea55015fef1546482836bd9866c7eed1c  _notes.md
+81bbd7240009f7ce67962146ca391794eee6208fba14f4a4d125361c4338561b  fixtures_na_20261129-092201.json
+4b2f97362712a077d5d7bb75a9a39fa78798dbc2b8ffa8cdf8e093a9864d4195  live_list_na_20261129-092138.json
+8b5bf81a6f19753370959a336e67a086b9858d390c2354026380125031d87d43  live_list_na_20261129-092200.html
+6f823f282a2dd55e1ab57d15b05f55ef2af23284434f8d053616dd9fa99f2d60  live_list_na_20261129-164103.json
+ac0e5999cff4dcd76f369f0a0cf9e2fa683a3c035c86b5247c656c4bbb9ce813  match_detail_live_20261129-164002.txt
+b77fa289fb06be65fb7f10094b045a0d231434f2ac147c35ce95c35029d9d7cf  match_detail_live_20261129-164103.json
+```
+
+### Mapping decisions (evidence: `match_detail_live_20261129-164103.json` and `match_detail_live_20261129-164002.txt`)
+| What | Decision | Evidence |
+|---|---|---|
+| Rating value | `float(value)`, no rounding, no rescaling. Type: JSON number; 22 floats with 1 or 2 decimals (6.9, 5.89, 6.46); whole numbers other than 0 never seen (a made up 7 becomes 7.0) | `playerStats[].rating` in both files |
+| Unrated | the number `0` (int or float) is `NOT_RATED`, a value that is not a number, never a rating of 0 | 18 of 18 zeros have `minutes` 0 and are substitutes who did not play; no other "no rating" form in `playerStats` |
+| Missing, `null`, wrong type | NOT unrated: raises, naming the position. The reader gives None for all three | none is in a real `playerStats` (`lineups[].rating` is `null` for 40 of 40 but is not read) |
+| Out of scale | outside `RATING_RANGE`, NaN, infinity, bool, text: raises, naming the position, never the value | made up tests |
+| Team side and name | `home` gives the home name, `away` the away name (names are parameters, returned as given); anything else, None included, raises with the position | `teamId` 44 is `home` Arsenal, 66 is `away` Manchester City |
+| Player name | passed through exactly (no trimming, no case change); non-text or blank raises | lineups `name`: "allan", "Vitor nunes", "Rúben Dias" |
+| Shirt number | whole number 1 or more as it is; None and 0 give None; other types or negative raise | lineups `num` is an int 1 to 82; `motm.num` is 0 for Madueke whose lineup `num` is 20 |
+| Position | text as written; None and "" give None; no check against G, D, M, F | lineups `pos` is one of G, D, M, F; `motm.pos` is "" for Madueke whose lineup `pos` is M |
+| Source player id | `playerStats[].playerId` as text | whole number in 40 of 40 (774583, 10000275432); 9 of them are not lineup ids |
+
+The shirt number, position and name functions take a value that the caller found in `lineups`. HOW the caller finds the lineup entry is not decided here (step 2, and question 1).
+
+### Rating range and scale decision
+- **Observed minimum 5.89, maximum 6.95** (non-zero values), over every file in `tests/fixtures/rubiscore/`. Per file: JSON 5.89 to 6.9, RSC text 6.05 to 6.95. Only these two files hold ratings; the other 4 samples and `_notes.md` hold none.
+- **Counted by:** `grep -o -E '\\?"rating\\?":[-0-9.eE+]+'` on each raw file, drop the `0` lines, `sort -n`, first and last. Each ratings file gives 42 tokens (40 `playerStats` + `motm` + `highlights.topRated`), 18 of them `0`, so 24 non-zero each, 48 in all; `"rating":null` is 40 per file (lineups). The test uses the same method with a regular expression over the raw bytes.
+- **Scale: NOT established, so `RATING_RANGE` is unchanged at (0.0, 10.0).** Both answers are about 10 minutes into one match, and the only site text about ratings (`rubiMethodDescription`: "Ratings combine 130+ on-ball events ... updated live every 60 seconds.", and the labels "Player rating", "Average team rating") gives no scale. The extremes 5.89 and 6.95 are not a scale and were not used. The comment on the constant now says so. 0.0 stays the lower bound; the source's `0` never reaches it because the mapping reports it as unrated.
+
+### Tests
+New: 95 passed (mapping 81, range 5, record 9). Full `uv run pytest`: 3748 passed, 91 skipped, 39 errors (before this step: 3653 passed, 91 skipped, 39 errors). The 39 errors are the same missing made up `tests/fixtures/tool_tests/HANDMADE_small.har` as in builds 25 and 28 (the zip rule leaves out `*.har`); they are not caused by this step. Other checks: `uv sync --locked` OK; `ruff check` All checks passed; `ruff format --check` all files already formatted; `mypy` no issues in 282 source files; `samples check` No rule violations. The real values are copied from the raw sample with a comment each; made up values are labelled. The sample guard in `tests/unit/conftest.py` (all files, before and after the session) is unchanged, and the range test also hashes before and after reading.
+
+### What was unobserved / NOT verified
+- The scale; the range over a whole match; anything at full time; a substitute with a rating; every polling file.
+- A `0` for a player with minutes above 0; a missing or `null` rating in `playerStats`; a starter not yet rated.
+- Names, shirt numbers and positions of the 9 `playerStats` ids that are not in the lineups.
+- That the lineup `playerId` equals the `playerStats` `playerId` for the 31 that join (the join was checked on the one sample only).
+- That `0` for `num` and "" for `pos` mean "not given" in `lineups` too (seen only in `motm`).
+- The record class strips surrounding spaces of text (the existing `NonEmptyStr`); the mapping does not. No real name has surrounding spaces.
+- Service start: `python -m fanfeed` answered `/health` with 200.
+
+### Decisions and assumptions
+1. Unobserved "no rating" forms raise instead of being guessed as unrated (A15b may relax this).
+2. The mapping looks at the rating value only, not at `minutes`.
+3. Optional record fields, same types as `LineupEntryRecord`; the source id is text like the other source ids.
+4. Team names are parameters (`data.match.home.name` and `away.name`: "Arsenal", "Manchester City"); step 2 reads them.
+5. Scale unchanged; no outside knowledge was used.
+
+### Open problems
+- Where the player name comes from for the 9 unjoined ids (question 1).
+- The polling files (third time).
+- The scale.
+
 ## Owner steps for next build
 One step, in cmd, in the project folder:
 
-1. Extract `build_28.zip` over the project folder (your own folder keeps any polling files that are already in it; the zip has none). Then run the full check (one line), then push to GitHub:
+1. Extract `build_29.zip` over the project folder. Then run the full check (one line), then push to GitHub:
 ```
-uv sync --locked && uv run ruff check . && uv run ruff format --check . && uv run mypy . && uv run pytest && uv run python -m fanfeed.tools.samples check && git add -A && git commit -m "A15 step 2, Rubiscore raw ratings reader" && git push
+uv sync --locked && uv run ruff check . && uv run ruff format --check . && uv run mypy . && uv run pytest && uv run python -m fanfeed.tools.samples check && git add -A && git commit -m "A15a step 1, Rubiscore rating mapping" && git push
 ```
-(For the next chat, attach `fixtures_all.zip` or the `tests/fixtures/rubiscore` folder with the polling files: they did not arrive with this build either.)

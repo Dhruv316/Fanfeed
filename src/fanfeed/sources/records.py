@@ -206,8 +206,16 @@ class LineupEntryRecord(MatchRecord):
 
 class PlayerRatingRecord(MatchRecord):
     """A player's rating in one match, from one source. The range is the domain's RATING_RANGE
-    (unverified until A15 checks it against real Rubiscore samples)."""
+    (still unverified: the real Rubiscore samples do not show the scale, see docs/BUILD_LOG.md).
+
+    The three optional fields (A15a) are for matching players across sources in A16. Each is None
+    when the source does not give it: `source_player_id` is the source's own player id as text,
+    `shirt_number` and `position` are the same as in `LineupEntryRecord`.
+    """
 
     team_name: NonEmptyStr
     player_name: PlayerName
     rating: Rating
+    source_player_id: NonEmptyStr | None = None
+    shirt_number: ShirtNumber | None = None
+    position: NonEmptyStr | None = None

@@ -20,7 +20,9 @@ from fanfeed.domain.common import (
 from fanfeed.domain.enums import LineupRole, MatchStatus, Source
 
 # Allowed player rating range as (lowest, highest), both inclusive.
-# UNVERIFIED until A15 checks it against real Rubiscore samples.
+# STILL UNVERIFIED (A15a step 1): the real Rubiscore samples hold ratings from 5.89 to 6.95 (about
+# 10 minutes into one match) and do not show the scale, so the range is unchanged. Rubiscore
+# writes the integer 0 for a player who has not played: that is "not rated", not a rating.
 RATING_RANGE: Final[tuple[float, float]] = (0.0, 10.0)
 
 
