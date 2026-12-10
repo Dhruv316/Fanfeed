@@ -3487,10 +3487,105 @@ New: 95 passed (mapping 81, range 5, record 9). Full `uv run pytest`: 3748 passe
 - The polling files (third time).
 - The scale.
 
+## A15a step 2: parse_player_ratings and real-sample checks (build 29)
+
+**Environment.** I could run code and ruff (0.17.6, `uv sync --locked` worked, so the full check ran). The package registry was reachable; no other site was tried and no live Rubiscore request was made. Only the real samples were read.
+
+**STOP, fourth time: the polling files are NOT in the zip.** `build_29.zip` holds 8 files in `tests/fixtures/rubiscore/` (`.gitkeep`, `_notes.md`, 6 samples) and no `match_detail_poll_*`, `live_list_poll_*` or `_poll_*.jsonl`. So the early, middle, last-before-full-time and last poll checks are written but SKIP with a reason, and the "rating that differs between the early and the last poll" is checked on a STAND-IN: the RSC file (16:40:02) against the JSON (16:41:03), one minute apart.
+
+**STOP, carried over: 5 rated players have no name.** Step 1 question 1 is still open. The record needs `player_name`; 5 of the 22 rated `playerStats` entries (positions 29, 31, 33, 34, 35) have ids that are not in `lineups`, and the answer holds no name for them. Nothing is invented: these entries are skipped, counted in `skipped`, and named in `warnings` with their position and source player id. This is a PROPOSAL (question 1 below); it is the only skip that is not "unrated".
+
+### What changed
+- New: `src/fanfeed/sources/rubiscore/ratings_parser.py` with `parse_player_ratings(raw) -> ParseResult[PlayerRatingRecord]`. No parameters besides the response: the match id (`data.match.eventId`) and both team names (`data.match.home.name`, `away.name`) are in the payload and are used as Rubiscore writes them.
+- New: `tests/unit/test_rubiscore_ratings_parser.py` (50 tests: 46 pass, 4 skip, the 4 poll kinds).
+- Not changed: any earlier source file (reader, mapping, records, domain), any earlier test, pyproject.toml or ruff settings, dependencies, `tests/contract_kit/runner.py`, foundation docs, `CLAUDE.md`, the sample tools, any sample. No bug fix was needed.
+
+### How the parser works
+Empty answer (204 or blank body): valid empty result (A06b table: ratings). Then the A15 reader, then `data.match` for the match id, team names and a `playerId` index of `lineups.home|away.starting|subs`. Per entry in source order: source player id, team side (`resolve_team_name`), rating (`map_rating_value`). NOT_RATED gives no record and the warning `skipped entry at position N: not rated`. A rated entry whose id is not in the lineups gives `skipped entry at position N: rated, but player id X is not in the lineups, so it has no player name`. Otherwise name, shirt number and position come from the lineup entry through the step 1 functions, and the record is built (model refusal raises outside the `except`). Reader markers are counted with one warning line. `skipped` = unrated + unnamed + markers. Raises `SourceFormatError` naming the position, never content, for: side not home or away (unrated entries too), rating missing, null, text, bool, list, not finite or outside `RATING_RANGE`, bad player id, broken lineup name, number or position of a rated player, lineup player on the other side. Raises without a position for: no whole-number `eventId`, missing or blank team name, equal team names, missing `lineups` or one of its four lists, a lineup item without a player id, a lineup player id listed twice.
+
+### Counts per sample kind
+| Kind | Records | Skipped unrated | Skipped unnamed | Entries | Independent count |
+|---|---|---|---|---|---|
+| browser-captured JSON `match_detail_live_20261129-164103.json` | 17 | 18 | 5 | 40 | 17 / 5 / 18 |
+| RSC text `match_detail_live_20261129-164002.txt` | refused (not JSON), typed error | | | | |
+| early poll, middle poll, last poll before full time, last poll | BLOCKED (files absent; tests skip) | | | | |
+
+Independent count: a fixed regular expression over the raw bytes finds each `{"playerId":N,"teamId":N,"rating":X` entry start; `X` written `0` is unrated; a rated id is "named" when the raw text holds the lineup form `"playerId":N,"href":"/football/player/` exactly once. No JSON decoding.
+
+### The hand-checked ratings
+Read by hand from the raw `match_detail_live_20261129-164103.json`: rating from `data.match.playerStats[index]`, name, `num`, `pos` from the lineup entry with the same `playerId`. A test also finds each value in the raw text at that index and in that lineup entry.
+
+| Index | playerId | Team | Name | Num | Pos | Rating | Why |
+|---|---|---|---|---|---|---|---|
+| 0 | 135295 | Manchester City | Jeremy Doku | 11 | M | 6.46 | first entry (start) |
+| 1 | 189856 | Arsenal | Ezri Konsa | 15 | D | 6.5 | one decimal |
+| 4 | 240440 | Arsenal | Gabriel dos Santos Magalhães | 6 | D | 6.3 | one decimal; 6.7 in the RSC file a minute earlier |
+| 9 | 428410 | Manchester City | Gianluigi Donnarumma | 1 | G | 6.09 | away goalkeeper |
+| 12 | 586156 | Manchester City | Marc Guehi | 6 | D | 5.89 | lowest |
+| 17 | 691401 | Arsenal | Noni Madueke | 20 | M | 6.9 | highest, `motm` |
+| 19 | 774583 | Arsenal | David Raya | 1 | G | 6.83 | home goalkeeper |
+| 20 | 793684 | Manchester City | Matheus Nunes | 27 | D | 6.6 | one decimal |
+| 21 | 900168 | Manchester City | Erling Haaland | 9 | F | 6.33 | forward |
+| 38 | 10000759190 | Manchester City | Ayyoub Bouaddi | 32 | M | 6.24 | last record (end) |
+
+Substitutes: Ben White (index 2, home) and Floyd Samba (index 39, the last entry) are `rating` 0 and give no record. A substitute WITH a rating and a whole-number rating are in no real sample (BLOCKED / not observed). Rating change: 240440 is 6.7 at 16:40:02 (RSC, line 20) and 6.3 at 16:41:03 (JSON); both values asserted.
+
+### Time and memory (largest real sample that holds ratings, the 23,873-byte JSON)
+Median 0.68 ms per parse over 200 runs (max 1.86 ms), without tracemalloc. With tracemalloc on: 5.65 ms, peak traced memory 146,006 bytes (about 143 KiB). The test limits are 5 s and 16 MiB.
+
+### Sample checksums (SHA-256)
+Before (from the input zip) and after: `tests/fixtures/rubiscore/` 8 files, all of `tests/fixtures/` 47 files; `diff` empty, **no sample differs**. 0 polling files.
+```
+e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855  .gitkeep
+5745d23841e79bf6b846e0533bde355ea55015fef1546482836bd9866c7eed1c  _notes.md
+81bbd7240009f7ce67962146ca391794eee6208fba14f4a4d125361c4338561b  fixtures_na_20261129-092201.json
+4b2f97362712a077d5d7bb75a9a39fa78798dbc2b8ffa8cdf8e093a9864d4195  live_list_na_20261129-092138.json
+8b5bf81a6f19753370959a336e67a086b9858d390c2354026380125031d87d43  live_list_na_20261129-092200.html
+6f823f282a2dd55e1ab57d15b05f55ef2af23284434f8d053616dd9fa99f2d60  live_list_na_20261129-164103.json
+ac0e5999cff4dcd76f369f0a0cf9e2fa683a3c035c86b5247c656c4bbb9ce813  match_detail_live_20261129-164002.txt
+b77fa289fb06be65fb7f10094b045a0d231434f2ac147c35ce95c35029d9d7cf  match_detail_live_20261129-164103.json
+```
+
+### Real output of checks
+Full check line (rule 4):
+```
+uv sync --locked && uv run ruff check . && uv run ruff format --check . && uv run mypy . && uv run pytest && uv run python -m fanfeed.tools.samples check
+```
+- `uv sync --locked`: Resolved 39 packages, Checked 37 packages.
+- `uv run ruff check .`: All checks passed!
+- `uv run ruff format --check .`: 302 files already formatted (`uv run ruff format .` was run after every change).
+- `uv run mypy .`: Success: no issues found in 284 source files.
+- `uv run pytest`: **3794 passed, 95 skipped, 39 errors** (before: 3748 passed, 91 skipped, 39 errors). The 39 errors are the same missing made up `tests/fixtures/tool_tests/HANDMADE_small.har` as in builds 25, 28 and 29 step 1 (the zip rule leaves out `*.har`); not caused by this step. Because of them the `&&` chain stops at pytest here, so the last item was run on its own. Skips: 4 new poll-kind tests, 3 old real-poll tests, 1 polling guard test, 1 fetch smoke, 2 Flashscore smoke, 84 need `TEST_DATABASE_URL`.
+- New tests alone: 46 passed, 4 skipped.
+- `uv run python -m fanfeed.tools.samples check`: No rule violations.
+- Service: `python -m fanfeed` started, `GET /health` answered 200.
+- Mutation check by hand (code restored byte for byte after): rounding the rating, using the home name for every record and not skipping unrated entries each made tests fail (1, 2 and 18 failures).
+
+### What was NOT verified
+- Everything on the polls: counts on an early, middle, last-before-full-time and last poll, a rating change between early and last poll, a substitute with a rating, full time.
+- The scale (`RATING_RANGE` unchanged at 0 to 10).
+- Names of the 5 rated and 4 unrated players whose ids are not in `lineups`.
+- A pre-kickoff answer (does it have `lineups` and `playerStats`? Both missing raise now).
+- Whether `eventId` in the body always equals the requested match id.
+- Anything live.
+
+### Decisions and assumptions
+1. No team name parameters: the payload holds them.
+2. The match id comes from `data.match.eventId` as text.
+3. A rated player without a lineup entry is skipped with a warning naming position and source id (PROPOSAL, question 1). Unrated and unnamed are told apart by the warning text; both are in `skipped`.
+4. The side is checked before the rating, so an unrated entry with a bad side still raises.
+5. The lineups structure must be complete (both sides, `starting` and `subs`); a player id listed twice in lineups raises (the join would be ambiguous). Duplicates in `playerStats` are left to A15b.
+6. Team names equal for both sides raise.
+
+### Open problems
+- The polling files (fourth time).
+- The 5 unnamed rated players.
+- The scale.
+
 ## Owner steps for next build
 One step, in cmd, in the project folder:
 
 1. Extract `build_29.zip` over the project folder. Then run the full check (one line), then push to GitHub:
 ```
-uv sync --locked && uv run ruff check . && uv run ruff format --check . && uv run mypy . && uv run pytest && uv run python -m fanfeed.tools.samples check && git add -A && git commit -m "A15a step 1, Rubiscore rating mapping" && git push
+uv sync --locked && uv run ruff check . && uv run ruff format --check . && uv run mypy . && uv run pytest && uv run python -m fanfeed.tools.samples check && git add -A && git commit -m "A15a step 2, Rubiscore parse_player_ratings" && git push
 ```
