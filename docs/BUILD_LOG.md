@@ -3582,10 +3582,113 @@ uv sync --locked && uv run ruff check . && uv run ruff format --check . && uv ru
 - The 5 unnamed rated players.
 - The scale.
 
+## A15a step 3: polling and series checks (build 29, step 3)
+
+**Environment.** I could run Python 3.13, ruff (0.16.9 here; the earlier steps said 0.17.6) and pytest in part. I had NO internet: `uv sync --locked` failed (DNS), so `structlog`, `selectolax`, `fastapi`, `psycopg` and others were not installed. I ran the Rubiscore tests with a throwaway stub of `structlog` kept OUTSIDE the project (it is not in the zip). So the full check line of FORMATTING RULES rule 4 was NOT run (see "Real output of checks"). No live Rubiscore request was made; only the real samples were read.
+
+**The polling files arrived this time.** The first try failed because `build_29_1.zip` had no polling files. The owner then sent `fixtures_all.zip` (223 files in `tests/fixtures/rubiscore/` after merging: 87 `match_detail_poll_*.json`, 123 `live_list_poll_*.json`, 5 `_poll_*.jsonl` manifests and the 8 old files). They were copied into the project folder without overwriting; the 8 old files were byte for byte the same as in `fixtures_all.zip`. Only the 87 match data polls and their 2 manifests are used here; the 123 live list polls and 3 live list manifests are in the project and untouched (A15a does not read them).
+
+### What changed
+- New: `tests/unit/test_rubiscore_ratings_series.py` (18 tests, all pass: 16 on the real series, 2 on a MADE UP folder; 1 of the 16 prints the time and memory). It skips with a reason if the manifests or any polling file are absent.
+- Added to the project: the polling files and manifests listed above (real data, not edited).
+- Not changed: anything under `src/`, `pyproject.toml` and every ruff setting, any dependency, `tests/contract_kit/runner.py`, `tests/unit/conftest.py` (its session guard already hashes EVERY file in the folder, so the polls and manifests are covered), the sample tools, `CLAUDE.md`, any other doc. No bug was found, so no source fix. The A15a row in `docs/07_ROADMAP_AND_BUILD_PLAN.md` still matches what was built: **no change needed**.
+- Docs edits: this section, "A15a summary" and "Owner steps for next build" in `docs/BUILD_LOG.md`. Nothing else.
+- Earlier tests: the 4 parser tests that skipped for lack of polls (early, middle, last-before-full-time, last) and the 3 real-poll tests of `test_rubiscore_ratings_polls.py` now RUN on the real polls and pass (105 passed, 0 skipped in the three Rubiscore reader and parser files).
+
+### Sample checksums (SHA-256)
+`tests/fixtures/rubiscore/`: 223 files as received in `fixtures_all.zip` (including `.gitkeep`) and 223 after all tests: **no sample differs** (`diff` of the sorted `sha256sum` lists is empty). Counts: 87 `match_detail_poll_*`, 123 `live_list_poll_*`, 5 `_poll_*.jsonl`, 8 others. The other folders of `tests/fixtures/` (39 files) are the same before and after. The 8 old files match the build 29 zip (listed in "A15a step 1"). The test `test_reading_the_series_does_not_change_a_single_sample_file` also hashes the folder (polls and manifests included) before and after reading it. Polling files and manifests are not listed one by one (87 + 123 + 5 hashes).
+
+### What the manifests show
+- 2 manifests for the match data: run `20261129-165211` (75 polls, 16:52:12 to 18:06:12 UTC) and run `20261129-181937` (12 polls, 18:19:38 to 18:30:37). Their `run_end` lines say 75 and 12 polls, all `ok`, 0 blocked, 0 failed, 0 files not written, 0 gaps (the first ended "the planned duration is over", the second "stopped with Ctrl+C").
+- Every one of the 87 poll lines has `http_status` 200 and `outcome` "ok". No poll has a non-success status, so there was no poll that must be left unparsed. The tests parse only successful polls (a made up test proves a 403 line is skipped) and compare the polling files on disk with the manifests: the same 87 names, and each file's size equals the manifest `bytes`.
+- Order: by the manifest `time_utc` (the two runs are joined; the run counter `n` restarts). It happens to equal the file name order. Between the two runs there is a 13 minute gap (18:06:12 to 18:19:38) with no polls. The poll rate is one per minute within a run.
+- The status inside the answers: `live` for the first 83 polls, `ft` (minute 90) for the last 4 (from 18:27:37).
+
+### Series results (the plain regular expression over the raw bytes and the parser agree)
+| Poll | Time (UTC) | Players | Rated (rating not 0) | Records |
+|---|---|---|---|---|
+| 1 (start) | 16:52:12 | 40 | 22 | 17 |
+| 44 (middle) | 17:35:12 | 40 | 22 | 17 |
+| 87 (end) | 18:30:37 | 40 | 30 | 24 |
+- Rated players over the series: 22 (polls 1 to 46), 23, 26 (from 17:50:12), 28 (from 17:59:12), 30 (from 18:19:38). The rated count never exceeds 40 and never fell between neighbouring polls (largest fall 0; largest rise 3, 23 to 26 at 17:50:12). The bound used in the test is the observed one (fall at most 0).
+- Records are rated players minus the rated players that have no name (5 at the start, 6 at the end: one unnamed substitute, id 10000305755, got a rating of 6.33 at 17:38:12 with `minutes` 1). So the parser drops 6 of 30 ratings at full time. Every one is in a warning with its position and source id.
+- **Observed range over the series: minimum 5.57 (Bruno Guimarães, 17:49:12), maximum 8.2 (Erling Haaland, last poll).** Both are in `RATING_RANGE` (0.0, 10.0). Parser records have the same minimum and maximum.
+- **Same 40 players in every poll** (the `playerStats` ids and their order are identical in all 87 polls, and the lineups too). So the player list does not change during the match: no player appears or leaves. The parser output follows it: in each poll the set of record names equals the rated players that are in the lineups, and the set only grows (as substitutes get rated).
+- Between first and last poll **30 players differ, 10 do not** (the 10 are unused substitutes with `rating` 0 and `minutes` 0 throughout; 3 of them have no lineup entry). No rated player kept one rating through the series: every one of the 30 moved at least 4 times. The ratings move a lot minute to minute (between 0 and 22 players changed per step, 86 steps).
+- Players read by hand (first poll `match_detail_poll_20261129-165212.json`, last poll `match_detail_poll_20261129-183037.json`; each value is in a comment of the test): Haaland 900168 6.54 to 8.2; Havertz 612372 6.41 to 7.71; Raya 774583 `7` to 6.73; Eze 914645 `0` (not rated, `minutes` 0) to 5.99. Never changed: Ben White 201898, `0` in all 87 polls.
+
+### Exceptions found and explained
+1. **The series range is not the step 1 range.** Step 1 recorded 5.89 to 6.95 over two files about 10 minutes into the match. The whole match is 5.57 to 8.2. The step asked for equality with step 1; that cannot hold, because step 1 said itself that its range was over two files only. The test asserts that the series minimum and maximum equal the numbers read by hand (5.57, 8.2), lie in `RATING_RANGE`, and contain the step 1 numbers (5.57 < 5.89 and 6.95 < 8.2).
+2. **A `0` with `minutes` above 0** (step 1 had never seen one). In `match_detail_poll_20261129-174912.json` three substitutes who have just come on (ids 659967, 914645, 7191903) are `"rating":0,"minutes":1`. One minute later they are 6.52, 6.3 and 6.07. The mapping (0 is unrated by value) gives no record at 17:49:12 and records one minute later. That is the right result; it is now tested.
+3. **Whole-number ratings other than 0 exist** (step 1 said they were never seen). Raya has `"rating":7` in the first poll; plain `rating` values 6, 7 or 8 appear in `playerStats` of 18 of the 87 polls. The parser makes them floats (7.0), tested.
+4. **Ratings keep changing after full time.** The players whose rating differs between: last live and first `ft` poll 9; then 0, 3 and 0. The range did not change.
+5. **Nameless rated players grow from 5 to 6** (see above): one substitute (id 10000305755, rated from 17:38:12) is not in the lineups. The same 9 of 40 `playerStats` ids are not in the lineups in every poll, and (found while checking) the lineups hold 9 other ids that are not in `playerStats`. Nothing is linked here; whether they are the same people under other ids is UNVERIFIED.
+6. The 13 minute gap between the runs: the rated count goes from 28 to 30 across it; nothing to explain beyond the gap.
+7. The comment on `RATING_RANGE` in `src/fanfeed/domain/models.py` still says "the real samples hold ratings from 5.89 to 6.95". It is out of date (the polls show 5.57 to 8.2). I did NOT change it: the step allows `src` changes only for a real bug, and a comment is not one. Please allow a one line comment fix in A15b.
+
+### Time and memory (all 87 polls in one test, reading each file and parsing it, tracemalloc on)
+Total 0.490 s, peak 317 KiB (1630 records). A separate run that kept every result alive: 0.30 s, peak about 2.2 MB. Limits in the test: 120 s and 128 MB (far below the 512 MB host). These are on this workspace, NOT the Render host.
+
+### Real output of checks
+Run here, from the project folder:
+- `ruff check .`: All checks passed! `ruff format --check .`: 303 files already formatted (after `ruff format .`). The line-length and every ruff setting are unchanged.
+- `mypy --ignore-missing-imports tests/unit/test_rubiscore_ratings_series.py`: Success: no issues found in 1 source file. The full `uv run mypy .` was NOT run (`structlog` and others are missing here; without the flag mypy reports only `import-not-found` for them).
+- Rubiscore tests (`test_rubiscore_ratings_series`, `_polls`, `_parser`, `_reader`, `test_rubiscore_rating_mapping`, `_rating_range`, `test_rating_record_extension`): **218 passed, 0 skipped**, run with the `structlog` stub outside the project.
+- `uv sync --locked`: FAILED here (no internet). `uv run pytest` (whole suite): **NOT run**. With the stub and the missing packages, `tests/unit` gave 2916 passed, 330 failed, 70 errors, 1 skipped; those failures and errors are in modules that need packages not installed here (`fastapi`, `psycopg`, `curl_cffi` and others), the stub, and the missing `HANDMADE_small.har`. I did not compare them test by test with an unchanged project, so they are NOT evidence either way. `uv run python -m fanfeed.tools.samples check`: NOT run. Service start and `/health` 200: NOT run.
+- The owner's machine must run the full check line (see "Owner steps for next build").
+
+### What was NOT verified
+- The full check line; the whole test suite; mypy over the project; the service start and `/health`.
+- The scale of the ratings: the series is 5.57 to 8.2 in one match; nothing shows the scale, so 0 to 10 is still an assumption.
+- Any other match, any other time of day, any other league; a postponed or pre-kickoff answer.
+- Whether names for the 9 `playerStats` ids that are not lineup ids exist anywhere (question 1).
+- The live list polls (123 files): not read.
+- Time and memory on the Render host.
+
+### Decisions and assumptions
+1. Order and success come from the manifests (time order, HTTP 200 and `ok`).
+2. The bound for the rated count is the observed one: a fall of at most 0 between neighbouring polls. Documented in the test next to the largest observed rise (3).
+3. The expected numbers (22, 22, 30, 5.57, 8.2, 30 changed, 10 unchanged) were read by hand from the raw files with `grep` and are written into the test as constants with comments; they are not computed by the code under test. The plain regular expression is a second way and agrees with the parser.
+4. No source change; the stale comment on `RATING_RANGE` is left for A15b.
+
+### Open problems
+- The 6 rated players with no name (20 % of the rated players at full time) are dropped with a warning (question 1, PROPOSAL).
+- The scale; the stale `RATING_RANGE` comment; the full check on the owner's machine.
+
+## A15a summary
+
+**What A15a built (steps 1 to 3).** Step 1: the mapping decisions (`rating_mapping.py`), three optional fields on `PlayerRatingRecord` and the rating range decision. Step 2: `parse_player_ratings` (raw response to rating records) and its hand-checked tests on the real samples. Step 3: the checks over all 87 real polls (this build): `tests/unit/test_rubiscore_ratings_series.py`. Nothing was added to the database, the registry or the pipeline.
+
+**Final mapping decisions.**
+- Rating: the JSON number as a float, no rounding, no rescaling; a whole number (7) becomes 7.0.
+- Unrated: the number `0`, whatever `minutes` says (a `0` with `minutes` 1 was observed and is unrated). It gives no record; it is counted in `skipped` and named in `warnings`.
+- A missing, `null`, wrong type, non-finite or out-of-range rating raises `SourceFormatError` (naming the position, never the value).
+- Team side: `teamId` against `home` and `away`; the names are read from the answer.
+- Player name, shirt number and position: from `data.match.lineups`, found by `playerId`. `0` for a shirt number and "" for a position mean none. A rated player with no lineup entry has no name, so no record: skipped with a warning (PROPOSAL).
+- Source player id: `playerStats[].playerId` as text. Match id: `data.match.eventId` as text.
+
+**The settled rating range.** `RATING_RANGE` stays (0.0, 10.0). Observed over the whole match (87 polls): 5.57 to 8.2. The scale is NOT established: no site text and no sample shows it, and the extremes are not a scale. 0 is not a rating (it is "not rated"), so the lower bound never receives it.
+
+**Record fields carried.** `source`, `fetched_at`, `match_id`, `team_name`, `player_name`, `rating`, plus the optional `source_player_id`, `shirt_number`, `position` (added in step 1; old ways of building the record are unchanged). No domain change besides a comment on `RATING_RANGE` (stale now).
+
+**How unrated players appear.** Not at all as records. Each is one entry in `skipped` and one line "skipped entry at position N: not rated" in `warnings`. At the start 18 of 40 are unrated, at full time 10 of 40 (the substitutes who did not play).
+
+**Series findings.** 87 polls, all HTTP 200 per the manifests; the same 40 players in every poll; rated players 22 at the start, 22 in the middle, 30 at the end, never falling; the records follow (17, 17, 24); 30 players changed between first and last poll, 10 never did (all unrated); ratings still moved after full time; 0.49 s and 317 KiB peak for all 87 polls.
+
+**Still UNVERIFIED.** The scale and any value outside 5.57 to 8.2; a pre-kickoff or postponed answer (does `playerStats` exist?); other matches and leagues; whether `eventId` always equals the requested id; names of the 9 non-lineup ids; that lineup ids and `playerStats` ids are the same people when they join (checked on one match only); `0` for `num` and "" for `pos` in the lineups (seen in `motm` only); the live list polls; the full check line, the whole suite and the service start on this build; time and memory on the host.
+
+**Open questions for A15b.**
+1. Where does the name of the 9 `playerStats` ids that are not lineup ids come from? Are the 6 nameless rated players (20 % of the ratings at full time) to be dropped with a warning (now), or should the record allow no name?
+2. May A15b fix the stale comment on `RATING_RANGE` and relax any "raises" decision (a `null` rating, a missing `playerStats`)?
+3. Should a rating for a player who has just come on (`rating` 0, `minutes` 1) wait for the next poll (now) or be kept as a counted skip only?
+4. Is the 13 minute gap between runs, or a failed poll, to be treated as a hole in the series by the ratings pipeline (A16)?
+5. Is the 123-file live list series needed for A15b or A16?
+
 ## Owner steps for next build
 One step, in cmd, in the project folder:
 
 1. Extract `build_29.zip` over the project folder. Then run the full check (one line), then push to GitHub:
 ```
-uv sync --locked && uv run ruff check . && uv run ruff format --check . && uv run mypy . && uv run pytest && uv run python -m fanfeed.tools.samples check && git add -A && git commit -m "A15a step 2, Rubiscore parse_player_ratings" && git push
+uv sync --locked && uv run ruff check . && uv run ruff format --check . && uv run mypy . && uv run pytest && uv run python -m fanfeed.tools.samples check && git add -A && git commit -m "A15a step 3, Rubiscore polling and series checks" && git push
 ```
+If a part of the check fails, stop and send me its output. The polling files stay in `tests/fixtures/rubiscore` (the zip includes them; they are real data and must not be edited).
