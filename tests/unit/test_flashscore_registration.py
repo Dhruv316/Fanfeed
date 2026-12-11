@@ -117,20 +117,26 @@ def test_the_fixtures_adapter_is_registered_for_the_fixtures_capability_only() -
     fixtures = registry.adapter(Source.FLASHSCORE, Capability.FIXTURES)
     # A13c step 2: match detail belongs to the events adapter, never to the fixtures adapter.
     assert registry.adapter(Source.FLASHSCORE, Capability.MATCH_DETAIL) is not fixtures
-    for capability in (Capability.LIVE_STATE, Capability.LINEUPS, Capability.RATINGS):
+    for capability in (Capability.LIVE_STATE, Capability.LINEUPS):
         assert not registry.has(Source.FLASHSCORE, capability), capability
         assert registry.sources_with(capability) == (), capability
+    # A15b step 2: ratings belong to the Rubiscore adapter only, never to Flashscore.
+    assert not registry.has(Source.FLASHSCORE, Capability.RATINGS)
+    assert registry.sources_with(Capability.RATINGS) == (Source.RUBISCORE,)
 
 
 def test_no_other_source_and_no_other_entry_is_registered() -> None:
     registry = built_registry()
+    # A15b step 2: the one other entry is the Rubiscore ratings adapter (ratings only).
     for source in Source:
-        if source is not Source.FLASHSCORE:
+        if source not in (Source.FLASHSCORE, Source.RUBISCORE):
             assert registry.capabilities(source) == frozenset(), source
+    assert registry.capabilities(Source.RUBISCORE) == {Capability.RATINGS}
     entries = [(s, c) for s in Source for c in Capability if registry.has(s, c)]
     assert entries == [
         (Source.FLASHSCORE, Capability.FIXTURES),
         (Source.FLASHSCORE, Capability.MATCH_DETAIL),
+        (Source.RUBISCORE, Capability.RATINGS),
     ]
 
 

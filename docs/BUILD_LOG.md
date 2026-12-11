@@ -3684,11 +3684,292 @@ Run here, from the project folder:
 4. Is the 13 minute gap between runs, or a failed poll, to be treated as a hole in the series by the ratings pipeline (A16)?
 5. Is the 123-file live list series needed for A15b or A16?
 
+## A15b step 1: parser hardening (build 30)
+
+**Environment.** I could run code and ruff. Python 3.13.14 (installed by uv), ruff 0.17.6 (lockfile), `uv sync --locked` worked, so the package registry was reachable. No other site was tried and no live Rubiscore request was made. Only the real samples were read.
+
+**Inputs.** `build_29__2_.zip` and `fixtures_all.zip`. The fixtures zip was extracted into a separate folder and compared first: its 223 files in `tests/fixtures/rubiscore/` (87 `match_detail_poll_*`, 123 `live_list_poll_*`, 5 `_poll_*.jsonl`, 8 others) are byte for byte the files already in the project zip. Nothing had to be added or overwritten.
+
+### What changed
+- New `src/fanfeed/sources/rubiscore/ratings_checks.py`: the limit, the `ok` check, the team id check, the `playerStats` checks (all pure).
+- Edited `ratings_parser.py`: hardened (rules below), decodes the body ONCE (A15a decoded it twice).
+- Two ADDITIVE helpers so the body is decoded once: `match_of_answer(raw, answer)` in `match_answer.py` and `read_entries_of_match(raw, match)` in `ratings_reader.py`. `read_match` and `read_raw_rating_entries` call them and behave as before.
+- New `tests/unit/test_rubiscore_ratings_hardening.py` (324 tests). No earlier test was edited, weakened or deleted: all 308 earlier Rubiscore tests pass unchanged.
+- Not changed: pyproject.toml or any ruff setting, any dependency, `RATING_RANGE` and its comment, the mapping functions, records, `tests/contract_kit/runner.py`, the sample tools, any sample, any other doc, CLAUDE.md.
+
+**Changes of A15a behavior (all hardening; each one is tested).**
+1. An object in `playerStats` with `teamId`, `rating` or `minutes` but no whole-number `playerId` used to be a counted marker; it now raises. (If Rubiscore wrote ids as text, all 40 entries used to become markers and the answer was a silent empty result.)
+2. A non-empty `playerStats` with no rating entry at all used to be an empty result; it now raises.
+3. Lineups are read only when an entry is rated. Before, missing lineups raised even for an empty or all-unrated `playerStats`.
+4. Home and away team ids are checked up front (before: the first entry failed on its side).
+5. `ok` present and not `true` raises (before: not looked at).
+6. Bound of 120 players (new). 7. Duplicates are dropped with a warning (before: two records).
+
+### Parser rules (also in the parser docstring)
+1. Empty body, whitespace only or HTTP 204: valid empty result (A06b, ratings).
+2. Not the expected JSON (HTML, text, bad UTF-8, nested too deeply, `null`, list, empty object, error object, no `data.match`, `ok` not true): `SourceFormatError`. The parser never raises `SourceBlockedError`: a block verdict belongs to the fetch layer (`check_response`, used by `fetch_and_parse` in step 2). A challenge page is reported as a format error and never worked around (D12).
+3. Required (raise, naming the position, never content): per rated entry `playerId`, `teamId`, `rating`; lineup `name` and lineup `playerId`. Without a position: `eventId`, both team names and ids, `playerStats`, the four lineup lists (once an entry is rated). `num` and `pos` stay optional (A15a decision).
+4. Rating outside `RATING_RANGE`, NaN, infinity, text, bool, list, null: raises with the position. 0.01 and 10 are accepted.
+5. Duplicates: same side and same source player id: first kept, later dropped, warning `duplicate player id '<id>' for the <side> team: kept the entry at position <a>, dropped the entry at position <b>` (id cut at 30 characters). Every entry is checked BEFORE the duplicate test, so a broken copy raises. A dropped copy is a warning, not part of `skipped`. The key is always the id (an entry without one raises), so two players with the same name and number but other ids are never merged. The same id on the other side is no duplicate (the lineups then raise "other side").
+6. Unrated (`0`): skipped and counted, as A15a. A well-formed answer with no rated player (empty `playerStats`, or only zeros) is an empty result. A MISSING `playerStats` key raises.
+7. Sanity: more than `MAX_PLAYER_ENTRIES` = 120 items in `playerStats`, or in the lineups together, raises before any record is built. The real answers have 40. A06b has no flag-or-error choice for a count; the A13c precedent is an error for a count and a warning for one odd value.
+
+### The truncation finding, per sample kind
+Truncation CAN be detected from the format for all four kinds. Evidence: each is ONE JSON object on one line, starting `{"ok":true,"data":{` and ending with `}`, no trailing newline (checked for the browser file and for all 87 polls). A proper prefix of one JSON object is never valid JSON.
+| Kind | File | Bytes |
+|---|---|---|
+| browser-captured | `match_detail_live_20261129-164103.json` | 23,873 |
+| early poll | `match_detail_poll_20261129-165212.json` | 24,836 |
+| middle poll (44th) | `match_detail_poll_20261129-173512.json` | 27,355 |
+| last poll | `match_detail_poll_20261129-183037.json` | 37,433 |
+The RSC text file (46,195 B) is not read by this parser (refused as not JSON). No plausibility guard was added and no count was invented. LIMIT: a body that is complete JSON but built by the site with fewer players cannot be told from a real one (a test shows it).
+
+### Tests and mutations (324 tests, all offline, sockets blocked)
+- Cuts: 32 (4 kinds x 8: 1 byte, 10, 25, 50, 75, 90, 99 %, length minus 1) + 8 on the RSC text + 23,872 (every byte of the browser sample) = 23,912. All raise `SourceFormatError`; no text holds the secret marker or a team name.
+- Missing or wrong required parts: 96 (20 player fields, 20 wrong id types, 40 answer parts, 1 all ids as text, 7 `ok` values, 2 equal team ids, 1 `ok` false with a full match, 5 lists with no entry).
+- Out of range or wrong type: 54 raise (13 values x 4 kinds, 2 more), 3 edge values accepted.
+- Duplicates: 18 tests (164 duplicated or twin entries): first kept, copy before the original wins, every named player twice, unrated and unnamed copies, broken copy raises, no id raises, same name and number but other ids kept, other side.
+- Garbage: 200 bodies (60 seeded random bytes, 24 fixed, 100 seeded random JSON values, 16 MADE UP error or stale bodies, labeled UNVERIFIED). Empty bodies and 204: valid empty result.
+- Seeded fuzz: 600 changes inside the parts a real copy is read from; each gives a result or the typed error.
+- Total mutated or garbage bodies: 24,880 (1,008 besides the every-byte cuts).
+- Sanity: 120 accepted, 121 raises, lineups above 120 raise, 200,000 markers raise in 166 ms with 2.0 MB peak. The test writes the bound as 120 and asserts it equals the code constant.
+- Against the build 29 parser, 43 of the 324 tests fail (ok flag, id types, no-entry lists, duplicates, bound, lineups not needed for empty). The truncation and garbage tests already passed there, as in A13c. Hand mutations of the new code (keeping the last duplicate, counting duplicates as skipped, no bound, no `ok` check) each made tests fail; code restored after.
+- "Never a hang" is shown by time assertions, not a kill timer (a real hang would stall the run).
+
+### Measurements (this machine, NOT the 512 MB host)
+- Browser sample (23,873 B): median 0.36 ms per parse (200 runs), tracemalloc peak 138 KB.
+- Largest real sample (`match_detail_poll_20261129-182937.json`, 37,433 B): median 0.54 ms, peak 234 KB.
+- All 87 polls, read and parsed (1,630 records): 0.245 s and peak 314 KiB with tracemalloc on, 0.038 s with it off. Process peak RSS of the measuring script 38 MiB. Test limits: 5 s and 16 MiB single, 120 s and 128 MiB for all polls.
+
+### Sample checksums (SHA-256)
+`tests/fixtures/rubiscore/`: 223 files before, 223 after; all of `tests/fixtures/`: 262 before, 262 after. `diff` of the sorted lists is empty: **no sample differs**. Also identical to `fixtures_all.zip`. Non-polling files (the 87 polls, 123 live list polls and 5 manifests are not listed one by one):
+```
+e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855  .gitkeep
+5745d23841e79bf6b846e0533bde355ea55015fef1546482836bd9866c7eed1c  _notes.md
+81bbd7240009f7ce67962146ca391794eee6208fba14f4a4d125361c4338561b  fixtures_na_20261129-092201.json
+4b2f97362712a077d5d7bb75a9a39fa78798dbc2b8ffa8cdf8e093a9864d4195  live_list_na_20261129-092138.json
+8b5bf81a6f19753370959a336e67a086b9858d390c2354026380125031d87d43  live_list_na_20261129-092200.html
+6f823f282a2dd55e1ab57d15b05f55ef2af23284434f8d053616dd9fa99f2d60  live_list_na_20261129-164103.json
+ac0e5999cff4dcd76f369f0a0cf9e2fa683a3c035c86b5247c656c4bbb9ce813  match_detail_live_20261129-164002.txt
+b77fa289fb06be65fb7f10094b045a0d231434f2ac147c35ce95c35029d9d7cf  match_detail_live_20261129-164103.json
+```
+
+### Real output of checks
+```
+uv sync --locked             -> Resolved 39 packages, Checked 37 packages
+uv run ruff check .          -> All checks passed!
+uv run ruff format --check . -> 305 files already formatted
+uv run mypy .                -> Success: no issues found in 287 source files
+uv run pytest                -> 4144 passed, 87 skipped, 39 errors
+uv run python -m fanfeed.tools.samples check -> No rule violations.
+```
+Before this step: 3820 passed, 87 skipped, 39 errors (+324 new tests). The 39 errors are the same `FileNotFoundError` for `tests/fixtures/tool_tests/HANDMADE_small.har` as in builds 25 to 29: the made-up HAR is in git but the zip rule leaves out `*.har`. So the `&&` chain stops at pytest in a clean unzip; the last item was run on its own. The 87 skips: 84 need `TEST_DATABASE_URL`, 3 smoke tests. None of the new tests skipped. `ruff format .` was run after every change. Service: `PORT=18080 python -m fanfeed` answered `GET /health` with 200.
+
+### What was NOT verified
+- What Rubiscore really sends for an unknown match id, an error, a block, a pre-kickoff match or a postponed match (all such bodies are MADE UP).
+- The 39 HAR tests and the chained check line end to end.
+- Whether a missing `ok` key can happen (accepted).
+- Any live behavior; time and memory on the Render host; the scale of the ratings.
+- A complete answer with fewer players than the real one.
+
+### Decisions and assumptions (PROPOSALS)
+1. Duplicates: first kept, later dropped with a warning.
+2. A count above the bound raises (not a warning).
+3. Empty `playerStats` and all-zero ratings give an empty result; a missing `playerStats` key raises.
+4. A missing `ok` is accepted; a present `ok` that is not true raises.
+5. The empty body returns an empty result (A06b), although the task's garbage list also named it as an error.
+6. The 5 or 6 rated players without a lineup entry are still skipped with a warning (A15a proposal, unchanged).
+
+### Open problems
+- The stale comment on `RATING_RANGE` ("5.89 to 6.95") is still there; it needs a one line change that was not allowed in this step.
+- The polls' `playerStats` entries all have a `shots` key (688 entries in 87 polls) that the browser sample lacks. It is ignored.
+- The 6 nameless rated players, the scale, and the 39 HAR tests in a clean unzip.
+
+## A15b step 2: contract kit, adapter, registry (build 30)
+
+**Environment.** I could run code and ruff. Python 3.13.14 (installed by uv), ruff 0.17.6 (lockfile), `uv sync --locked` worked, so the package registry was reachable. No live Rubiscore request was made. Only the real samples were read.
+
+**Inputs.** `build_30.zip` (A15b step 1) and `fixtures_all.zip`. Compared before extracting: the 223 files of the fixtures zip are byte for byte the files already in the project, so nothing was added or overwritten. The 87 `match_detail_poll_*` files, the 123 `live_list_poll_*` files and the 5 `_poll_*.jsonl` manifests were all present, so no test needing them was skipped.
+
+### What changed
+- New `src/fanfeed/sources/rubiscore/ratings_adapter.py`: `RubiscoreRatingsAdapter` (see below).
+- Edited `src/fanfeed/sources/default_adapters.py`: `register_default_adapters` also registers the Rubiscore ratings adapter, for `Capability.RATINGS` only, on the registry's own Rubiscore `ResilientFetcher`. The Flashscore registrations are untouched.
+- Edited `ratings_checks.py` and `ratings_parser.py`: ONE change of A15b step 1 behavior (listed below): a content type check.
+- New tests (all offline, 82 tests): `test_rubiscore_ratings_contract_kit.py` (14), `test_rubiscore_ratings_fetch_and_parse.py` (27), `test_rubiscore_ratings_adapter.py` and `test_rubiscore_ratings_registration.py` (41 together).
+- Three earlier assertions were EXTENDED, not weakened (see "Earlier tests touched").
+- Not changed: pyproject.toml or any ruff setting, any dependency, `tests/contract_kit/` (including `runner.py`), the sample tools, any sample, any other doc, CLAUDE.md, the mapping functions, `RATING_RANGE`, Dockerfile, render.yaml.
+
+**The one change of earlier behavior.** The ratings parser now raises `SourceFormatError` for a `content-type` header whose media type is not `application/json` (or `*+json`). A missing header, or one with no media type, is accepted. It runs after the empty answer check, so HTTP 204 and an empty body are still the valid empty result. The header value is never in the message. Why: the kit's rule 3 feeds a wrong content type, and before this change the parser returned its full records for a JSON body with the header `image/png`. Same rule, same wording as the Flashscore events parser (A13c step 2). The real match data samples are served as `application/json` (the browser capture says so in `_notes.md`; the polls are served by `ReplayFetcher` with the type derived from `.json`), so no real answer changed.
+
+**Earlier tests touched (3).** Registering a new adapter makes three exact "nothing else is registered" assertions false by design. Each was changed to say exactly what is now registered, and none became looser:
+- `test_flashscore_registration.py::test_no_other_source_and_no_other_entry_is_registered` and `test_flashscore_events_registration.py::test_nothing_else_is_registered`: the exact entry list now has a third item, `(RUBISCORE, RATINGS)`, and Rubiscore must hold exactly `{RATINGS}`; 365Scores must still hold nothing.
+- `test_flashscore_registration.py::test_the_fixtures_adapter_is_registered_for_the_fixtures_capability_only`: ratings are still not a Flashscore capability, and `sources_with(RATINGS)` must be exactly `(RUBISCORE,)` (before: `()`).
+
+### The adapter
+- Input: a `SourceMatchRef` for Rubiscore whose `match_id` is the Rubiscore match id (the `eventId`, digits only). No team names: the parser reads the match id and both team names from the answer itself. Method: `fetch_ratings(match)`, the A06b ratings capability. Constructor: an injected `Fetcher` and, optionally, a `RubiscoreMatchConfig` (default: the A15 one).
+- Request: URL from `build_match_url` (`https://rubiscore.com/api/match/<id>?locale=en-US`), headers from `config.request_headers()` (`accept`, `cache-control`, `pragma`, `priority`; never a cookie or an authorization header; no referer, as the A15 configuration decided), `expect="json"`. One fetch call. `fetch_and_parse` with `parse_player_ratings`.
+- Errors: a malformed id (not ASCII digits only) is `InvalidMatchIdError` before any fetch. A blank id cannot make a `SourceMatchRef` at all (and the reference trims spaces around an id itself: `" 123 "` arrives as `123`). A reference of another source is a `ValueError` before any fetch. Fetch errors and parse errors pass through as the same typed objects. Nothing is caught.
+- No state, no clock, no environment variable, no file, no URL or header written in the module (a test reads the module text).
+
+### Contract kit result
+- 5 rules x 4 samples = **20 checks run, 20 passed**. Samples: `match_detail_live_20261129-164103.json` (browser capture), `match_detail_poll_20261129-165212.json` (first poll), `match_detail_poll_20261129-173512.json` (middle poll, number 44 of 87) and `match_detail_poll_20261129-183037.json` (last poll).
+- Rule 3, sub-case "empty body": the kit wants `SourceFormatError`; the A06b table (`parsing.py`) makes an empty answer a VALID EMPTY RESULT for ratings, and the step 1 parser follows it. So, exactly as for the events parser in A13c step 2, the kit is called with a copy of rule 3 in which only this sub-case is turned around (an empty body must give an empty result and never an error or a crash). The other two sub-cases (truncated JSON, wrong content type) are the kit's own and unchanged. The stock kit is NOT edited. A test runs the stock kit and requires that it fails on exactly one thing per sample: rule 3, empty body.
+- No sub-case is "not applicable": the test records the sub-cases the kit really built for each of the four samples, and they are all three (empty body, truncated JSON, wrong content type).
+- The wrong content type sub-case passed only after the content type check above (before it, the parser accepted it).
+
+### Other tests of this step
+- `fetch_and_parse` (made-up responses, labeled): HTTP 204 (also with a stray body) and empty or whitespace 200 bodies give the valid empty result; a wrong content type (`image/png`, `text/html`) gives `SourceFormatError` without the header value or any body text in the message; `application/json` in any case with parameters passes; a missing header passes; non-2xx statuses never reach the parser (`SourceHttpStatusError`).
+- Blocked or challenge answers: a made-up HTML challenge page reaches the parser alone as `SourceFormatError` (never a block verdict: that is not the parser's job and nothing works around it, D12). Through the registry's real `ResilientFetcher` (made-up inner fetcher, a clock that never waits): a 200 HTML page is `SourceBlockedError`; a 403 raised the way the real client raises it (the project's own `error_for_status`) is `SourceBlockedError` with status 403; 204 is the valid empty result.
+- DOCUMENTED, not new: through the `ResilientFetcher` an EMPTY 200 body is refused by the fetch layer (`check_response`, `expect="json"`) as `SourceFormatError`, before the parser sees it. So in production the parser's "empty body is a valid empty result" is reached by HTTP 204 and by a body of whitespace only (checked by hand through the same stack: zero-length gives `SourceFormatError`, `"  \n "` gives an empty result), but not by a zero-length 200 body. A test pins the zero-length case.
+- Adapter with a fake fetcher: exact URL, exact four headers, no cookie, one call, fetcher not closed; each call builds its own request; the configuration given is the one used; fetch errors (blocked, timeout, cool-down) are the same objects; a parse error is typed and holds no body text; 8 malformed ids fail before any fetch; another source's reference fails before any fetch.
+- End to end: `ReplayFetcher` serving the LAST real poll through the adapter equals calling the parser directly (records, skipped, warnings, body hash, `fetched_at` = 18:30:37 UTC); the same for the browser capture and the first poll. The replay is asked for exactly the configured URL and headers.
+- Registry: after the normal build path the registry holds the Rubiscore ratings adapter for RATINGS only, on the Rubiscore fetcher (not the Flashscore or 365Scores one); the Flashscore fixtures and events adapters are still there with the same classes and fetcher; the exact entry list has three items; building twice gives two registries with the adapter once each; registering the defaults again and registering a second ratings adapter both raise `DuplicateAdapterError` and leave the registry as it was; the adapter cannot be registered for FIXTURES, MATCH_DETAIL or LINEUPS; building fetches nothing.
+- No network: a socket guard in every new test file and a fetcher that fails the test if it is reached.
+- Samples unchanged: hashes of the whole Rubiscore folder before and after the kit run, the adapter tests and the registry build.
+- Mutations checked: with the content type call removed, 11 tests fail (kit and `fetch_and_parse`); with the registration line removed, 7 registration tests fail. Both changes were put back.
+
+### Sample checksums (SHA-256 of every file in `tests/fixtures/rubiscore/`)
+222 files before, 222 after (7 non-polling files, 210 polling samples, 5 manifests). **No file differs** (`diff` of the two sorted lists is empty). The whole `tests/fixtures/` tree is also identical to the input zip. Non-polling files:
+```
+5745d23841e79bf6b846e0533bde355ea55015fef1546482836bd9866c7eed1c  _notes.md
+81bbd7240009f7ce67962146ca391794eee6208fba14f4a4d125361c4338561b  fixtures_na_20261129-092201.json
+4b2f97362712a077d5d7bb75a9a39fa78798dbc2b8ffa8cdf8e093a9864d4195  live_list_na_20261129-092138.json
+8b5bf81a6f19753370959a336e67a086b9858d390c2354026380125031d87d43  live_list_na_20261129-092200.html
+6f823f282a2dd55e1ab57d15b05f55ef2af23284434f8d053616dd9fa99f2d60  live_list_na_20261129-164103.json
+ac0e5999cff4dcd76f369f0a0cf9e2fa683a3c035c86b5247c656c4bbb9ce813  match_detail_live_20261129-164002.txt
+b77fa289fb06be65fb7f10094b045a0d231434f2ac147c35ce95c35029d9d7cf  match_detail_live_20261129-164103.json
+```
+
+### Real output of checks
+- `uv sync --locked`: OK (39 packages resolved, 37 checked).
+- `uv run ruff check .`: All checks passed!
+- `uv run ruff format --check .`: 310 files already formatted. `uv run ruff format .` was run after every change.
+- `uv run mypy .`: Success: no issues found in 292 source files.
+- `uv run pytest`: **4226 passed, 87 skipped, 39 errors.** Before this step: 4144 passed, 87 skipped, 39 errors (+82 new tests, 0 new skips). The 39 errors are the same `FileNotFoundError` for `tests/fixtures/tool_tests/HANDMADE_small.har` as in builds 25 to 30: the made-up HAR is in git but the zip rule leaves out `*.har`. So the `&&` chain stops at pytest in a clean unzip. The 87 skips: 84 need `TEST_DATABASE_URL`, 3 are opt-in smoke tests. No real-sample test skipped.
+- `uv run python -m fanfeed.tools.samples check`: No rule violations (run on its own, after pytest).
+- Service: `PORT=18080 uv run python -m fanfeed` answered `GET /health` with 200.
+
+### What was NOT verified
+- Any live behavior: what Rubiscore answers to the configured request (the four headers, no referer, no cookie), to an unknown match id, an error, a block or a match before kickoff. All such bodies are MADE UP.
+- The real `Content-Type` of the live polling answers. Only the browser capture records `application/json`; the poll files carry no header, `ReplayFetcher` derives it from `.json`. If the live site used another type, the new check would raise `SourceFormatError`; the smoke test (step 3) will show it.
+- The real curl client with the adapter (only a made-up inner fetcher and `ReplayFetcher` were used). Time and memory on the Render host.
+- The 39 HAR tests and the chained check line end to end in a clean unzip.
+
+### Decisions and assumptions (PROPOSALS)
+1. The content type check is added to the ratings parser (same rule as the events parser) rather than weakening or editing the kit.
+2. Rule 3 is run with a local copy that turns the empty-body sub-case around, as A13c step 2 did.
+3. The adapter takes only the match reference. Team names are not an input because the parser does not take them.
+4. No referer is sent (A15 decision, unchanged); whether the site needs one is UNVERIFIED.
+5. Rubiscore ratings are registered in `register_default_adapters` (the normal build path), so the running service now builds the adapter. Nothing calls it yet: no handler, no scheduler job.
+6. Three earlier registry assertions were extended, not loosened.
+
+### Open problems
+- The adapter does not compare the match id of the answer with the id it asked for. If the site ever answered with another match (for example for an id it redirects), the records would carry the answer's own `eventId`. Linking (A16, A18) or the step 3 smoke test must compare `record.match_id` with the requested id. NOT done here: it was not asked, and the parser is by contract a function of the response alone.
+- The 6 nameless rated players, the scale, the stale `RATING_RANGE` comment and the 39 HAR tests in a clean unzip (all from earlier steps).
+- Step 3 decides whether the smoke test needs a request file or builds the request itself.
+
+## A15b step 3: smoke test and docs (build 30)
+
+**Environment.** I could run code and ruff. Python 3.13 (installed by uv), ruff 0.17.6 (lockfile). `uv sync --locked` worked, so the package registry was reachable; that is the only internet I had. `rubiscore.com` is not reachable from this workspace (not in its allowed list) and was NOT tried: no live Rubiscore request was made. The smoke test was therefore NOT run (it is the owner's to run).
+
+**Inputs.** `build_30.zip` (A15b steps 1 and 2) and `fixtures_all.zip`. Compared before extracting: the 223 files of the fixtures zip (all in `tests/fixtures/rubiscore/`) are byte for byte the files already in the project, so nothing was added or overwritten. The polling files (87 `match_detail_poll_*`, 123 `live_list_poll_*`) and the 5 `_poll_*.jsonl` manifests were present in both zips.
+
+### What changed
+- NEW `tests/integration/test_rubiscore_ratings_smoke.py`: the opt-in smoke test `test_rubiscore_ratings_real_world_smoke`. Skipped with a clear reason unless `FANFEED_SMOKE_RUBISCORE_RATINGS` is exactly `1`. It builds the real `CurlFetcher` inside a `ResilientFetcher` (Rubiscore policy from the default settings, ONE attempt, no retry), asks `RubiscoreRatingsAdapter` for the ratings of the finished sample match ONCE, and asserts: (1) more than zero rating records, (2) every rating inside `RATING_RANGE`, (3) both teams present (exactly two team names), (4) every record carries the match id asked for (see "Decisions"). It replays the LAST saved poll (`match_detail_poll_20261129-183037.json`, status `ft`) offline through the same adapter and PRINTS the difference in the number of rating records, without asserting it. Default match id: read from the `Request URL` of the `_notes.md` poll run whose `Last file` is that last poll (today `10000167312`), and checked to be exactly the configured match data URL; no URL or header is written in the file. Override: `FANFEED_SMOKE_RATINGS_MATCH_ID` (empty means default; with another id the saved poll is not compared and the report says so). It prints only counts and the first three ratings (player, rating). The name holds `ratings`, so `-k ratings` selects it.
+- NEW `tests/unit/test_rubiscore_ratings_smoke_guard.py` (37 offline tests, sockets blocked): skipped for every value except exactly 1 (11 values, as the file mark); a real child pytest run (switch unset and `0`) reports `1 skipped` and nothing passed, failed or errored, so it is not collected as failing; collecting with the switch set to 1 in a child process with a socket guard makes no network attempt and `-k ratings` selects it; the file imports no network library (checked with `ast`), builds no fetcher at import (constructors patched to fail), builds the fetcher only inside functions, holds no URL-like text and no credential word, reads only its two variables and uses `os.environ` once; the integration conftest leaves it to its own switch; the default id from `_notes.md` and two MADE UP notes that must fail; the override; one full run on the replayed last poll (one request to exactly the configured URL, fetcher closed, report `ratings: 24`, `teams with ratings: 2`, difference `+0`, three rating lines, no raw text); a difference is printed and not asserted; one attempt only on an outage; a junk body fails with `SourceFormatError` and no body text; the four checks fail with clear reasons on MADE UP results; the samples are unchanged.
+- EDITED `tests/integration/conftest.py`: `SMOKE_TEST_FILES` gained `test_rubiscore_ratings_smoke.py` (ruff laid the set out one name per line). Without it the database skip of that conftest would hide the smoke test behind the wrong reason (`TEST_DATABASE_URL`). Test setup only; a guard test covers it.
+- Mutation checks: with the skip condition removed, 13 guard tests fail; with 3 attempts instead of 1, 1 fails. The file was restored after each (byte compare).
+- Not changed: the parser, adapter, registry, `RATING_RANGE` and its stale comment, pyproject.toml or any ruff setting, any dependency, `tests/contract_kit/` (including `runner.py`), the sample tools, any sample, Dockerfile, render.yaml, CLAUDE.md. No bug was found. No file under `tests/fixtures/`.
+
+### Docs edits (each one)
+- `docs/08_DECISIONS_LOG.md`: added D43 (Rubiscore is the source for player ratings), D44 (the parser rules: seven from "A15b step 1" and the content type rule from step 2, one numbered sentence each in one row, as D41 did), D45 (an unrated player produces no record). D1 to D42 untouched (only lines were appended). D43 to D45 are PROPOSALS, marked as not yet confirmed by the owner.
+- `docs/07_ROADMAP_AND_BUILD_PLAN.md`: **no change needed**. The A15, A15a and A15b rows match what was built (A15b: parser hardening, contract kit, adapter, registry, smoke test; "done when" holds, the smoke test returning ratings is the owner's run).
+- `docs/BUILD_LOG.md`: this section, "A15b summary" and the new owner steps. No other foundation file and not CLAUDE.md.
+
+### Sample checksums (SHA-256 of every file in `tests/fixtures/rubiscore/`)
+223 files before (computed from the input zip) and 223 after all checks (87 `match_detail_poll_*`, 123 `live_list_poll_*`, 5 manifests, 8 others including `.gitkeep`). `diff` of the two sorted lists is empty: **no sample differs**. The whole `tests/fixtures/` tree (262 files) is also identical to the input zip. Non-polling files:
+```
+e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855  .gitkeep
+5745d23841e79bf6b846e0533bde355ea55015fef1546482836bd9866c7eed1c  _notes.md
+81bbd7240009f7ce67962146ca391794eee6208fba14f4a4d125361c4338561b  fixtures_na_20261129-092201.json
+4b2f97362712a077d5d7bb75a9a39fa78798dbc2b8ffa8cdf8e093a9864d4195  live_list_na_20261129-092138.json
+8b5bf81a6f19753370959a336e67a086b9858d390c2354026380125031d87d43  live_list_na_20261129-092200.html
+6f823f282a2dd55e1ab57d15b05f55ef2af23284434f8d053616dd9fa99f2d60  live_list_na_20261129-164103.json
+ac0e5999cff4dcd76f369f0a0cf9e2fa683a3c035c86b5247c656c4bbb9ce813  match_detail_live_20261129-164002.txt
+b77fa289fb06be65fb7f10094b045a0d231434f2ac147c35ce95c35029d9d7cf  match_detail_live_20261129-164103.json
+```
+
+### Real output of checks
+- `uv sync --locked`: Resolved 39 packages, Checked 37 packages.
+- `uv run ruff check .`: All checks passed!
+- `uv run ruff format --check .`: 312 files already formatted. `uv run ruff format .` was run after every change.
+- `uv run mypy .`: Success: no issues found in 294 source files.
+- `uv run pytest`: **4263 passed, 88 skipped, 39 errors.** Before this step: 4226 passed, 87 skipped, 39 errors (+37 new tests, +1 skip: the new smoke test, reason "FANFEED_SMOKE_RUBISCORE_RATINGS is not set to 1. This smoke test makes one real request and only runs when FANFEED_SMOKE_RUBISCORE_RATINGS=1."). The 39 errors are the same `FileNotFoundError` for `tests/fixtures/tool_tests/HANDMADE_small.har` as in builds 25 to 30 (the zip rule leaves out `*.har`), so the `&&` chain stops at pytest in a clean unzip; the last item was run on its own. The 88 skips: 84 need `TEST_DATABASE_URL`, 4 are opt-in smoke tests.
+- `uv run python -m fanfeed.tools.samples check`: No rule violations.
+- Service: `PORT=18080 uv run python -m fanfeed` answered `GET /health` with 200.
+- The smoke test itself: **NOT run** (no access to the live site here).
+
+### What was NOT verified
+- The smoke test (the first real Rubiscore request of the project): whether the four headers without a referer and cookie are enough, the real content type, a block, and whether the finished match still answers. The owner runs it (see "Owner steps").
+- The 39 HAR tests and the chained check line end to end in a clean unzip.
+- Everything the "A15b summary" lists as UNVERIFIED.
+
+### Decisions and assumptions (PROPOSALS)
+1. "Both teams present" is checked as exactly two distinct team names in the records (the parser takes the names from the answer, so no name is compared with a saved value).
+2. A fourth check was added: every record's match id equals the id asked for. It closes the open problem of step 2 (the adapter does not compare them) for the smoke test only; the adapter is unchanged.
+3. The count compared with the last saved poll is the number of rating RECORDS (rated players with a lineup name: 24 in the last poll), the same thing the adapter returns; the skipped count is printed beside it.
+4. The default id is found through the poll run that names the last poll, so the "finished sample match" is the match of the polls (status `ft` from 18:27:37 UTC).
+5. The smoke test has its own one-attempt policy, like the two Flashscore smoke tests; it imports nothing from them.
+
+### Open problems
+- If Rubiscore needs a referer or another header, or answers with another content type, the owner's run fails with a typed error naming it: that is the intended early warning, not a bug.
+- The stale comment on `RATING_RANGE` ("5.89 to 6.95") is still there (not allowed in this step).
+- The 39 `.har` tests cannot run from the project zip alone.
+
+## A15b summary
+
+**What A15b built.**
+- Step 1 (parser hardening): `ratings_checks.py`, a hardened `ratings_parser.py` that decodes the body once (two additive helpers in `match_answer.py` and `ratings_reader.py`), 324 offline tests.
+- Step 2: the content type check, the contract kit run, `ratings_adapter.py` (`RubiscoreRatingsAdapter`, ratings capability), its registry entry in `register_default_adapters`, 82 offline tests (three registry assertions extended, none loosened).
+- Step 3: the opt-in smoke test (`-k ratings`), its 37 guard tests, D43 to D45, this summary.
+
+**The parser rules (D44).** (1) Empty body, whitespace only or HTTP 204: valid empty result. (2) Not the expected JSON, or `ok` present and not true: `SourceFormatError`; never a block verdict. (3) Missing required parts (per rated entry `playerId`, `teamId`, `rating`; lineup `name`, `playerId`; `eventId`, team names and ids, `playerStats`, the lineup lists): raise, naming the position. (4) Rating outside `RATING_RANGE`, NaN, infinity, wrong type: raise. (5) Duplicate player id on one side: first kept, copy dropped with a warning and still checked. (6) `0` is unrated: skipped and counted, no record (D45); no rated player at all: empty result. (7) More than 120 entries: raise. (8) Non-JSON content type: raise; missing header accepted; empty answer judged first.
+
+**The truncation finding.** All four sample kinds (browser capture, early, middle and last poll) are one JSON object on one line with no trailing newline, so a cut body never parses: 23,912 cuts all raise `SourceFormatError`. A complete JSON with fewer players cannot be told from a real one. Through the `ResilientFetcher` a zero-length 200 body is refused by the fetch layer before the parser.
+
+**The measurements (this machine, not the 512 MB host).** Browser sample (23,873 B): 0.36 ms per parse, peak 138 KB. Largest poll (37,433 B): 0.54 ms, peak 234 KB. All 87 polls (1,630 records): 0.245 s, peak 314 KiB with tracemalloc on. Process peak RSS 38 MiB.
+
+**The contract kit result.** 5 rules x 4 real samples = 20 checks, all passed. Rule 3, "empty body", is run with a local copy that turns only that sub-case around (A06b makes an empty answer a valid empty result), as for the events parser in A13c; the stock kit is unchanged and a test proves it fails on exactly that sub-case. The wrong content type sub-case passed only after the step 2 content type check.
+
+**Everything still UNVERIFIED.**
+- Live behaviour of everything: the smoke test is the first real request; whether the four headers (no referer, no cookie) are enough; the real content type of the answer; blocks and rate limits; how long the endpoint stays as it is.
+- The rating scale (0 to 10 is an assumption; observed 5.57 to 8.2 over one match); a pre-kickoff, postponed or unknown-id answer (all such bodies are MADE UP); other matches and leagues.
+- Whether the answer's `eventId` always equals the requested id (only the smoke test checks it); names of the 9 `playerStats` ids that are not lineup ids (6 rated players dropped at full time); the bound 120; a missing `ok` key.
+- The 512 MB host, the 39 HAR tests and the chained check line in a clean unzip.
+
+**Open questions for A16.**
+1. Which of our matches maps to a Rubiscore `eventId`, and where does that link come from (the on-air or fixtures list, A18)?
+2. The 6 rated players without a lineup name (20 % of the ratings at full time): drop with a warning (now), or keep them with no name and the raw `playerId` for linking?
+3. Player linking: by name, by shirt number from the lineups, or by a source mapping table? (One proven alias: a player with two different ids.)
+4. Dedupe and saving: keep only the latest rating per player and match, or a history? Ratings keep moving after full time (seen in the last 4 polls): when is a rating final?
+5. Should the pipeline check that the answer's match id equals the requested id (the adapter does not)?
+6. May the stale `RATING_RANGE` comment be fixed in A16?
+
 ## Owner steps for next build
 One step, in cmd, in the project folder:
 
-1. Extract `build_29.zip` over the project folder. Then run the full check (one line), then push to GitHub:
+1. Extract `build_30.zip` over the project folder (your own `HANDMADE_small.har` stays, the zip does not delete anything). Run the full check (one line):
 ```
-uv sync --locked && uv run ruff check . && uv run ruff format --check . && uv run mypy . && uv run pytest && uv run python -m fanfeed.tools.samples check && git add -A && git commit -m "A15a step 3, Rubiscore polling and series checks" && git push
+uv sync --locked && uv run ruff check . && uv run ruff format --check . && uv run mypy . && uv run pytest && uv run python -m fanfeed.tools.samples check
 ```
-If a part of the check fails, stop and send me its output. The polling files stay in `tests/fixtures/rubiscore` (the zip includes them; they are real data and must not be edited).
+Then the optional real-world test (one real request to Rubiscore), on three separate lines, and paste the printed output back to me:
+```
+set FANFEED_SMOKE_RUBISCORE_RATINGS=1
+uv run pytest tests\integration -k ratings -s -v
+set FANFEED_SMOKE_RUBISCORE_RATINGS=
+```
+Then push to GitHub:
+```
+git add -A && git commit -m "A15b step 3, Rubiscore ratings smoke test and docs" && git push
+```
+If a part of the check fails, stop and send me its output.

@@ -106,13 +106,12 @@ def decode_answer(raw: RawResponse) -> object:
     return parsed
 
 
-def read_match(raw: RawResponse) -> Mapping[str, object]:
-    """The `data.match` object of the answer (a reference into the decoded answer, not a copy).
+def match_of_answer(raw: RawResponse, answer: object) -> Mapping[str, object]:
+    """The `data.match` object of an answer that was already decoded (a reference, not a copy).
 
-    Raises `SourceFormatError` only when the overall structure is not recognised (see the module
-    text). The decoded answer stays alive for as long as the caller holds the returned object.
+    Added in A15b step 1 so that a parser can decode the body ONCE and still use this check.
+    Raises `SourceFormatError` when the structure is not recognised (see the module text).
     """
-    answer = decode_answer(raw)
     top = mapping_of(answer)
     if top is None:
         raise changed_format(raw.source, "the answer is not a JSON object")
@@ -123,6 +122,15 @@ def read_match(raw: RawResponse) -> Mapping[str, object]:
     if match is None:
         raise changed_format(raw.source, "the answer has no data.match object")
     return match
+
+
+def read_match(raw: RawResponse) -> Mapping[str, object]:
+    """The `data.match` object of the answer (a reference into the decoded answer, not a copy).
+
+    Raises `SourceFormatError` only when the overall structure is not recognised (see the module
+    text). The decoded answer stays alive for as long as the caller holds the returned object.
+    """
+    return match_of_answer(raw, decode_answer(raw))
 
 
 @dataclass(frozen=True, slots=True)

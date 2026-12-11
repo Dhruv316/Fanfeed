@@ -28,7 +28,12 @@ MIGRATIONS_DIR = ROOT / "supabase" / "migrations"
 # The opt-in smoke tests need no database; each has its own skip condition (an environment
 # variable), so the database skip below must not touch them.
 SMOKE_TEST_FILES = frozenset(
-    {"test_fetch_smoke.py", "test_flashscore_smoke.py", "test_flashscore_detail_smoke.py"}
+    {
+        "test_fetch_smoke.py",
+        "test_flashscore_smoke.py",
+        "test_flashscore_detail_smoke.py",
+        "test_rubiscore_ratings_smoke.py",
+    }
 )
 SKIP_REASON = (
     "TEST_DATABASE_URL is not set. Integration tests need a real PostgreSQL "

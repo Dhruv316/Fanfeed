@@ -104,13 +104,16 @@ def test_the_fixtures_adapter_is_still_registered_and_unchanged() -> None:
 
 def test_nothing_else_is_registered() -> None:
     registry = built_registry()
+    # A15b step 2: the one other entry is the Rubiscore ratings adapter (ratings only).
     for source in Source:
-        if source is not Source.FLASHSCORE:
+        if source not in (Source.FLASHSCORE, Source.RUBISCORE):
             assert registry.capabilities(source) == frozenset(), source
+    assert registry.capabilities(Source.RUBISCORE) == {Capability.RATINGS}
     entries = [(s, c) for s in Source for c in Capability if registry.has(s, c)]
     assert entries == [
         (Source.FLASHSCORE, Capability.FIXTURES),
         (Source.FLASHSCORE, Capability.MATCH_DETAIL),
+        (Source.RUBISCORE, Capability.RATINGS),
     ]
 
 

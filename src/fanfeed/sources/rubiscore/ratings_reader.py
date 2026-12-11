@@ -44,9 +44,11 @@ WHEN IT RAISES
 it) only when the overall structure is not recognised (see `match_answer.py`), or when
 `data.match` has no `playerStats` list. An empty `playerStats` list is NOT an error: it gives no
 entries. UNVERIFIED: whether an answer for a match that has not started has no `playerStats`
-key (no such sample); until that is known such an answer raises, which A15b may change.
+key (no such sample); until that is known such an answer raises (A15b step 1 kept it: a
+renamed key must not become a silent empty result).
 """
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Final
 
@@ -111,7 +113,15 @@ def read_raw_rating_entries(raw: RawResponse) -> RawRatingEntries:
 
     Raises `SourceFormatError` only when the overall structure is not recognised.
     """
-    match = read_match(raw)
+    return read_entries_of_match(raw, read_match(raw))
+
+
+def read_entries_of_match(raw: RawResponse, match: Mapping[str, object]) -> RawRatingEntries:
+    """The same reading for a `data.match` object that the caller already holds (A15b step 1).
+
+    `raw` is only used for the source in an error. Raises `SourceFormatError` when `data.match`
+    has no `playerStats` list.
+    """
     items = list_of(match.get(PLAYER_STATS_KEY))
     if items is None:
         raise changed_format(raw.source, "the answer has no data.match.playerStats list")
