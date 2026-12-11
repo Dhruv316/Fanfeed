@@ -4140,15 +4140,168 @@ uv run python -m fanfeed.tools.samples check   No rule violations. (exit 0)
 ## A17 step 1 summary
 Samples extracted (8 new 365Scores samples, `_notes.md` extended by append, no sample changed), all 15 samples classified, the fallback fields located in the game data and the day lists, a session guard for the 365Scores folder added, full check green. Fixtures of a whole competition have no sample: question 1.
 
+## A17 step 2: request configuration (build_31)
+
+**Environment of this build.** I could run code and ruff, but NOT the project's own environment: this container had no package access, so `uv sync --locked` failed (could not download `mypy==2.4.1`: DNS error) and the project `.venv` could not be built. I used the container's own Python 3.13, its ruff 0.16.9 (the lockfile pins 0.17.6, so a format difference is possible), its mypy and pytest, and a stand-in `structlog` module kept OUTSIDE the project (in the scratchpad) so the new unit tests could import `fanfeed.sources.fetch`. fastapi, curl_cffi, selectolax and psycopg were missing, so the full suite could not run. No internet and no live 365Scores request: only the real samples were read.
+
+**What changed.**
+- New: `src/fanfeed/sources/scores365/request_config.py` (typed, immutable configuration and three small pure functions: `format_day`, `build_day_url`, `build_game_url`).
+- New: `tests/unit/test_scores365_request_config.py` (39 tests).
+- Edited: this file only. Nothing else. No dependency, no ruff setting, no earlier behavior, no sample, no registry entry, no adapter, no reader.
+
+### What is built and where each value came from
+Everything is a `GET` on `https://webws.365scores.com`, the full form WITHOUT `lastUpdateId` (the step 1 decision: no sample has it, so the delta form was never observed).
+
+| Request | URL pattern | Source in `_notes.md` |
+|---|---|---|
+| (a) games of ONE competition | **Not built.** No sample shows a URL for it (the only competition level samples are standings tables). Asked in the report. | none |
+| (b) games of ONE DAY | `{base}/web/games/allscores/?appTypeId=5&langId=1&timezoneName=Asia%2FCalcutta&userCountryId=80&sports=1&startDate={dd/mm/yyyy}&endDate={dd/mm/yyyy}&showOdds=true&onlyMajorGames=true&withTop=true` | observed in samples: entry `fixtures_na_20261211-103835.json` (2026-12-07); the `live_list_na_20261129-092659.json` URL is the same with `langId=9` |
+| (c) FULL DATA of ONE GAME | `{base}/web/game/?appTypeId=5&langId=1&timezoneName=Asia%2FCalcutta&userCountryId=80&gameId={game_id}` | observed in samples: entries `match_detail_finished_20261211-103835.json` (4750769) and `match_detail_live_20261129-164915.json` (4741992) |
+
+- Leagues (our keys are the ones seeded in the core tables migration, as in the Flashscore configuration): `premier-league` = competition id `7`, `la-liga` = competition id `11`. Observed in samples: `competitionId` and the `competitions` block of both day lists, and `competitions=7` / `competitions=11` in the standings URLs. The competition id is NOT part of the two URLs: a day list holds every competition of the day, so step 3 picks the leagues out of the answer by this id.
+- Day input: a `date` or text `YYYY-MM-DD` (a real calendar day), written as `dd/mm/yyyy` (slashes not encoded) for both `startDate` and `endDate`, as both samples show. The day is the day in the configured time zone.
+- Game id: digits only (all samples: 7 digits; length not enforced).
+- Fixed choices where step 1 left questions open (all UNVERIFIED choices, the owner has not answered): `langId=1` (the majority of the samples; gives "Ended"), `timezoneName=Asia/Calcutta`, `userCountryId=80`, `onlyMajorGames=true` kept as captured, `appTypeId=5`.
+- Headers (after A06's cleaning): `accept: */*`, `cache-control: no-cache`, `origin: https://www.365scores.com`, `pragma: no-cache`, `priority: u=1, i`, `referer: https://www.365scores.com/`. A test checks that each of them has this exact value in ALL `webws.365scores.com` entries of `_notes.md` (14 entries). Left out: `accept-language` (3 different values; `langId` fixes the language) and everything A06 drops (`accept-encoding`, `user-agent`, `sec-*`, pseudo-headers). No cookie, set-cookie or authorization. No header looks like a token or session value, so there is no header question. UNVERIFIED: whether the site needs any of them (the "Headers that were needed" field is empty everywhere).
+- Not used: the `lineup-insights-api` and `pbpgenerator` hosts (their URLs hold a `LineupKey` hash and a `fixtureid` that we cannot build; not needed, the game data already has lineups and events), `/web/game/stats/`, `/web/news/`, `/web/bets/teaser/`, `/web/games/suggestions/`, `/web/standings/`, `/web/competitors/top/`.
+
+### Season-bound parameters (one named place)
+`SEASON_BOUND_PARAMETERS` in `request_config.py`: Premier League season 132 stage 1, LaLiga season 99 stage 1. The comment says they change each season. Observed in samples: the two standings URLs (`seasonNum=132&stageNum=1` with `competitions=7`, `seasonNum=99&stageNum=1` with `competitions=11`), and the same numbers are `currentSeasonNum` / `currentStageNum` in the day lists' `competitions` block and `seasonNum` / `stageNum` of every Premier League and LaLiga game. **UNVERIFIED stability**: how long they stay valid, when they change, whether the stage changes inside a season. `matchupId=134-146-11` (home id, away id, competition id) appears only in the suggestions sample and is not used.
+- **Important:** neither the day list URL nor the game data URL carries a season or stage parameter (observed). So these values are NOT in any URL built in this step, and the prompt's test "change the value and see the URL change" cannot apply. The tests instead check: the entries are read only through the configuration object (a copy with other numbers answers with them), no built URL has `seasonNum`, `stageNum`, `competitions` or `matchupId`, and the numbers are written in ONE module only. If the owner wants the numbers inside a URL (a standings or competition request), that needs a sample (question 1 below).
+- **What the adapter will do when one goes stale (planned for steps 3 and 4, not built here):** the readers compare the `seasonNum` / `stageNum` of the league's games (and the `currentSeasonNum` of the day list's `competitions` block) with this place. Games of the league found but with another season: a typed changed-format error. No game of the league at all on a day where the other source has games: a typed empty-result error. Either way the fallback fails loudly instead of returning wrong data, and the fix is changing ONE value (and the stage if needed) in `SEASON_BOUND_PARAMETERS`.
+
+### Real output of checks
+Run in this container with the tools named above (see "Environment of this build"):
+```
+sha256 of tests/fixtures/scores365/* before vs after: IDENTICAL (16 lines each, diff empty)
+ruff format .          315 files left unchanged   (ruff 0.16.9, run after the last code change)
+ruff check .           All checks passed!
+mypy (2 new files)     Success: no issues found in 2 source files
+pytest (new file)      39 passed          (with the stand-in structlog)
+pytest (new file + step 1 sample test)  41 passed (the first draft of one of my tests matched the word "requests" in a comment; fixed)
+```
+**NOT run (could not): `uv sync --locked`, the full `uv run mypy .`, the full `uv run pytest` (so the earlier 4304 passed / 88 skipped is NOT re-confirmed), `uv run python -m fanfeed.tools.samples check`, and the `/health` start of the service.** The owner runs the full check line (owner steps below). Expected: 4304 + 39 = 4343 passed, 88 skipped (an expectation, not a result).
+
+Sample checksums before and after are identical for all 16 files of `tests/fixtures/scores365/` (same list as in the A17 step 1 section above). The earlier guard `scores365_sample_guard` and the step 1 tests are unchanged.
+
+### What was NOT verified
+- That any URL works on the live site, and that the site accepts these headers or a request without them.
+- That the stored form (no `lastUpdateId`) returns the full answer for these exact URLs (the same form as every sample).
+- That `langId=1`, `Asia/Calcutta`, `userCountryId=80`, `onlyMajorGames=true` are right for production (owner questions of step 1, still open).
+- That the season and stage numbers stay valid (UNVERIFIED), and that the day list lists every league game with `onlyMajorGames=true`.
+- Anything of the full check listed as NOT run above.
+
+### Decisions and assumptions
+- Skipped (a): no sample URL. The day list (b) can cover fixtures day by day.
+- Cross-source import avoided: the league keys are defined again in this module with a comment pointing to the migration, and a test checks both are seeded in it. (Flashscore's configuration does the same.)
+- The headers include `origin` and `referer` because every entry has the same plain site value; they are constants of the page, not session values.
+- Pure builders take the configuration as a default argument, as the Flashscore and Rubiscore ones do, so tests build changed copies with `dataclasses.replace`.
+
+### Open problems
+- The owner's step 1 questions 2 to 4 (language, time zone, `onlyMajorGames`) are answered by "as captured" only as a working assumption.
+- No sample for the games of one competition, so no season-long fixtures; day by day is all that is covered.
+- The `_notes.md` stale entry for `unlabeled_unlabeled_20261129-092659.json` is still there (harmless; the header test counts its URL like the other 13).
+
+### Owner's full check and the fix (same build)
+The owner ran the rule 4 line on Windows (Python 3.13.18). Real output: `uv sync --locked` ok, `ruff check` All checks passed, `ruff format --check` 326 files already formatted, `mypy` no issues in 297 source files, `pytest` **1 failed, 4340 passed, 90 skipped**, `samples check` not reached (the `&&` chain stopped at pytest). The one failure: `test_flashscore_kickoff_invariants.py::test_other_time_parsing_in_src_is_only_for_sample_file_names_and_har_files`. It lists every `src/` file that calls `fromisoformat` or `strptime`, and my `format_day` called `date.fromisoformat`. Cause: my mistake, I did not run that test.
+- Fix: `format_day` no longer parses with `fromisoformat`. It matches `YYYY-MM-DD` with a regular expression and builds `date(year, month, day)`; an impossible day (month 13, 30 February) still raises `InvalidDayError`. The guard test was NOT changed or weakened.
+- After the fix, in this container: `ruff format --check` 315 files already formatted, `ruff check` passed, `mypy` on the file passed, `test_scores365_request_config.py` plus `test_flashscore_kickoff_invariants.py` 85 passed.
+- Skip count: the owner saw 90 skipped, my expectation was 88; the 2 extra skips are in `test_flashscore_determinism.py` (two `s` in the owner's output), a file this step did not touch. Not investigated; UNVERIFIED cause.
+- The full check must be run again by the owner on this zip (including `samples check`, which did not run).
+
+## A17 step 2 summary
+Request configuration for 365Scores added: the day list and the one-game data request, two leagues (competition ids 7 and 11), headers, and ONE place for the season and stage numbers. The competition games request has no sample and was skipped. Full check NOT run here (no package access): the owner runs it.
+
+## A17 step 3: games list reader (build_31)
+
+**Environment of this build.** I could run code and ruff (0.17.6, the lockfile version, Python 3.13.18). `uv sync --locked` worked (the package registry was reachable); no other site was tried. No live 365Scores request was made: only the real samples were read.
+
+**What changed.**
+- New: `src/fanfeed/sources/scores365/answer_format.py` (the shared, format-only helpers: decode the body once, the top level must be an object, small typed getters, and `AnswerHeader` with `lastUpdateId`, `requestedUpdateId`, `ttl`). Step 4 reuses it.
+- New: `src/fanfeed/sources/scores365/games_reader.py` (`read_games`, `RawGames`, `RawGameEntry`, `RawGameTeam`).
+- New: `tests/unit/test_scores365_games_reader.py` (45 tests).
+- Edited: this file only. Not changed: any dependency, pyproject.toml and every ruff setting, the A17 step 2 configuration, any sample, the sample tools, `tests/contract_kit/runner.py`, docs/07, CLAUDE.md, any earlier behavior. No adapter, no registry entry, no mapping, no game detail code.
+
+### Which lists the reader covers
+- **Day lists: yes, both samples** (`live_list_na_20261129-092659.json`, 58 games; `fixtures_na_20261211-103835.json`, 51 games). They have the SAME layout, so there is ONE reader. Observed: same first keys in the same order (`lastUpdateId`, `requestedUpdateId`, `ttl`, `summary`, `sports`, ...), `games` is a list of objects, every game has `id`, `competitionId` and `startTime`.
+- **Competition list: NO sample exists** (step 1 and step 2 said so). The reader is not built or tested for it, and whether it would have the same layout is UNVERIFIED. Asked below.
+
+### The raw fields and where each sits (all "observed in samples")
+Top level of the answer: `lastUpdateId` (5843455760 and 5855999659), `requestedUpdateId` (-1 in both), `ttl` (5 and 300). Each is read as a whole number, as written (None if missing).
+
+In `games[]` (counts are over the 109 games, 58 + 51): `id` (109), `competitionId` (109), `competitionDisplayName` (109), `seasonNum` (108), `roundNum` (89, missing in cups), `roundName` (109, always "Round"), `stageNum` (106), `stageName` (24), `groupNum` (38), `groupName` (13, only in the 2026-12-07 list), `legNum` (7), `startTime` (109, TEXT such as `2026-11-29T22:00:00+05:30`, kept as text), `statusGroup`, `statusText`, `shortStatusText`, `gameTimeAndStatusDisplayType`, `gameTime` (a float), `gameTimeDisplay`, `justEnded` (109 each), `winner` (109, always 0), `winDescription` (8), `lineupsStatus` and `lineupsStatusText` (84), `isHomeAwayInverted` (false in 109) and `homeAwayTeamOrder` (0 in 109), kept raw and NOT interpreted.
+In `games[].homeCompetitor` / `awayCompetitor`: `id`, `name`, `score` (float), `isWinner` (109 each), `shortName`, `longName`, `symbolicName` (some), `penaltyScore` (floats, 4 games), `redCards` (13 games).
+Values stay as written: `5.0` stays a float, `-1.0` stays `-1.0`, text is not trimmed. A key that is missing, or has another type than observed, gives None (the samples have no `null`). No `statusId` exists in the day lists, so there is no such field. NOT read on purpose: the many `has...` flags, `sportId`, `showCountdown`, `aggregateText`/`shortAggregateText`, the competitor colours, counts and images.
+
+### What the reader does (five lines)
+1. Input: the A06b `RawResponse` of a day list; it decodes the body once (`json.loads`), no other copy.
+2. Output: `RawGames` = `entries` (tuple of `RawGameEntry`, source order, `position` 0, 1, 2...), `header` (`AnswerHeader`), `skipped_markers`.
+3. Markers: an item of `games` that is not an object with a whole-number `id` is only counted (UNVERIFIED rule: the samples hold 0 such items).
+4. Raises `SourceFormatError` (through `changed_format`, no body in the text, no `__cause__`/`__context__`) only for: not JSON text (also not UTF-8 or nested too deeply), a top level that is not an object, no `games` list. `games: []` is understood and empty; a missing `games` key raises (UNVERIFIED how the site answers a day without games).
+5. Odd in the samples: see "Things to know" below.
+
+### Things to know (found while reading the samples)
+- **No finished or live game of our Premier League (competition id 7) is in any list.** All 6 PL games of 2026-11-29 are "Scheduled" and 2026-12-07 has none. The PL games checked by hand are therefore three scheduled ones, and the prompt's finished/live coverage is met with LaLiga (finished, scheduled) and with live games of other competitions (marked below).
+- **Other competitions are also called "Premier League" in `competitionDisplayName`**: id 42 (the first game of the 2026-12-07 list: Beitar Jerusalem v Hapoel Beer Sheva), id 5799 (Hong Kong), id 7298 (Taiwan). Only the id is safe: the adapter must pick our leagues by `competitionId` 7 and 11, never by name.
+- `seasonNum` is missing in 1 game (cancelled friendly, id 4905314), `stageNum` in 3, `roundNum` in 20: cup and friendly games.
+- `winner` is 0 in all 109 games, `isWinner` is true for the winner and false for both sides in live and scheduled games. In the 2026-12-07 penalty game 4905511 `score` is 0.0-0.0 with `penaltyScore` 2.0 each and `isWinner` true for the HOME side (win text "Italy U17 has won 3-2 after Penalties"): the penalty scores do not match the text. Not judged here; a question for A17a.
+
+### Hand-checked games (expected values written from the sample files, in `tests/unit/test_scores365_games_reader.py`)
+Position is the 0-based index in `games`.
+- `live_list_na_20261129-092659.json`: 0 Austria Lustenau v Rapid Vienna (first, Final 2-3); 10 Real Madrid v Alaves (LaLiga, Final 1-2, one red card); 12 Velez Sarsfield v Independiente (After Penalties, 1-1, pens 1-3); 14 Taichung v Leopard Cat FC (LIVE 2nd Half 70', 1-1); 16 Hong Kong FC v Hong Kong Rangers (Halftime 45', 0-0); 21 Slavia Praha II v Arsenal Ceska Lipa (LIVE 1st Half 12', 0-0); 27 Everton v Liverpool, 38 Sunderland v Tottenham, 53 Arsenal v Manchester City (all Premier League id 7, Scheduled); 28 Valencia v Osasuna and 46 Deportivo A Coruna v FC Barcelona (LaLiga, Scheduled); 57 KF Egnatia v Af Elbasani (last).
+- `fixtures_na_20261211-103835.json`: 0 Beitar Jerusalem v Hapoel Beer Sheva (first, competition 42); 8 Atletico Madrid v Real Betis (LaLiga, Ended 5-6); 30 Oita Trinita v Kumamoto (Cancelled, no seasonNum); 50 Al Sadd v Quwa Al Jawiya (last, group "West region").
+- LaLiga: 3 games in full (finished, scheduled, scheduled) plus Atletico v Betis (finished). Premier League: 3 in full, all scheduled (no other state exists). Live games exist only for other competitions (3 checked). Each game is checked in full (all fields of the entry and both teams).
+
+### Memory and time (largest list, `live_list_na_20261129-092659.json`, 215,977 B, 58 games)
+Measured here with `time.perf_counter` (best of 5) and `tracemalloc` (one run): **3.0 ms, peak 0.92 MB, 0.07 MB held** after the call (the entries only). The other list (165,254 B): 2.2 ms, 0.54 MB peak. No regex in the reader.
+
+### Real output of checks
+```
+sha256 of tests/fixtures/scores365/* before vs after: IDENTICAL (16 files, diff empty)
+uv sync --locked                       ok
+uv run ruff check .                    All checks passed!
+uv run ruff format --check .           318 files already formatted (ruff 0.17.6, after the last code change)
+uv run mypy .                          Success: no issues found in 300 source files
+uv run pytest                          4349 passed, 88 skipped, 39 errors
+uv run python -m fanfeed.tools.samples check   No rule violations (exit 0, run on its own)
+service start + GET /health            200
+new tests only                         45 passed
+```
+**The 39 pytest errors are not from this step.** All 39 are `FileNotFoundError: tests/fixtures/tool_tests/HANDMADE_small.har` in `test_samples_save.py`, `test_samples_inspect.py`, `test_samples_request_and_check.py` and `test_samples_poll.py`: the zip rule leaves `*.har` out (step 1 said so), so that made-up HAR is absent from my copy. It is in the owner's git, so the owner's run should not have them. UNVERIFIED here: those 39 tests were not run with the file. Because pytest did not exit 0, the `&&` chain stopped before `samples check`, so I ran it separately.
+A mutation check: swapping `homeCompetitor` and `awayCompetitor` in the reader made 17 of the 45 tests fail; reverted.
+
+### What was NOT verified
+- That the 39 HAR-dependent tests pass (see above), and the skip count on the owner's machine (88 here).
+- That a competition list (games of one competition) has the day list layout: no sample.
+- What `statusGroup`, `gameTimeAndStatusDisplayType`, `winner`, `isWinner` (draws), `legNum`, `isHomeAwayInverted`, `homeAwayTeamOrder` mean beyond what the samples show. Nothing is interpreted here.
+- That a day without games answers `games: []` (it would be understood) and not a missing key (it raises).
+- Any live request, and whether `onlyMajorGames=true` hides league games (step 2 open question).
+
+### Decisions and assumptions
+- One reader for both day lists; a competition list gets its own reader only if a sample shows another layout.
+- `answer_format.py` is separate from the games part, so the game detail reader of step 4 reuses the decoding, getters and `AnswerHeader`. The getters are written again here (as Flashscore and Rubiscore do) instead of importing from `rubiscore`, to keep sources independent.
+- A wrong type gives None, as in the Rubiscore reader; separating "missing" from "wrong type" is A17c.
+- `lineupsStatus*`, `isHomeAwayInverted`, `homeAwayTeamOrder` and `winner` are read raw because step 1 listed them and later steps may need them.
+- Skipped-marker rule (object without a whole-number `id`) is a guess, UNVERIFIED.
+
+### Open problems
+- Same as step 2: language, time zone and `onlyMajorGames` choices are still working assumptions.
+- The `_notes.md` stale entry for `unlabeled_unlabeled_20261129-092659.json` is still there (harmless).
+
+### Questions that block the next step (the game detail reader)
+None blocks it: the `/web/game/` samples exist (live 4741992, finished 4750769) and `answer_format.py` is ready. Open for later: (1) is there a way to capture one competition's games list (a URL), or are day lists enough? (2) the penalty score oddity of game 4905511 for A17a.
+
+## A17 step 3 summary
+`read_games` reads the `games` list of a 365Scores day list as raw entries (source order, positions, values exactly as written) with the top-level `lastUpdateId`, `requestedUpdateId`, `ttl` and a count of skipped markers; shared format helpers are in `answer_format.py`. Both day-list samples share one layout; no competition-list sample exists. 45 new tests pass; 3.0 ms and 0.92 MB peak on the largest list. 39 existing tests error here only because the made-up HAR is left out of the zip.
+
 ## Owner steps for next build
 One step, in cmd, in the project folder:
 
-1. Extract `build_31.zip` over the project folder (your own `HANDMADE_small.har` stays; the zip does not delete anything). Run the full check (one line):
+1. Extract `build_31.zip` over the project folder. Run the full check (one line), then push:
 ```
 uv sync --locked && uv run ruff check . && uv run ruff format --check . && uv run mypy . && uv run pytest && uv run python -m fanfeed.tools.samples check
 ```
-Then push to GitHub:
 ```
-git add -A && git commit -m "A17 step 1, 365Scores sample study" && git push
+git add -A && git commit -m "A17 step 3, 365Scores games list reader" && git push
 ```
 If a part of the check fails, stop and send me its output.
