@@ -3955,21 +3955,200 @@ b77fa289fb06be65fb7f10094b045a0d231434f2ac147c35ce95c35029d9d7cf  match_detail_l
 5. Should the pipeline check that the answer's match id equals the requested id (the adapter does not)?
 6. May the stale `RATING_RANGE` comment be fixed in A16?
 
+## Build 31, prompt A17 step 1 of 4: 365Scores adapter, sample study (build_31)
+
+**Environment of this build.** I could run code. I could run ruff 0.17.6 (the lockfile version) and `uv sync --locked` worked, so the full check ran. The package registry was reachable; no other site was tried. No live 365Scores request was made: only the real samples were read.
+
+**What changed.**
+- New: `tests/unit/test_scores365_samples_unchanged.py` (2 tests).
+- Edited: `tests/unit/conftest.py` gained `SCORES365_SAMPLES` and a session guard, `scores365_sample_guard`, that hashes EVERY file in `tests/fixtures/scores365` (`_notes.md` and any polling files included) before and after the session and fails the session if any hash differs. It reuses the folder-wide hasher of A15 (`hash_rubiscore_samples`, which does not depend on the source), so no hashing code is duplicated. The earlier guards are unchanged.
+- Samples: `fixtures_all.zip` extracted over `tests/fixtures/` (see the checksums below).
+- Docs: this section only. No source code under `src/`. Not changed: pyproject.toml and every ruff setting, any dependency, any foundation doc, docs/07, `CLAUDE.md`, `tests/contract_kit/runner.py`, the sample tools, any A02 to A15b behavior.
+
+### Sample checksums (SHA-256)
+
+Extraction rule: add new files, overwrite only identical files, never delete or rename. Result:
+- Before: 262 files in `tests/fixtures/`. After: 271 files. 9 new, 0 deleted, 0 renamed.
+- New: `scores365/fixtures_na_20261211-103835.json`, `scores365/fixtures_na_20261211-104139.json`, `scores365/match_detail_finished_20261211-103835.json`, `-103835-2.json`, `-103836.json`, `-103836-2.json`, `-104008.json`, `-104132.json`, and `tool_tests/HANDMADE_small.har` (the made-up HAR; it is in the owner's git but the zip rule leaves `*.har` out of `build_31.zip`, so it is not in the zip).
+- No pre-existing SAMPLE differs: every `.json`, `.html`, `.txt`, polling file and manifest in flashscore, rubiscore and scores365 hashes the same before and after (checked with `join` of the two sorted checksum lists).
+- **One pre-existing file differs: `tests/fixtures/scores365/_notes.md`** (13,607 B before, 25,660 B after). It is the sampler's notes, not a sample. I checked byte for byte that the old file is an exact prefix of the new one: the new one only APPENDS the entries of the 8 new samples (the sample tool only appends to this file). Without it the 8 new samples would have no URL. I therefore took the zip's `_notes.md`. If the owner wanted the old one kept, that is a question (see open problems).
+- `tests/fixtures/scores365/` holds game data samples after extraction (yes).
+
+Full checksums of `tests/fixtures/scores365/` after extraction (the guard checks they stay like this):
+```
+e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855  .gitkeep
+59dc0d1d937b8f27060c7fa74949db92c0b64b3383c9abe249930407708cd8c5  _notes.md
+23aab7dc03151050bce6a7499014626f7157508ae06b74fdcfe1fec8f58eef89  fixtures_na_20261211-103835.json
+556a30c2812b8183de44913a799bdb6ea4a3917f03d6c270333fbaaa0336c517  fixtures_na_20261211-104139.json
+3d768d3970308254e00bed63d54b34f34ba51a6996c85fc349bd9f677bfb924b  lineups_live_20261129-164927.json
+3cfc3ec5f0eb1aebec3556d2237d1b2d0488fdc369a88d7690a75e688c4ecb65  live_list_na_20261129-092659.json
+aa71763bac78dceeb79dc5c503cce7de40ae674fe83cc2b00b235ccfd8532c87  match_detail_finished_20261211-103835-2.json
+0ac271619edc02579ccc8f054e9be894390610e2368baca90b08a774b80f1d4d  match_detail_finished_20261211-103835.json
+07f4ad0474d285c64802c23e858aeda842f3af89623c2756a00a6cc23c80dd0c  match_detail_finished_20261211-103836-2.json
+33bba5bd1793d9f2d9f8de1fb9f5aa5e7157c811d4ee181d62ccea3c947f36c5  match_detail_finished_20261211-103836.json
+e3d8da508be81f7ca655fbb4551b44a301a1e7758a124a4c0b5be6f5ba69b3e3  match_detail_finished_20261211-104008.json
+cbed3f2ef0e00742c22495c050b47056947eb9a3665c860ae4f5b7e06e7a2031  match_detail_finished_20261211-104132.json
+475b0148dd5e9948c3936597ba83cd458e132586ffc6ec0551fd23917f07f407  match_detail_live_20261129-164915-2.json
+93c9966bfe9b16135f47d9e1f2b0e88fd45cbac0a615841f6b3c3f4930f7661b  match_detail_live_20261129-164915.json
+b5a199720792d893c6db92c68f176d82e653e51aae9101635a2d788045ba46dc  match_detail_live_20261129-164952.json
+06f8947f729c784f921646379710cb5416276f088d7d5c4969d5d57e82b97b85  unlabeled_unlabeled_20261129-092715.json
+6d86a31180dec7f09e48fbbbebd626bb7d67ae77d0c82c067d2dc29011c2e8b3  unlabeled_unlabeled_20261129-092718.json
+```
+
+## What the 365Scores samples show
+
+Every entry "observed in samples". There are NO 365Scores polling files. All requests are `GET`, status 200, `application/json`, captured from HAR exports. Every `webws.365scores.com` URL carries `appTypeId=5`, `langId` (9 in the 2026-11-29 list, catalogue and standings; 1 in the rest), `timezoneName=Asia%2FCalcutta` and `userCountryId=80`. Times are UTC for captures; `startTime` values are as the data shows them. No file was renamed: the corrected labels are in this table only.
+
+| File | Size | Request (URL pattern from `_notes.md`) | What it holds, by content | Match or date | Useful for |
+|---|---|---|---|---|---|
+| `live_list_na_20261129-092659.json` | 215,977 B | `webws.365scores.com/web/games/allscores/?...&sports=1&startDate=29/11/2026&endDate=29/11/2026&showOdds=true&onlyMajorGames=true&withTop=true` | **Day list of games** (not a live-only list): 58 games of 2026-11-29 (all `startTime` between 00:00 and 23:00 `+05:30`), plus `competitions` (155), `competitors` (116), `countries`, `sports`. 6 Premier League (id 7) and 4 LaLiga (id 11) games. Mixed states: 36 Scheduled, 13 Final, 1 After Penalties, 3 Halftime, 3 1st Half, 2 2nd Half | 2026-11-29; Arsenal v Manchester City (4741992) is in it, Scheduled | Fixtures, live state (list level) |
+| `fixtures_na_20261211-103835.json` | 165,254 B | same `allscores` path, `startDate=07/12/2026&endDate=07/12/2026`, `langId=1` | **Day list of games** of 2026-12-07 (51 games, `startTime` 00:00 to 23:45 `+05:30`): 47 Ended, 3 After Penalties, 1 Cancelled. Only 1 LaLiga game, 0 Premier League | 2026-12-07; holds Atletico Madrid v Real Betis (4750769), Ended 5-6 | Fixtures, final state |
+| `fixtures_na_20261211-104139.json` | 145,293 B | `webws.365scores.com/web/standings/?...&competitions=11&live=false&stageNum=1&seasonNum=99` | **Standings** of LaLiga (competition 11, season 99, stage 1): 20 rows; each row has a `nextMatch` game object (one future game per team) | LaLiga table, 2026-12-11 | Not fixtures (only 1 next game per team). Gives the season and stage numbers |
+| `unlabeled_unlabeled_20261129-092718.json` | 145,730 B | `/web/standings/?...&competitions=7&live=false&isPreview=true&stageNum=1&seasonNum=132` | **Standings** of the Premier League (competition 7, season 132, stage 1): 20 rows, each with `nextMatch` | PL table, 2026-11-29 | Competition and season identifiers only |
+| `unlabeled_unlabeled_20261129-092715.json` | 37,638 B | `/web/competitors/top/?...&limit=100&withSeasons=true&isDashboard=true` | **Catalogue of popular teams**: `sports` (Soccer 1, Cricket 11, Tennis 3), `countries` (35), `competitors` (100: 63 soccer, 34 cricket, 3 tennis) with `id`, `name`, `mainCompetitionId`. No competitions list and no season data despite `withSeasons=true` | none | Team ids only (Arsenal 104, Manchester City 110, Atletico Madrid 134 are in it; Real Betis 146 is not) |
+| `match_detail_live_20261129-164915.json` | 87,945 B | `/web/game/?...&gameId=4741992` | **Full game data** of a LIVE game: `game` (status, score, minute, `events`, `members`, both teams' `lineups`, `stages`, venue, officials, a shot chart), `ttl` 5 | Arsenal v Manchester City, 1st Half, 19', 0-0 | Live state, events, lineups |
+| `match_detail_live_20261129-164915-2.json` | 19,557 B | `/web/game/stats/?...&games=4741992` | **Match statistics** (88 rows) plus a one-game `games` list (status, score, minute; no events, no members) | same, 1st Half 19' | Live state (light copy); statistics are out of scope (D18) |
+| `match_detail_live_20261129-164952.json` | 10,716 B | `/web/news/?...&games=4741992&isPreview=false` | **News** (20 articles: title, url, image, date) | same | Unrelated |
+| `lineups_live_20261129-164927.json` | 19,459 B | `lineup-insights-api.365scores.com/api/insights?GameId=4741992&CompetitionId=7&CompetitorId=104&...&Formula=Availability&GamesRange=EntireSeason&LineupKey=...` | **Lineup insights**, NOT the lineup: season availability metrics of Arsenal's players (`Insights`, `Filters`, `StatisticTypes`) | same, Arsenal only | Not lineups. Unrelated to the fallback fields |
+| `match_detail_finished_20261211-103835.json` | 134,727 B | `/web/game/?...&gameId=4750769` | **Full game data** of a FINISHED game (same shape as the live one), `ttl` 300 | Atletico Madrid v Real Betis, Ended 5-6 | Final state, events, lineups |
+| `match_detail_finished_20261211-103835-2.json` | 20,549 B | `/web/game/stats/?...&games=4750769` | **Match statistics** (90 rows, filters Match, 1st Half, 2nd Half) plus a one-game `games` list | same | Final state (light copy); statistics out of scope |
+| `match_detail_finished_20261211-104132.json` | 5,125 B | `/web/game/stats/?...&games=4750769&onlyIsMajor=true` | **Smaller statistics**: 8 rows (Expected Goals, Possession, Shots On Target, Total Shots) plus the one-game list | same | Final state (light copy) |
+| `match_detail_finished_20261211-103836.json` | 3,745 B | `/web/bets/teaser/?...&gameId=4750769` | **Odds teaser**: `odds` empty, `games` holds 2 OTHER scheduled games (4750761, 4750760) | not this match | Unrelated |
+| `match_detail_finished_20261211-103836-2.json` | 1,451 B | `pbpgenerator.365scores.com/api/playbyplay/getcomments?fixtureid=...&sportifiergameid=4750769&...&onlyPreview=true` | **Play-by-play comments preview**: 3 `Messages` (`Timeline`, `Type`, `TypeName`, `Title`, `Period`...), `UpdateURL` (same feed with `afterItem=105`), `TTL` 86400 | same | Not needed: the game data already has the events |
+| `match_detail_finished_20261211-104008.json` | 17,645 B | `/web/games/suggestions/?...&games=4750769&feedBy=1&matchupId=134-146-11` | **Suggested games**: 8 other games, plus the one-game list of 4750769 | same | Unrelated |
+| `_notes.md` | 25,660 B | not a response | Sampler notes. It still has an entry for `unlabeled_unlabeled_20261129-092659.json`, a file that does not exist (same URL and time as `live_list_na_20261129-092659.json`, so it was most likely renamed; harmless) | | URLs and headers |
+
+## 365Scores fallback fields: where they sit
+
+Counting method: every count below was made by loading the JSON with `json.load` and counting the list items with `collections.Counter`. The goal and event counts were made a second time by an independent method (a regular expression over the raw text, see EVENTS). Nothing was mapped or converted.
+
+### FIXTURES
+- **No sample lists the games of one competition.** The prompt expected one among `fixtures_na_*`, but `fixtures_na_20261211-104139.json` is a standings table, and the standings' `nextMatch` gives only one future game per team. STOPPED here: see questions.
+- The day lists (`allscores`, `games[]`) hold fixtures of all competitions for one day; filtering by `competitionId` (7 Premier League, 11 LaLiga, both observed) gives our leagues' games of that day. 2026-11-29 holds 6 PL and 4 LaLiga games; 2026-12-07 holds 1 LaLiga and 0 PL games.
+- Per game (keys observed in both day lists): `id` (the 365Scores game id, e.g. 4750769), `competitionId`, `competitionDisplayName` ("Premier League", "LaLiga"), `seasonNum`, `stageNum`, `roundNum` with `roundName` "Round" (PL 12 on 2026-11-29, LaLiga 14 and 15), `stageName` and `groupNum` (only in cup or group games), `startTime` (ISO 8601 with offset, ALWAYS `+05:30`, the `timezoneName=Asia/Calcutta` of the request, e.g. `2026-12-07T01:30:00+05:30`), `homeCompetitor` and `awayCompetitor` (`id`, `name`, `shortName`, `longName`, `score`, `isWinner`, `redCards` only when present), `statusGroup`, `statusText`, `shortStatusText`, `gameTime`, `gameTimeDisplay`, `lineupsStatus` with `lineupsStatusText`. The day of `startDate` is the request time zone's day: all `startTime` values of each list fall between 00:00 and 23:45 `+05:30`.
+- The competitions block of a day list gives `currentSeasonNum` and `currentStageNum` per competition (7: season 132 stage 1; 11: season 99 stage 1).
+- **Status values seen (exactly as the data shows them).** The day lists have NO `statusId`; only `statusGroup` and the texts:
+
+| `statusGroup` | `statusText` / `shortStatusText` | `gameTimeAndStatusDisplayType` | Where (count) |
+|---|---|---|---|
+| 2 | Scheduled / Sched. | 0 | 2026-11-29 list (36), standings `nextMatch`, suggestions, bets teaser |
+| 3 | 1st Half / 1st Half | 2 | 2026-11-29 list (3), live game data, live stats |
+| 3 | Halftime / HT | 1 | 2026-11-29 list (3) |
+| 3 | 2nd Half / 2nd Half | 2 | 2026-11-29 list (2) |
+| 4 | Final / Final | 1 | 2026-11-29 list (13), `langId=9` |
+| 4 | Ended / Ended | 1 | 2026-12-07 list (47), finished game data and stats, `langId=1` |
+| 4 | After Penalties / After Penalties | 1 | 2026-11-29 list (1), 2026-12-07 list (3); `gameTime` 125 to 128, `winDescription` e.g. "... has won 3-2 after Penalties", `penaltyScore` on the competitors |
+| 4 | Cancelled / Canc. | 1 | 2026-12-07 list (1, competition 321); scores -1 |
+
+  The finished text depends on the language: "Final" with `langId=9`, "Ended" with `langId=1` (same `statusGroup` 4). The game data has `statusId` too: 6 = "1st Half" (live game), 3 = "Ended" (finished game); the game data's `chartEvents.statuses` defines 6 "1st Half" and 8 "2nd Half" (with flags `isNotStarted`, `isFinished`, `isExtraTime`, `isPenalties`, `isAbnormal`). No sample defines the other `statusId` values.
+- Scores: `homeCompetitor.score` / `awayCompetitor.score` as floats (`5.0`); a game not started has `-1.0` for both scores and `gameTime -1.0`, `gameTimeDisplay ""`.
+- The `winner` field of the games is 0 in all 109 day-list games, finished ones included (`isWinner` on the competitor is the one that is true for Real Betis): `winner` looks unusable, UNVERIFIED.
+
+### LIVE STATE
+- Game data (`/web/game/`): `game.statusId`, `statusGroup`, `statusText`, `shortStatusText`, `homeCompetitor.score`, `awayCompetitor.score`, `gameTime` (float minute), `gameTimeDisplay` (text), `preciseGameTime` (`minutes`, `seconds`, `autoProgress`, `clockDirection`) and `stages` (per stage `homeCompetitorScore`, `awayCompetitorScore`, `isEnded`, `isCurrent`, `isLive`).
+- Live sample (4741992): statusId 6, statusGroup 3, "1st Half", score 0.0-0.0, `gameTime 19.0`, `gameTimeDisplay "19'"`, `preciseGameTime` 18 min 46 s with `autoProgress: true`; stages HT and "End of 90 Minutes" have -1.0 scores, the stage "Current" has `isLive: true`; `ttl` 5.
+- Finished sample (4750769): statusId 3, statusGroup 4, "Ended", 5.0-6.0, `gameTime 90.0`, `gameTimeDisplay ""`, `preciseGameTime` 90:00 with `autoProgress: false`, `justEnded false`; stages HT 2-1, 90 Min. 5-6, Current 5-6 `isEnded`; `ttl` 300.
+- The day list and the stats files carry the same `statusGroup`, texts, scores and `gameTime` per game (no `statusId`); in the 2026-11-29 list live games show "12'", "26'", "70'", "71'" and half-time games show `gameTime 45.0`, `gameTimeDisplay "45'"`.
+- **Added time of the game clock: not observed** (no live sample in added time). A game not started: `statusGroup` 2, "Scheduled", scores -1.0, `gameTime -1.0` (day list, standings `nextMatch`, suggestions, bets teaser). No game data sample of a game not started.
+
+### EVENTS
+- `game.events[]`, one object per event: `competitorId` (the team: equal to `homeCompetitor.id` or `awayCompetitor.id`), `statusId` (the game status at the time: 6 1st half, 8 2nd half), `stageId`, `order` (1..n over all events), `num` (count within the event kind and team), `gameTime` (minute, float), `addedTime` (int), `gameTimeDisplay`, `playerId` (the `id` of an entry in `game.members`, which has `name`, `shortName`, `jerseyNumber`, `athleteId`), `extraPlayers` (list of member ids), `isMajor`, `eventType` (`id`, `name`, `subTypeId`, `subTypeName`), and once `notInPlay: true`.
+- Event type codes seen: 1 "Goal" (subtypes 1 "Field Goal", 3 "Penalty"); 2 "Yellow Card" (subtype -1); 1000 "Substitution" (subtype -1); 11 "Goal Disallowed" (subtype 25 "Var", live sample).
+- **Assist**: on a goal, `extraPlayers[0]` is the assisting player. 10 of 11 goals have it; the penalty goal has NO `extraPlayers` key at all (yellow cards have none either). Cross-check: the count of `extraPlayers[0]` per player over the 10 goals equals, for all 9 players involved, the lineups' per-player "Assists" stat (type 26), e.g. Pablo Fornals 2. So assists exist in these samples (the prompt and D3 expected them to be absent).
+- **Substitution**: `playerId` is the player who comes ON and `extraPlayers[0]` the player who goes OFF. Evidence: for all 9 substitutions `playerId` is a "Substitute" in the lineup and `extraPlayers[0]` a "Starting" player; the lineup entry of the incoming player also has `substitution.playerId` equal to the outgoing player.
+- **Added time**: event 22 has `gameTime 90.0`, `addedTime 9`, but `gameTimeDisplay "90'"` (the display does not show the added time); event 21 has `addedTime 5`.
+- **Cards**: only yellow cards. A card to a coach exists in the live sample (Mikel Arteta, 14', `notInPlay: true`). No red card, no second yellow, no own goal, no missed penalty in any sample ("Own Goal", "Red Card", "Second Yellow" do not appear anywhere in the game data texts). The day list has a `redCards` count on some competitors (2 games with 1/0).
+- **Cancelled goal**: live sample, `eventType` 11 "Goal Disallowed" / "Var" at 10', Arsenal; its `playerId` is missing and `game.members` holds a fake member `{"competitorId": 104, "name": "Goal Disallowed"}` without `id`.
+- **Finished match, all event kinds** (22 events): Goal / Field Goal 10, Goal / Penalty 1, Substitution 9, Yellow Card 2.
+- **Goal cross-check.** Goals (`eventType.id` 1) per team: Atletico Madrid (134) 5, Real Betis (146) 6, which equals `homeCompetitor.score` 5.0 and `awayCompetitor.score` 6.0 in the same sample and the stage "Current" 5-6 (and the external hint 5-6). Independent method 1: a regular expression `"eventType":\s*\{"id":\s*1,` over the raw text finds 11 (and 9 for id 1000, 2 for id 2). Independent method 2: the sum of the per-player "Goals" stat (type 27) in the lineups gives 5 and 6 (Grimaldo's value is the text "1(1Pk)"). Every goal's `competitorId` equals its scorer's team in `members`. **No mismatch.**
+- Live match events (4 events): Goal Disallowed 1, Yellow Card 3 (one to the coach).
+- `game.chartEvents` is a SHOT chart (xG, outcome), not the event list: not used.
+
+### LINEUPS
+- `game.homeCompetitor.lineups` and `game.awayCompetitor.lineups`: `status` ("Confirmed" in both samples), `formation` (e.g. "4-4-2"), `hasFieldPositions`, `members[]`.
+- Each lineup member: `id` (member id; name and shirt number are NOT here: they are in `game.members[]` with the same `id`, which has `name`, `shortName`, `jerseyNumber`, `competitorId`, `athleteId`), `status` with `statusText` (1 "Starting", 2 "Substitute", 3 "Missing", 4 "Management"), `position` (`id`, `name`: 1 Goalkeeper, 2 Defender, 3 Midfielder, 4 Attacker, 0 Management), `formation` (detailed role, e.g. "Centre Back"; missing on one "Missing" player), `yardFormation`, `ranking`, `stats`, `substitution` (on players who came on: `playerId` of the player replaced, `time`, `eventOrder`), `injury` (on "Missing" players).
+- Team side comes from which competitor block holds the lineup (the lineup member's own `competitorId` was 0 for the coaches).
+- Finished sample: per team 11 Starting, 12 Substitute, 2 Missing, 1 Management (26 each). Live sample: Arsenal 11 / 9 / 3 / 1 (24), Manchester City 11 / 9 / 2 / 1 (23). Every lineup id is found in `game.members`. **Lineups exist in the live and in the finished game data.** The day list has `lineupsStatus` 1 "Injury Report", 2 "Probable Lineups", 3 "Lineups" or absent: a game data sample with a probable (not confirmed) lineup is not observed.
+- `lineups_live_20261129-164927.json` is NOT a lineup (see the table).
+
+### DELTA MECHANISM
+- **No sample was requested with a `lastUpdateId` parameter**: none of the 17 URLs in `_notes.md` has it. Every `webws` answer has `requestedUpdateId: -1`, a `lastUpdateId` (e.g. 5855999689) and a `ttl` (seconds: 5 for the live game and the live day list, 10 for stats, 300 for the finished game, standings and the 2026-12-07 list, 600 for suggestions). The bets teaser has none of the three.
+- So the delta form was NOT observed and cannot be compared. Every sample is a full response. The play-by-play feed has its own paging (`UpdateURL` with `afterItem=105`), also not needed.
+- **Recommendation:** the adapter uses the request WITHOUT `lastUpdateId` (the full response). Size of the full form: 87,945 B for a live game, 134,727 B for a finished game, 165,254 B and 215,977 B for day lists. At one game request per minute per live match this is about 5 to 8 MB per hour per match; acceptable for 50 users, a decision for step 2. `ttl` may be a hint for the poll interval, UNVERIFIED.
+
+### Parameters bound to a season or stage
+- `seasonNum=132`, `stageNum=1` with `competitions=7`: `unlabeled_unlabeled_20261129-092718.json` (PL standings).
+- `seasonNum=99`, `stageNum=1` with `competitions=11`: `fixtures_na_20261211-104139.json` (LaLiga standings).
+- `matchupId=134-146-11` (home team id, away team id, competition id): `match_detail_finished_20261211-104008.json`.
+- The game data URLs (`/web/game/?gameId=`) and the day lists (`startDate`, `endDate`) carry no season or stage parameter; the season and stage appear only inside the data (`seasonNum`, `stageNum`, `roundNum`, and `currentSeasonNum` / `currentStageNum` in the competitions block).
+- `lineup-insights-api` uses `CompetitionId`, `CompetitorId` and a `LineupKey` (a hash), not a season.
+
+### Not observed in samples
+Game data of a game not started; half time in game data (only in the day list); 2nd half, extra time and penalties in game data; added time of the live game clock; postponed, abandoned, suspended, delayed or interrupted; red card, second yellow, own goal, missed penalty; a lineup that is probable or not published in game data; `statusId` values other than 3 and 6 (8 only as an event status); a response to a `lastUpdateId` request; any error or block answer; any 365Scores polling series; a list of one competition's games.
+
+### Memory and time of reading
+Measured with `tracemalloc` and `time.perf_counter` around `json.loads` of the bytes (Python 3.12, this container, one run each):
+- `match_detail_finished_20261211-103835.json` (134,727 B, the largest game data sample): 7.3 ms, 0.52 MB held after parsing, 0.66 MB peak.
+- `live_list_na_20261129-092659.json` (215,977 B, the largest file): 8.3 ms, 0.49 MB held, 0.93 MB peak.
+
+## A17 step 1: sample study
+
+### Real output of the full check
+The exact line of FORMATTING RULES rule 4, run once in the project folder after the last change (`uv run ruff format .` was run after every code change and changed nothing):
+```
+uv sync --locked                 Resolved 39 packages / Checked 37 packages  -> OK
+uv run ruff check .              All checks passed!
+uv run ruff format --check .     313 files already formatted
+uv run mypy .                    Success: no issues found in 295 source files
+uv run pytest                    4304 passed, 88 skipped in 66.15s
+uv run python -m fanfeed.tools.samples check   No rule violations. (exit 0)
+```
+- Before this step (build 30's log): 4263 passed, 88 skipped, 39 errors. The 39 errors were the missing `HANDMADE_small.har`; that file came with `fixtures_all.zip` this time, so those 39 tests now pass. 4263 + 39 + 2 new = 4304. No new skip.
+- The 88 skips are all in `tests/integration`: 84 need `TEST_DATABASE_URL`, 4 are opt-in smoke tests. No unit test and no real-sample test skipped.
+- In a clean unzip of `build_31.zip` (no `*.har`), the same 39 tests error as in builds 25 to 30; the owner's copy of the HAR stays when extracting over the folder.
+- `samples check` for scores365: 15 real samples, 0 polled; the two `unlabeled_unlabeled_*` files are still listed as unlabeled with TODO (they were not renamed, by rule).
+- Service: `PORT=18080 uv run python -m fanfeed` answered `GET /health` with 200 (`"status":"ok"`, database `not_configured`).
+
+### What was NOT verified
+- That the HAR-saved bodies are byte-for-byte what came over the wire (note in `_notes.md`).
+- What `lastUpdateId` requests return (never captured); whether `ttl` is a poll hint.
+- The meaning of `statusId` values other than 3, 6 and 8, and of `statusGroup` beyond the pairs seen.
+- That `extraPlayers[0]` on a goal is always the assist (it matched the "Assists" stat in the one finished match; not checked on more matches).
+- Whether the day list's `onlyMajorGames=true` ever leaves out a Premier League or LaLiga game.
+- Whether the same request without the browser headers works (`_notes.md` "Headers that were needed" is empty for every entry).
+- Any live request; the site's terms and robots rules (empty in `_notes.md`).
+
+### Decisions and assumptions
+- Took the zip's `_notes.md` over the old one because the old one is an exact byte prefix (append only). Proposal, owner may object.
+- Did not put `HANDMADE_small.har` into `build_31.zip` (zip rule: no `*.har`), although it is in the working copy and in the owner's git.
+- Recommend the full request form (no `lastUpdateId`) and the `/web/game/?gameId=` game data as the one source of live state, events and lineups; the day list (`/web/games/allscores/`) is the candidate for fixtures. Proposals for step 2.
+- The sample guard reuses `hash_rubiscore_samples` instead of a copy of it.
+
+### Open problems
+- No sample of a competition's games list: fixtures for a whole season or for days far ahead are not covered. Only day lists (one day per request) are observed.
+- No game data sample of a game not started, at half time, in the 2nd half, in added time, or postponed.
+- `langId` differs between captures (9 and 1) and changes the status texts; the request configuration must pick one.
+- `_notes.md` keeps a stale entry for `unlabeled_unlabeled_20261129-092659.json` (the file does not exist).
+
+### Questions for step 2 (request configuration)
+1. Fixtures: may step 2 use the day list `/web/games/allscores/` one day per request (filtered by competition 7 and 11), or will you capture a list of a competition's games (for example from the competition's fixtures page on 365Scores) first? This blocks the fixtures request.
+2. Which `langId` (1 or 9) should the configuration use? (1 gives "Ended", 9 gives "Final".)
+3. Keep `timezoneName=Asia/Calcutta` and `userCountryId=80` as captured, or should another time zone be used? (`startTime` follows it.)
+4. Is `onlyMajorGames=true` acceptable, or should the request leave it out (not observed)?
+5. Can you capture, if possible, a game data sample before kickoff and one at half time of a PL or LaLiga game (optional, for A17a)?
+
+## A17 step 1 summary
+Samples extracted (8 new 365Scores samples, `_notes.md` extended by append, no sample changed), all 15 samples classified, the fallback fields located in the game data and the day lists, a session guard for the 365Scores folder added, full check green. Fixtures of a whole competition have no sample: question 1.
+
 ## Owner steps for next build
 One step, in cmd, in the project folder:
 
-1. Extract `build_30.zip` over the project folder (your own `HANDMADE_small.har` stays, the zip does not delete anything). Run the full check (one line):
+1. Extract `build_31.zip` over the project folder (your own `HANDMADE_small.har` stays; the zip does not delete anything). Run the full check (one line):
 ```
 uv sync --locked && uv run ruff check . && uv run ruff format --check . && uv run mypy . && uv run pytest && uv run python -m fanfeed.tools.samples check
 ```
-Then the optional real-world test (one real request to Rubiscore), on three separate lines, and paste the printed output back to me:
-```
-set FANFEED_SMOKE_RUBISCORE_RATINGS=1
-uv run pytest tests\integration -k ratings -s -v
-set FANFEED_SMOKE_RUBISCORE_RATINGS=
-```
 Then push to GitHub:
 ```
-git add -A && git commit -m "A15b step 3, Rubiscore ratings smoke test and docs" && git push
+git add -A && git commit -m "A17 step 1, 365Scores sample study" && git push
 ```
 If a part of the check fails, stop and send me its output.

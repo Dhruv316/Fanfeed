@@ -16,6 +16,7 @@ FIXTURES = Path(__file__).resolve().parents[1] / "fixtures"
 HANDMADE_HAR = FIXTURES / "tool_tests" / "HANDMADE_small.har"
 FLASHSCORE_SAMPLES = FIXTURES / "flashscore"
 RUBISCORE_SAMPLES = FIXTURES / "rubiscore"
+SCORES365_SAMPLES = FIXTURES / "scores365"
 MIGRATIONS = Path(__file__).resolve().parents[2] / "supabase" / "migrations"
 
 HarFactory = Callable[[list[dict[str, Any]]], Path]
@@ -114,6 +115,24 @@ def rubiscore_sample_guard() -> Iterator[dict[str, str]]:
         every_name = before.keys() | after.keys()
         names = sorted(name for name in every_name if before.get(name) != after.get(name))
         message = "a test changed the real samples in tests/fixtures/rubiscore: "
+        pytest.fail(message + ", ".join(names))
+
+
+@pytest.fixture(scope="session", autouse=True)
+def scores365_sample_guard() -> Iterator[dict[str, str]]:
+    """Hash the real 365Scores samples before the session, check them after it (A17).
+
+    Every file in tests/fixtures/scores365 is hashed, `_notes.md` and any polling files
+    included. The folder-wide hasher of A15 (`hash_rubiscore_samples`) is reused: it does not
+    depend on the source. Yields the hashes taken before. No test may change a real sample.
+    """
+    before = hash_rubiscore_samples(SCORES365_SAMPLES)
+    yield before
+    after = hash_rubiscore_samples(SCORES365_SAMPLES)
+    if after != before:
+        every_name = before.keys() | after.keys()
+        names = sorted(name for name in every_name if before.get(name) != after.get(name))
+        message = "a test changed the real samples in tests/fixtures/scores365: "
         pytest.fail(message + ", ".join(names))
 
 
