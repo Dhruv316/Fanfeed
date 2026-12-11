@@ -287,3 +287,259 @@ Samples (one entry per file, newest last):
 - Terms and robots notes:
 - Body note: A HAR may already have decoded the body (for example gzip or the text encoding), so a sample saved from a HAR is not guaranteed to be byte-for-byte what came over the wire. DevTools "Copy response" is the byte-exact fallback.
 
+## match_detail_finished_20261211-103835.json
+- URL: https://webws.365scores.com/web/game/?appTypeId=5&langId=1&timezoneName=Asia%2FCalcutta&userCountryId=80&gameId=4750769
+- Method: GET
+- Status: 200
+- Content type: application/json
+- Captured (UTC): 2026-12-11 10:38:35 UTC
+- What: match_detail
+- Match state: finished
+- Found via: HAR export (scores365_match_finished.har, entry 30)
+- Request headers kept (15):
+  - accept: */*
+  - accept-encoding: gzip, deflate, br, zstd
+  - accept-language: en-GB,en-US;q=0.9,en;q=0.8,hi;q=0.7,mr;q=0.6
+  - cache-control: no-cache
+  - origin: https://www.365scores.com
+  - pragma: no-cache
+  - priority: u=1, i
+  - referer: https://www.365scores.com/
+  - sec-ch-ua: "Chromium";v="158", "Not.A/Brand";v="24", "Google Chrome";v="158"
+  - sec-ch-ua-mobile: ?0
+  - sec-ch-ua-platform: "Windows"
+  - sec-fetch-dest: empty
+  - sec-fetch-mode: cors
+  - sec-fetch-site: same-site
+  - user-agent: Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36
+- Request headers removed (4): :authority, :method, :path, :scheme
+- Headers that were needed (owner or setup chat):
+- How it was found (tab, filter):
+- Anything strange:
+- Terms and robots notes:
+- Body note: A HAR may already have decoded the body (for example gzip or the text encoding), so a sample saved from a HAR is not guaranteed to be byte-for-byte what came over the wire. DevTools "Copy response" is the byte-exact fallback.
+
+## match_detail_finished_20261211-103835-2.json
+- URL: https://webws.365scores.com/web/game/stats/?appTypeId=5&langId=1&timezoneName=Asia%2FCalcutta&userCountryId=80&games=4750769
+- Method: GET
+- Status: 200
+- Content type: application/json
+- Captured (UTC): 2026-12-11 10:38:35 UTC
+- What: match_detail
+- Match state: finished
+- Found via: HAR export (scores365_match_finished.har, entry 36)
+- Request headers kept (15):
+  - accept: */*
+  - accept-encoding: gzip, deflate, br, zstd
+  - accept-language: en-GB,en-US;q=0.9,en;q=0.8,hi;q=0.7,mr;q=0.6
+  - cache-control: no-cache
+  - origin: https://www.365scores.com
+  - pragma: no-cache
+  - priority: u=1, i
+  - referer: https://www.365scores.com/
+  - sec-ch-ua: "Chromium";v="158", "Not.A/Brand";v="24", "Google Chrome";v="158"
+  - sec-ch-ua-mobile: ?0
+  - sec-ch-ua-platform: "Windows"
+  - sec-fetch-dest: empty
+  - sec-fetch-mode: cors
+  - sec-fetch-site: same-site
+  - user-agent: Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36
+- Request headers removed (4): :authority, :method, :path, :scheme
+- Headers that were needed (owner or setup chat):
+- How it was found (tab, filter):
+- Anything strange:
+- Terms and robots notes:
+- Body note: A HAR may already have decoded the body (for example gzip or the text encoding), so a sample saved from a HAR is not guaranteed to be byte-for-byte what came over the wire. DevTools "Copy response" is the byte-exact fallback.
+
+## match_detail_finished_20261211-103836.json
+- URL: https://webws.365scores.com/web/bets/teaser/?appTypeId=5&langId=1&timezoneName=Asia%2FCalcutta&userCountryId=80&gameId=4750769
+- Method: GET
+- Status: 200
+- Content type: application/json
+- Captured (UTC): 2026-12-11 10:38:36 UTC
+- What: match_detail
+- Match state: finished
+- Found via: HAR export (scores365_match_finished.har, entry 61)
+- Request headers kept (15):
+  - accept: */*
+  - accept-encoding: gzip, deflate, br, zstd
+  - accept-language: en-GB,en-US;q=0.9,en;q=0.8,hi;q=0.7,mr;q=0.6
+  - cache-control: no-cache
+  - origin: https://www.365scores.com
+  - pragma: no-cache
+  - priority: u=1, i
+  - referer: https://www.365scores.com/
+  - sec-ch-ua: "Chromium";v="158", "Not.A/Brand";v="24", "Google Chrome";v="158"
+  - sec-ch-ua-mobile: ?0
+  - sec-ch-ua-platform: "Windows"
+  - sec-fetch-dest: empty
+  - sec-fetch-mode: cors
+  - sec-fetch-site: same-site
+  - user-agent: Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36
+- Request headers removed (4): :authority, :method, :path, :scheme
+- Headers that were needed (owner or setup chat):
+- How it was found (tab, filter):
+- Anything strange:
+- Terms and robots notes:
+- Body note: A HAR may already have decoded the body (for example gzip or the text encoding), so a sample saved from a HAR is not guaranteed to be byte-for-byte what came over the wire. DevTools "Copy response" is the byte-exact fallback.
+
+## match_detail_finished_20261211-103836-2.json
+- URL: https://pbpgenerator.365scores.com/api/playbyplay/getcomments?fixtureid=88y96g5j79u39pdy72if6jc44&sportifiergameid=4750769&lang=1&isLive=False&IsFinished=true&onlyPreview=true&appType=5
+- Method: GET
+- Status: 200
+- Content type: application/json
+- Captured (UTC): 2026-12-11 10:38:36 UTC
+- What: match_detail
+- Match state: finished
+- Found via: HAR export (scores365_match_finished.har, entry 63)
+- Request headers kept (15):
+  - accept: */*
+  - accept-encoding: gzip, deflate, br, zstd
+  - accept-language: en-GB,en-US;q=0.9,en;q=0.8,hi;q=0.7,mr;q=0.6
+  - cache-control: no-cache
+  - origin: https://www.365scores.com
+  - pragma: no-cache
+  - priority: u=1, i
+  - referer: https://www.365scores.com/
+  - sec-ch-ua: "Chromium";v="158", "Not.A/Brand";v="24", "Google Chrome";v="158"
+  - sec-ch-ua-mobile: ?0
+  - sec-ch-ua-platform: "Windows"
+  - sec-fetch-dest: empty
+  - sec-fetch-mode: cors
+  - sec-fetch-site: same-site
+  - user-agent: Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36
+- Request headers removed (4): :authority, :method, :path, :scheme
+- Headers that were needed (owner or setup chat):
+- How it was found (tab, filter):
+- Anything strange:
+- Terms and robots notes:
+- Body note: A HAR may already have decoded the body (for example gzip or the text encoding), so a sample saved from a HAR is not guaranteed to be byte-for-byte what came over the wire. DevTools "Copy response" is the byte-exact fallback.
+
+## match_detail_finished_20261211-104008.json
+- URL: https://webws.365scores.com/web/games/suggestions/?appTypeId=5&langId=1&timezoneName=Asia%2FCalcutta&userCountryId=80&games=4750769&feedBy=1&matchupId=134-146-11
+- Method: GET
+- Status: 200
+- Content type: application/json
+- Captured (UTC): 2026-12-11 10:40:08 UTC
+- What: match_detail
+- Match state: finished
+- Found via: HAR export (scores365_match_finished.har, entry 1008)
+- Request headers kept (15):
+  - accept: */*
+  - accept-encoding: gzip, deflate, br, zstd
+  - accept-language: en-GB,en-US;q=0.9,en;q=0.8,hi;q=0.7,mr;q=0.6
+  - cache-control: no-cache
+  - origin: https://www.365scores.com
+  - pragma: no-cache
+  - priority: u=1, i
+  - referer: https://www.365scores.com/
+  - sec-ch-ua: "Chromium";v="158", "Not.A/Brand";v="24", "Google Chrome";v="158"
+  - sec-ch-ua-mobile: ?0
+  - sec-ch-ua-platform: "Windows"
+  - sec-fetch-dest: empty
+  - sec-fetch-mode: cors
+  - sec-fetch-site: same-site
+  - user-agent: Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36
+- Request headers removed (4): :authority, :method, :path, :scheme
+- Headers that were needed (owner or setup chat):
+- How it was found (tab, filter):
+- Anything strange:
+- Terms and robots notes:
+- Body note: A HAR may already have decoded the body (for example gzip or the text encoding), so a sample saved from a HAR is not guaranteed to be byte-for-byte what came over the wire. DevTools "Copy response" is the byte-exact fallback.
+
+## match_detail_finished_20261211-104132.json
+- URL: https://webws.365scores.com/web/game/stats/?appTypeId=5&langId=1&timezoneName=Asia%2FCalcutta&userCountryId=80&games=4750769&onlyIsMajor=true
+- Method: GET
+- Status: 200
+- Content type: application/json
+- Captured (UTC): 2026-12-11 10:41:32 UTC
+- What: match_detail
+- Match state: finished
+- Found via: HAR export (scores365_match_finished.har, entry 2427)
+- Request headers kept (15):
+  - accept: */*
+  - accept-encoding: gzip, deflate, br, zstd
+  - accept-language: en-GB,en-US;q=0.9,en;q=0.8,hi;q=0.7,mr;q=0.6
+  - cache-control: no-cache
+  - origin: https://www.365scores.com
+  - pragma: no-cache
+  - priority: u=1, i
+  - referer: https://www.365scores.com/
+  - sec-ch-ua: "Chromium";v="158", "Not.A/Brand";v="24", "Google Chrome";v="158"
+  - sec-ch-ua-mobile: ?0
+  - sec-ch-ua-platform: "Windows"
+  - sec-fetch-dest: empty
+  - sec-fetch-mode: cors
+  - sec-fetch-site: same-site
+  - user-agent: Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36
+- Request headers removed (4): :authority, :method, :path, :scheme
+- Headers that were needed (owner or setup chat):
+- How it was found (tab, filter):
+- Anything strange:
+- Terms and robots notes:
+- Body note: A HAR may already have decoded the body (for example gzip or the text encoding), so a sample saved from a HAR is not guaranteed to be byte-for-byte what came over the wire. DevTools "Copy response" is the byte-exact fallback.
+
+## fixtures_na_20261211-103835.json
+- URL: https://webws.365scores.com/web/games/allscores/?appTypeId=5&langId=1&timezoneName=Asia%2FCalcutta&userCountryId=80&sports=1&startDate=07/12/2026&endDate=07/12/2026&showOdds=true&onlyMajorGames=true&withTop=true
+- Method: GET
+- Status: 200
+- Content type: application/json
+- Captured (UTC): 2026-12-11 10:38:35 UTC
+- What: fixtures
+- Match state: na
+- Found via: HAR export (scores365_match_finished.har, entry 31)
+- Request headers kept (15):
+  - accept: */*
+  - accept-encoding: gzip, deflate, br, zstd
+  - accept-language: en-GB,en-US;q=0.9,en;q=0.8,hi;q=0.7,mr;q=0.6
+  - cache-control: no-cache
+  - origin: https://www.365scores.com
+  - pragma: no-cache
+  - priority: u=1, i
+  - referer: https://www.365scores.com/
+  - sec-ch-ua: "Chromium";v="158", "Not.A/Brand";v="24", "Google Chrome";v="158"
+  - sec-ch-ua-mobile: ?0
+  - sec-ch-ua-platform: "Windows"
+  - sec-fetch-dest: empty
+  - sec-fetch-mode: cors
+  - sec-fetch-site: same-site
+  - user-agent: Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36
+- Request headers removed (4): :authority, :method, :path, :scheme
+- Headers that were needed (owner or setup chat):
+- How it was found (tab, filter):
+- Anything strange:
+- Terms and robots notes:
+- Body note: A HAR may already have decoded the body (for example gzip or the text encoding), so a sample saved from a HAR is not guaranteed to be byte-for-byte what came over the wire. DevTools "Copy response" is the byte-exact fallback.
+
+## fixtures_na_20261211-104139.json
+- URL: https://webws.365scores.com/web/standings/?appTypeId=5&langId=1&timezoneName=Asia%2FCalcutta&userCountryId=80&competitions=11&live=false&stageNum=1&seasonNum=99
+- Method: GET
+- Status: 200
+- Content type: application/json
+- Captured (UTC): 2026-12-11 10:41:39 UTC
+- What: fixtures
+- Match state: na
+- Found via: HAR export (scores365_match_finished.har, entry 2484)
+- Request headers kept (15):
+  - accept: */*
+  - accept-encoding: gzip, deflate, br, zstd
+  - accept-language: en-GB,en-US;q=0.9,en;q=0.8,hi;q=0.7,mr;q=0.6
+  - cache-control: no-cache
+  - origin: https://www.365scores.com
+  - pragma: no-cache
+  - priority: u=1, i
+  - referer: https://www.365scores.com/
+  - sec-ch-ua: "Chromium";v="158", "Not.A/Brand";v="24", "Google Chrome";v="158"
+  - sec-ch-ua-mobile: ?0
+  - sec-ch-ua-platform: "Windows"
+  - sec-fetch-dest: empty
+  - sec-fetch-mode: cors
+  - sec-fetch-site: same-site
+  - user-agent: Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36
+- Request headers removed (4): :authority, :method, :path, :scheme
+- Headers that were needed (owner or setup chat):
+- How it was found (tab, filter):
+- Anything strange:
+- Terms and robots notes:
+- Body note: A HAR may already have decoded the body (for example gzip or the text encoding), so a sample saved from a HAR is not guaranteed to be byte-for-byte what came over the wire. DevTools "Copy response" is the byte-exact fallback.
+
