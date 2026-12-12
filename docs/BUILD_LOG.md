@@ -4294,14 +4294,311 @@ None blocks it: the `/web/game/` samples exist (live 4741992, finished 4750769) 
 ## A17 step 3 summary
 `read_games` reads the `games` list of a 365Scores day list as raw entries (source order, positions, values exactly as written) with the top-level `lastUpdateId`, `requestedUpdateId`, `ttl` and a count of skipped markers; shared format helpers are in `answer_format.py`. Both day-list samples share one layout; no competition-list sample exists. 45 new tests pass; 3.0 ms and 0.92 MB peak on the largest list. 39 existing tests error here only because the made-up HAR is left out of the zip.
 
+## A17 step 4 part 1: game detail reader, game and events (build_31)
+
+**Environment of this build.** I could run code and ruff, but NOT the full check: ruff was 0.16.9 (the lockfile has 0.17.6) and this container has no network for installs, so `uv sync --locked` FAILED (DNS error fetching `psycopg`), and `pytest-asyncio`, `fastapi`, `structlog`, `curl_cffi`, `selectolax`, `psycopg`, `tenacity` are not installed. No live 365Scores request was made: only the real samples were read.
+
+**What changed.**
+- New: `src/fanfeed/sources/scores365/game_detail_reader.py` (`read_game_detail`, `RawGameDetail`, `RawGameDetailGame`, `RawGameEvent`, `RawPreciseGameTime`, and the shared helpers `find_game` and `member_names` for the lineup reader of part 2).
+- New: `tests/unit/test_scores365_game_detail_reader.py` (36 tests).
+- Edited: this file only. Not changed: pyproject.toml and every ruff setting, any dependency, the step 2 and 3 code, `answer_format.py`, `tests/contract_kit/runner.py`, any foundation doc, docs/07, `CLAUDE.md`, any sample.
+- Not built (by rule): lineups, mapping, minute parsing, status or score handling, records, adapter, registry entry.
+
+### Raw fields and where each sits (all "observed in samples" unless marked)
+The answer is ONE JSON object: `lastUpdateId`, `requestedUpdateId`, `ttl`, `game`, `sports`, `countries`, `competitions`.
+- Top level: `lastUpdateId` 5855999689 / 5844034240, `requestedUpdateId` -1, `ttl` 300 / 5 (finished / live).
+- `game`: `id`, `competitionId`, `competitionDisplayName` (here "Spain, LaLiga" and "England, Premier League", not "LaLiga" as in the day lists), `seasonNum`, `stageNum`, `roundNum`, `roundName`, `startTime` (text, `+05:30`), `statusId` (3 and 6), `statusGroup`, `statusText`, `shortStatusText`, `gameTimeAndStatusDisplayType`, `justEnded`, `gameTime` (float), `gameTimeDisplay` (text), `preciseGameTime` (`minutes`, `seconds`, `autoProgress`, `clockDirection`), `isHomeAwayInverted`, `homeCompetitor` / `awayCompetitor` (`id`, `name`, `shortName` (missing for Arsenal), `longName`, `score` (float), `isWinner`).
+- `game.events[]`: `order`, `num`, `eventType` (`id`, `name`, `subTypeId`, `subTypeName` when present), `competitorId` (a team id, not a side), `statusId`, `stageId`, `gameTime` (float), `addedTime` (whole number), `gameTimeDisplay`, `gameTimeAndStatusDisplayType`, `playerId`, `extraPlayers` (list of member ids, 19 of 22 finished events, none in the live sample), `isMajor`, `notInPlay` (1 event).
+- `game.members[]`: `id`, `name` (names are only here; the reader puts the member name next to each id by exact `id` match).
+- Not read, on purpose: `game.stages` (score per period), `chartEvents`, lineups under each competitor, everything else. `penaltyScore`, `redCards`, `symbolicName`, `stageName`, `groupNum`, `legNum` are NOT in the game data samples (UNVERIFIED for game data), so they stay None or are not read.
+- Skipped markers: 0 in both samples. The marker rule (an item of `events` that is not an object with an `eventType` object with a whole-number `id`) is UNVERIFIED, a guess.
+
+### Hand-checked events (read from the sample files, not from the reader)
+Finished game 4750769, `game.events[n]` (n counted from 0): [0] goal 6' Atletico (134), Marc Pubill, assist Lee Kang-in; [6] substitution 56' Koke on, Pablo Barrios off; [16] yellow card 78' Betis (146) Marc Bartra, no `extraPlayers`; [17] penalty goal 81' (subtype 3) Alex Grimaldo, no `extraPlayers`; [20] yellow card `gameTime` 90.0 `addedTime` 5 Dani Ceballos; [21] last event, goal `gameTime` 90.0 `addedTime` 9 Abde Ezzalzouli, assist Antony. Live game 4741992: [0] "Goal Disallowed" / "Var" 10' Arsenal, no player; [3] yellow card 14' Mikel Arteta with `notInPlay: true`. Each is a full-equality test with a comment on where it was read.
+
+### Goal counts versus the score (independent count on the raw text)
+Finished game: events with `"eventType":{"id":1,` per team: Atletico Madrid (134) 5, Real Betis (146) 6. Same sample's scores 5.0 and 6.0, and the external hint (Atletico 5, Betis 6, hint only). **No mismatch.** Event counts by `"eventType":` markers in the raw text: 22 and 4, equal to the reader's counts. Event type codes seen with counts: finished 1 Goal 11 (10 subtype 1, 1 subtype 3), 1000 Substitution 9, 2 Yellow Card 2; live 11 Goal Disallowed 1, 2 Yellow Card 3.
+
+### Memory and time of reading (Python 3.13.18, this container)
+`read_game_detail` on the largest game data sample, `match_detail_finished_20261211-103835.json` (134,727 B): 1.2 ms median of 20 runs, 0.64 MB peak (`tracemalloc`, includes the one JSON decode), 0.023 MB held by the result. Live sample (87,945 B): 0.7 ms, 0.41 MB peak. (Step 1's 7.3 ms was measured on Python 3.12 in another container: not comparable.)
+
+### Checks that ran here (real output)
+```
+uv sync --locked               FAILED: DNS error downloading psycopg (no network in this container). NOT run.
+ruff check .  (0.16.9)         All checks passed!
+ruff format . (0.16.9)         320 files left unchanged (after the last change)
+mypy (2 new files only, --ignore-missing-imports)   Success: no issues found in 2 source files
+pytest tests/unit/test_scores365_game_detail_reader.py   34 passed, 2 failed
+```
+The 2 failures are the two `async` replay tests: `pytest-asyncio` is not installed here (the same happens to the 2 identical tests of the games reader). I ran both coroutines by hand with `asyncio.run`: both passed. The run used throw-away import stubs for the uninstalled packages, kept outside the project. The full unit suite, `mypy .`, `ruff format --check .` with ruff 0.17.6, the `samples check` and the `/health` start were NOT run.
+- Sample checksums before and after (all 16 files in `tests/fixtures/scores365/`, `.gitkeep` included): identical (`diff` empty). They match the list in "A17 step 1".
+
+### What was NOT verified
+- The full check (rule 4) and the service start with `/health`: NOT run, see above. The owner runs the rule 4 line.
+- ruff 0.17.6 formatting (0.16.9 was used; both formatted the files the same way as far as the 320 unchanged files show).
+- `extraPlayers[0]` as the assist on more matches; `notInPlay`, `num` and `stageId` meanings; `clockDirection`.
+- Anything on a game not started, at half time, or in the 2nd half in game data; whether `events` is absent for a game not started.
+
+### Decisions and assumptions
+- Names come from `game.members` by exact id match (an id-to-name lookup, no other mapping). The reader returns no member list of its own; the lineup reader will use `find_game` and `member_names`.
+- `RawGameTeam` of step 3 is reused for the two competitors; `_side` builds it (the step 3 helper `_team` is private and step 3 code was not touched).
+- A missing `events` list raises the changed-format error (as `read_games` does for `games`); an empty list gives no events. `game` without a whole-number `id` raises.
+- `eventType` without a whole-number `id` makes an item a skipped marker (UNVERIFIED guess).
+
+### Open problems
+- `competitionDisplayName` differs between game data ("Spain, LaLiga") and day lists ("LaLiga"): A17a must not match on it.
+- `game.stages` (HT, 90 Min., Current scores) is not read; A17a may want it.
+
+### Questions that block the next part (the lineup reader)
+None. Open for later: should `game.stages` be read raw in part 2?
+
+## A17 step 4 part 1 summary
+`read_game_detail` reads a 365Scores game data answer into a raw game entry, raw events in source order (positions, values exactly as written, player names beside ids) and the three top-level values, counting skipped markers. 22 and 4 events match an independent text count; goals 5 and 6 match the score. 36 new tests (34 ran here, 2 async ones checked by hand); the full check was NOT run here.
+
+## A17 step 4 part 2a: lineup reader (build_31)
+
+**Environment of this build.** I could run code and ruff 0.17.6 (the lockfile version), and `uv sync --locked` worked. The full check of rule 4 ran, with one known exception: 39 pytest ERRORS from the missing `tests/fixtures/tool_tests/HANDMADE_small.har` (see "Real output"). I had no internet beyond the package registry and made no live 365Scores request: only the real samples were read.
+
+**What changed.**
+- New: `src/fanfeed/sources/scores365/lineup_reader.py` (`read_lineups`, `RawLineups`, `RawLineupEntry`, `RawLineupTeam`, `RawYardFormation`, `RawLineupSubstitution`, `RawLineupInjury`).
+- New: `tests/unit/test_scores365_lineup_reader.py` (56 tests).
+- Edited: this file only. Not changed: `game_detail_reader.py` (so `read_game_detail` and its result are exactly as before), `answer_format.py`, `games_reader.py`, `request_config.py`, pyproject.toml and every ruff setting, any dependency, `tests/contract_kit/runner.py`, any foundation doc, docs/07, `CLAUDE.md`, any sample.
+- Reused, not copied: `find_game`, `member_names` and the key names from `game_detail_reader.py`, and the typed getters and `read_header` from `answer_format.py`. Only one new helper exists for the member look-up (`_member_index`), because `member_names` returns names only.
+- Not built (by rule): mapping, position mapping, team resolution, linking, records, adapter, registry entry, error handling for single entries.
+
+### Which sample kind holds the lineups
+The lineups sit INSIDE the game data (`/web/game/?gameId=...`) that `read_game_detail` reads: the finished sample `match_detail_finished_20261211-103835.json` (game 4750769) and the live sample `match_detail_live_20261129-164915.json` (game 4741992). Both have the SAME layout (one layout, no branch): `game.homeCompetitor.lineups` and `game.awayCompetitor.lineups`. `lineups_live_20261129-164927.json` is NOT a lineup (season availability metrics) and is not read. All entries below are "observed in samples".
+
+### Raw fields and where each sits
+Team level, in `game.<side>Competitor.lineups`: `status` (text, "Confirmed" in all four), `formation` (text: "4-4-2", "4-2-3-1" finished; "4-2-3-1" and "4-2-3-1" live), `hasFieldPositions` (true in all four). The team id is `game.<side>Competitor.id` (134 and 146 finished, 104 and 110 live). The competitor block is the team side marker.
+
+Per player, in `lineups.members[]` (the lineup member): `id` (whole number, the member id), `status` (whole number: 1 "Starting", 2 "Substitute", 3 "Missing", 4 "Management") with `statusText`, `position` (`id` 1 Goalkeeper, 2 Defender, 3 Midfielder, 4 Attacker; `name`), `formation` (detailed role `id`, `name`, `shortName`, e.g. 5 "Centre Back"; missing on 1 to 2 players of some lineups), `yardFormation` (`line`, `fieldPosition` on 11 starters and the bench; `fieldLine`, `fieldSide` only on the 11 starters), `ranking` (float such as 4.6, only on players who played), `substitution` (`playerId`, `time` float, `type`, `status`, `eventOrder`; only on 5 and 4 finished bench players who came on, none in the live sample), `injury` (`categoryId`, `reason`, `expectedReturn`; only on "Missing" players), and `competitorId`.
+
+Name, short name, shirt number and athlete id are NOT in the lineup member. They sit in `game.members[]` under the same `id`: `name`, `shortName`, `jerseyNumber` (whole number), `athleteId`. The reader puts them next to the lineup member by an exact `id` match (a look-up of values, not a mapping). All 99 lineup members of both samples (52 finished, 47 live) have a match.
+
+Top level: `lastUpdateId`, `requestedUpdateId`, `ttl` (5855999689, -1, 300 finished; 5844034240, -1, 5 live), and `game.id`.
+
+**Correction of step 1.** Step 1 wrote that the lineup member's own `competitorId` was 0 "for the coaches". It is 0 on EVERY lineup member of both samples (players too), so it says nothing about the team. The team side is the competitor block only. The reader keeps the value as `member_competitor_id`.
+
+**Not in the samples:** a captain field (none of `captain` or `isCaptain` appears anywhere in either game data file: UNVERIFIED for other games); a lineup that is probable or not published (a competitor without a `lineups` object, or a `lineups.status` other than "Confirmed"): **not observed in samples**; a layout difference between the live and the finished sample: none found (the live lineups have one extra key, `lineupInsightsKey`, that is not read).
+
+### The reader in five lines
+- Input: the A06b `RawResponse` of a game data answer. Output: `RawLineups` with `game_id`, `teams` (one `RawLineupTeam` per competitor that has a `lineups` object: side, team id, status, formation, hasFieldPositions), `entries` (one `RawLineupEntry` per player, source order, `position` 0, 1, 2..., home block first, then away block), `header` (the three top-level values), `skipped_markers`.
+- Values are exactly as in the sample: names are not trimmed or case-changed, `ranking` 4.6 stays a float, a whole number stays whole, a missing key stays None.
+- Skipped markers (counted, nothing else): observed, the coach of each team (`status` 4 "Management", `position` id 0): 2 in each sample. UNVERIFIED guess for items the samples do not hold: an item of `members` that is not an object, or has no whole-number `id` or `status`. A player who is "Missing" (status 3) is a player and stays an entry.
+- Raises `SourceFormatError` (through `changed_format`, never the body) only when the overall structure is not recognised: not JSON text, top level not an object, no `game` object with a whole-number `id`, or neither `homeCompetitor` nor `awayCompetitor` is an object. A competitor without `lineups` gives no team values and no entries, no error (not observed; UNVERIFIED for the real site).
+- Odd in the samples: `competitorId` is 0 on every lineup member (see the correction); the finished away coach has `jerseyNumber` -1 in `game.members`; some players have no `formation` object (finished home: 1 bench player; finished away: 1 starter, Marc Roca, and 1 bench player; live home: 2 players).
+
+### Counts per team (observed, then checked by two independent methods)
+| Sample | Team (side, id) | Starting | Substitute | Missing | Coach (skipped) | Entries |
+|---|---|---|---|---|---|---|
+| Finished 4750769 | home 134 | 11 | 12 | 2 | 1 | 25 |
+| Finished 4750769 | away 146 | 11 | 12 | 2 | 1 | 25 |
+| Live 4741992 | home 104 | 11 | 9 | 3 | 1 | 23 |
+| Live 4741992 | away 110 | 11 | 9 | 2 | 1 | 22 |
+
+Every team has 11 starters in these samples (observed, not assumed). The independent counts: a regular expression over the raw text finds 52 and 47 `"nationalId":` markers (one per lineup member) and 2 `"statusText":"Management"` in each file, so 50 and 45 entries; and `"statusText":"Starting"` 22 and 22, `"Substitute"` 24 and 18, `"Missing"` 4 and 5; per team, a plain `json.loads` with a `Counter` in the test gives the table above.
+
+### Hand-checked entries (read from the sample files, not from the reader)
+Each is a full-equality test with a comment where it was read.
+- Finished, home `lineups.members[0]` (entry 0, start of the sample): goalkeeper Jan Oblak, member 325326, shirt 13, status 1, ranking 4.6.
+- Finished, home `members[5]` (entry 5): starter Álex Baena, 49550597, shirt 10, Attacker, role "Left Forward".
+- Finished, home `members[12]` (entry 12): bench player Rodrigo Mendoza, 67212231, shirt 4, status 2, `substitution` (replaced 47057705 at 56.0, `eventOrder` 9).
+- Finished, away `members[0]` (entry 25): goalkeeper Álvaro Vallés, 18094605, shirt 1.
+- Finished, away `members[5]` (entry 30): starter Marc Roca, 3143139, shirt 21, NO `formation` object.
+- Finished, away `members[24]` (entry 49, END of the sample; `members[25]` is the coach): Iker Losada, 35134894, shirt 14, status 3 "Missing", `injury` "Contusion", "Doubtful for the match".
+- Live, home `members[0]` (entry 0): goalkeeper David Raya, 537419, shirt 1, ranking 6.5.
+- Live, away `members[3]` (entry 26): starter Abdukodir Khusanov, 67820202, shirt 45, Defender, "Centre Back".
+- Live, away `members[21]` (entry 44, END of the sample): Antoine Semenyo, 13600912, shirt 42, Missing, injury "Leg injury".
+
+### Player ids in the lineups and in the events (observed fact)
+In the finished sample, EVERY event player is a lineup entry: all 22 `playerId` values and all 19 `extraPlayers` ids are lineup member ids, and each one sits in the lineup of the team named by the event's `competitorId` (134 is the home block, 146 the away block). In the live sample the 3 events that have a `playerId` also match a lineup member, but one of them (the yellow card to Mikel Arteta, member 82034) matches the COACH, who is not an entry (status 4, skipped). The `Goal Disallowed` event has no `playerId`. Tests check four finished events by hand (`game.events[0]`, `[6]`, `[16]`, `[21]`: player id, side, status). No linking was built: this only helps A17b and A18. For goals the assist is `extraPlayers[0]`, and for substitutions the incoming player is a "Substitute" (status 2) and the outgoing one a "Starting" (status 1) player, as step 1 found.
+
+### Memory and time of reading (Python 3.13.14, this container)
+`read_lineups` on `match_detail_finished_20261211-103835.json` (134,727 B, the largest lineup sample): 1.28 ms median of 20 runs, 0.64 MB peak (`tracemalloc`, includes the one JSON decode). Live sample (87,945 B): 0.88 ms, 0.41 MB peak. No regex runs in the reader; the body is decoded once.
+
+### Real output of the full check
+The exact line of FORMATTING RULES rule 4, run once in the project folder after the last code change (`uv run ruff format .` was run after every code change):
+```
+uv sync --locked                 Resolved 39 packages / Checked 37 packages  -> OK
+uv run ruff check .              All checks passed!
+uv run ruff format --check .     322 files already formatted
+uv run mypy .                    Success: no issues found in 304 source files
+uv run pytest                    4441 passed, 88 skipped, 39 errors in 69.84s
+uv run python -m fanfeed.tools.samples check   No rule violations. (exit 0)
+```
+- The 39 errors are NOT new and NOT from this build: all are `FileNotFoundError` for `tests/fixtures/tool_tests/HANDMADE_small.har` (8 in `test_samples_inspect.py`, 1 in `test_samples_poll.py`, 8 in `test_samples_request_and_check.py`, 22 in `test_samples_save.py`). The working copy used here came from the zip, which has no `*.har` by the zip rule. The owner's folder keeps its own copy of the HAR when the zip is extracted over it, so on the owner's side those 39 tests run and passed in the earlier builds. I did not recreate the HAR.
+- The 88 skips are the same as before (84 need `TEST_DATABASE_URL`, 4 are opt-in smoke tests). No new test skipped here, no real-sample test skipped.
+- The 56 new tests all pass. Mutation check: with `MANAGEMENT_STATUS` changed to 99 temporarily, 23 new tests failed; with the shirt number removed, 12 failed (both changes were undone).
+- Samples: SHA-256 of all 17 files of `tests/fixtures/scores365/` (`.gitkeep` and `_notes.md` included) before and after: identical (`diff` empty). They match the list in "A17 step 1".
+- Service: `PORT=18080 uv run python -m fanfeed` answered `GET /health` with 200 (`"status":"ok"`, database `not_configured`).
+
+### What was NOT verified
+- That the 39 HAR tests pass in this container (the HAR is not in the zip). They did pass in the owner's builds before.
+- Lineups of a game not started, probable, or not published; a captain field; any status value other than 1 to 4; whether `competitorId` 0 holds on every game.
+- The meaning of `substitution.type` and `substitution.status` (1 and 8), `injury.categoryId`, `yardFormation` numbers, and `lineups.status` values other than "Confirmed".
+- That coaches are always `status` 4 and players never; the "not an object or no id or no status" marker rule (a guess).
+- Anything on the live site; the site's terms and robots rules (empty in `_notes.md`).
+
+### Decisions and assumptions
+- Coaches (`status` 4 "Management") are non-player markers: counted and skipped, not entries. A17b or A18 may want the coach for events like the live card to Arteta; the id is still in `game.members`. Proposal, owner may object.
+- Players with status 3 "Missing" stay entries (they are players, with their injury).
+- Names, shirt numbers and athlete ids come from `game.members` by exact id (first member with an id and a text name wins, the same rule as `member_names`).
+- The team side is the competitor block ("home" or "away"), kept with that block's `id`; nothing is resolved.
+- `read_lineups` does not raise for a competitor without `lineups` (not observed), but raises when neither competitor is an object. A renamed `lineups` key would therefore give an empty result without an error: judging this is A17c.
+- Statistics (`stats`, `heatMap`, `seasonStats`, `statsCategory`) are not read (D18).
+
+### Open problems
+- A game with lineups not yet published is not observed; the behavior for it is a guess until a sample exists (the owner could capture a game before kickoff, as asked in step 1).
+- `game.members` is the only place of names and shirt numbers: a lineup id with no member gives None for them (no such case in the samples).
+
+### Questions that block the next part (2b: all-sample run, roadmap, summary)
+None.
+
+## A17 step 4 part 2a summary
+`read_lineups` reads the lineups of a 365Scores game data answer (they sit inside the game data, same layout live and finished) into raw entries, one per player in source order, with side, member id, name and shirt number (from `game.members`), status, position, role, yard position, rating, substitution and injury, plus the team formation and the three top-level values; the 2 coaches of each sample are counted and skipped. 50 and 45 entries match an independent text count; every team has 11 starters. 56 new tests; the full check ran, with the 39 known HAR errors of a zip without the HAR.
+
+## A17 step 4 part 2b: all-sample run, roadmap
+
+**Environment.** Code, ruff (lockfile version) and `uv sync --locked` ran. Only the package registry was used; no live 365Scores request.
+
+### What changed
+- New: `tests/unit/test_scores365_all_samples.py` (4 tests). No source code changed: no bug was found.
+- `docs/07_ROADMAP_AND_BUILD_PLAN.md`: A17 row rewritten; rows A17a, A17b, A17c added; the three ids added to the inserted steps (intro and Part A heading); A18 now needs A17c; the "Sample needs" row now names A17a to A17c and the missing samples.
+- `docs/BUILD_LOG.md`: this section, "A17 summary", new owner steps.
+
+### Coverage
+| File | Reader | Count checked (entries) |
+|---|---|---|
+| `live_list_na_20261129-092659.json` | `read_games` | 58 games |
+| `fixtures_na_20261211-103835.json` | `read_games` | 51 games |
+| `match_detail_live_20261129-164915.json` | `read_game_detail`, `read_lineups` | 4 events, 45 players |
+| `match_detail_finished_20261211-103835.json` | `read_game_detail`, `read_lineups` | 22 events, 50 players |
+| `fixtures_na_20261211-104139.json` | none: LaLiga standings | |
+| `unlabeled_unlabeled_20261129-092718.json` | none: PL standings | |
+| `unlabeled_unlabeled_20261129-092715.json` | none: team catalogue | |
+| `lineups_live_20261129-164927.json` | none: availability metrics, not a lineup | |
+| `match_detail_live_20261129-164915-2.json` | none: statistics (D18) | |
+| `match_detail_live_20261129-164952.json` | none: news | |
+| `match_detail_finished_20261211-103835-2.json` | none: statistics (D18) | |
+| `match_detail_finished_20261211-104132.json` | none: statistics (D18) | |
+| `match_detail_finished_20261211-103836.json` | none: odds teaser of other games | |
+| `match_detail_finished_20261211-103836-2.json` | none: play-by-play preview | |
+| `match_detail_finished_20261211-104008.json` | none: suggested games | |
+| `_notes.md` | none: notes | |
+| `.gitkeep` | none: not a sample | |
+
+The four read samples already had independent count checks in the reader tests. The new tests add the inventory guard (a new file in neither list fails), the joint run and the cross-reader checks. The joint run re-asserts counts from `json.loads` so that it cannot pass on empty results.
+
+### Cross-reader results
+- Finished game 4750769: id, team ids, team names and score (5.0, 6.0) agree between the game data and the 2026-12-07 day list.
+- Its goals per team, counted from the raw JSON and from `read_game_detail`, are 5 and 6 and equal the score.
+- Live game 4741992: it is in the 2026-11-29 day list; id, team ids and names agree.
+- State disagrees: list "Scheduled", -1.0 and -1.0; game data "1st Half", 0.0 and 0.0.
+- Explanation: the list was captured at 09:26 UTC (before kickoff), the game data at 16:49 UTC. Not a reader bug.
+
+### Network, time, memory
+- The three readers take a `RawResponse` and have no fetcher parameter, so the "fetcher that fails" is a socket `connect` and `getaddrinfo` that raise and are checked as never called.
+- All 6 reads (4 files): 77 to 131 ms with tracemalloc on (3 runs), peak 0.93 MB (bodies loaded before tracing). Limits asserted: 64 MB and 30 s.
+
+### Real output of checks
+```
+uv sync --locked            Checked 37 packages
+ruff check .                All checks passed!
+ruff format --check .       323 files already formatted
+mypy .                      Success: no issues found in 305 source files
+pytest                      4445 passed, 88 skipped, 39 errors
+samples check (run alone)   No rule violations.
+GET /health                 200, status "ok", database "not_configured"
+```
+The 39 errors are all `FileNotFoundError` for `tests/fixtures/tool_tests/HANDMADE_small.har`: the received zip has no `.har` file. Because pytest failed, the `&&` chain stops there, so `samples check` was run separately. The full line is therefore NOT fully green here; it needs the owner's copy of that file.
+
+### Sample checksums (SHA-256)
+The new tests and the run changed nothing. `.gitkeep` is not listed (hidden file); `diff -r` of all of `tests/fixtures` against the received zip is empty.
+
+Before:
+```
+59dc0d1d937b8f27060c7fa74949db92c0b64b3383c9abe249930407708cd8c5  _notes.md
+23aab7dc03151050bce6a7499014626f7157508ae06b74fdcfe1fec8f58eef89  fixtures_na_20261211-103835.json
+556a30c2812b8183de44913a799bdb6ea4a3917f03d6c270333fbaaa0336c517  fixtures_na_20261211-104139.json
+3d768d3970308254e00bed63d54b34f34ba51a6996c85fc349bd9f677bfb924b  lineups_live_20261129-164927.json
+3cfc3ec5f0eb1aebec3556d2237d1b2d0488fdc369a88d7690a75e688c4ecb65  live_list_na_20261129-092659.json
+aa71763bac78dceeb79dc5c503cce7de40ae674fe83cc2b00b235ccfd8532c87  match_detail_finished_20261211-103835-2.json
+0ac271619edc02579ccc8f054e9be894390610e2368baca90b08a774b80f1d4d  match_detail_finished_20261211-103835.json
+07f4ad0474d285c64802c23e858aeda842f3af89623c2756a00a6cc23c80dd0c  match_detail_finished_20261211-103836-2.json
+33bba5bd1793d9f2d9f8de1fb9f5aa5e7157c811d4ee181d62ccea3c947f36c5  match_detail_finished_20261211-103836.json
+e3d8da508be81f7ca655fbb4551b44a301a1e7758a124a4c0b5be6f5ba69b3e3  match_detail_finished_20261211-104008.json
+cbed3f2ef0e00742c22495c050b47056947eb9a3665c860ae4f5b7e06e7a2031  match_detail_finished_20261211-104132.json
+475b0148dd5e9948c3936597ba83cd458e132586ffc6ec0551fd23917f07f407  match_detail_live_20261129-164915-2.json
+93c9966bfe9b16135f47d9e1f2b0e88fd45cbac0a615841f6b3c3f4930f7661b  match_detail_live_20261129-164915.json
+b5a199720792d893c6db92c68f176d82e653e51aae9101635a2d788045ba46dc  match_detail_live_20261129-164952.json
+06f8947f729c784f921646379710cb5416276f088d7d5c4969d5d57e82b97b85  unlabeled_unlabeled_20261129-092715.json
+6d86a31180dec7f09e48fbbbebd626bb7d67ae77d0c82c067d2dc29011c2e8b3  unlabeled_unlabeled_20261129-092718.json
+```
+After:
+```
+59dc0d1d937b8f27060c7fa74949db92c0b64b3383c9abe249930407708cd8c5  _notes.md
+23aab7dc03151050bce6a7499014626f7157508ae06b74fdcfe1fec8f58eef89  fixtures_na_20261211-103835.json
+556a30c2812b8183de44913a799bdb6ea4a3917f03d6c270333fbaaa0336c517  fixtures_na_20261211-104139.json
+3d768d3970308254e00bed63d54b34f34ba51a6996c85fc349bd9f677bfb924b  lineups_live_20261129-164927.json
+3cfc3ec5f0eb1aebec3556d2237d1b2d0488fdc369a88d7690a75e688c4ecb65  live_list_na_20261129-092659.json
+aa71763bac78dceeb79dc5c503cce7de40ae674fe83cc2b00b235ccfd8532c87  match_detail_finished_20261211-103835-2.json
+0ac271619edc02579ccc8f054e9be894390610e2368baca90b08a774b80f1d4d  match_detail_finished_20261211-103835.json
+07f4ad0474d285c64802c23e858aeda842f3af89623c2756a00a6cc23c80dd0c  match_detail_finished_20261211-103836-2.json
+33bba5bd1793d9f2d9f8de1fb9f5aa5e7157c811d4ee181d62ccea3c947f36c5  match_detail_finished_20261211-103836.json
+e3d8da508be81f7ca655fbb4551b44a301a1e7758a124a4c0b5be6f5ba69b3e3  match_detail_finished_20261211-104008.json
+cbed3f2ef0e00742c22495c050b47056947eb9a3665c860ae4f5b7e06e7a2031  match_detail_finished_20261211-104132.json
+475b0148dd5e9948c3936597ba83cd458e132586ffc6ec0551fd23917f07f407  match_detail_live_20261129-164915-2.json
+93c9966bfe9b16135f47d9e1f2b0e88fd45cbac0a615841f6b3c3f4930f7661b  match_detail_live_20261129-164915.json
+b5a199720792d893c6db92c68f176d82e653e51aae9101635a2d788045ba46dc  match_detail_live_20261129-164952.json
+06f8947f729c784f921646379710cb5416276f088d7d5c4969d5d57e82b97b85  unlabeled_unlabeled_20261129-092715.json
+6d86a31180dec7f09e48fbbbebd626bb7d67ae77d0c82c067d2dc29011c2e8b3  unlabeled_unlabeled_20261129-092718.json
+```
+
+### Not verified
+The live site; any state no sample shows (see "Not observed in samples"); behavior on the owner's Windows machine.
+
+### Decisions and assumptions
+- Stats, suggestions and teaser files hold a small `games` list but are not day lists, so they are marked not read.
+- The live cross-check compares identity only, because the captures are hours apart.
+
+### Open problems
+- The season and stage numbers are stored but no code checks them against an answer yet.
+- `_notes.md` still has the stale entry for a file that does not exist.
+
+## A17 summary
+
+### What A17 built
+1. Step 1: the study of the 365Scores samples and the sample guard.
+2. Step 2: request configuration (day list, one game), leagues 7 and 11, headers, season-bound values.
+3. Step 3: `read_games`.
+4. Step 4: `read_game_detail` (game and events), `read_lineups`, and the all-sample tests.
+
+Not built: records (A17a, A17b), hardening, contract kit, adapter, registry, smoke test (A17c), linking (A18), fallback switch (A19).
+
+### What the samples showed
+1. Fixtures: the day lists (`live_list_na_20261129-092659.json`, `fixtures_na_20261211-103835.json`). Live state, events and lineups: the two `match_detail_*` game data files named in the coverage table.
+2. Status: `statusGroup` 2 Scheduled; 3 1st Half, Halftime, 2nd Half; 4 Final or Ended (by `langId`), After Penalties, Cancelled. `statusId` (game data only) 3 Ended, 6 1st Half.
+3. Events: Goal (Field Goal, Penalty), Yellow Card, Substitution, Goal Disallowed (VAR). Assists ARE present on non-penalty goals (`extraPlayers[0]`).
+4. Lineups: inside the game data under each competitor, `lineups.members`; status 1 Starting, 2 Substitute, 3 Missing, 4 Management; names and shirt numbers in `game.members`.
+5. Delta: no sample used `lastUpdateId`, so the full request without it was chosen.
+
+### Season-bound values
+Premier League season 132, stage 1; LaLiga season 99, stage 1 (`SEASON_BOUND_PARAMETERS`). Neither built URL carries them. When stale, nothing happens today: no code compares them yet. Planned: a typed error from the adapter, fixed by changing that one place.
+
+### Still UNVERIFIED
+That the URLs and headers work live; `appTypeId`, `userCountryId`, `langId=1`, the time zone and `onlyMajorGames=true` choices; meaning of `winner`, `statusGroup`, `ttl` and other unexplained codes; a competition games list; every state under "Not observed in samples".
+
+### Open questions for A17a (none blocks it)
+1. Day lists have no `statusId`: may A17a map status from `statusGroup` plus `statusText` (with `langId=1`)?
+2. For states with no sample (postponed, extra time, and so on), should an unknown value raise a typed error, never be guessed?
+3. Should A17a add the season and stage check?
+
 ## Owner steps for next build
 One step, in cmd, in the project folder:
 
-1. Extract `build_31.zip` over the project folder. Run the full check (one line), then push:
+1. Extract `build_31.zip` over the project folder, then run the full check and push:
 ```
-uv sync --locked && uv run ruff check . && uv run ruff format --check . && uv run mypy . && uv run pytest && uv run python -m fanfeed.tools.samples check
+uv sync --locked && uv run ruff check . && uv run ruff format --check . && uv run mypy . && uv run pytest && uv run python -m fanfeed.tools.samples check && git add -A && git commit -m "A17 step 4 part 2b, 365Scores all-sample run and roadmap" && git push
 ```
-```
-git add -A && git commit -m "A17 step 3, 365Scores games list reader" && git push
-```
-If a part of the check fails, stop and send me its output.
+If it stops, send the output.
