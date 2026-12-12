@@ -4594,11 +4594,156 @@ That the URLs and headers work live; `appTypeId`, `userCountryId`, `langId=1`, t
 2. For states with no sample (postponed, extra time, and so on), should an unknown value raise a typed error, never be guessed?
 3. Should A17a add the season and stage check?
 
+## A17a step 1: status table and kickoff conversion
+
+**Environment of this build.** I could run code and ruff 0.17.6 (the lockfile version, Python 3.13.14). `uv sync --locked` worked: the package registry (and the Python download) was reachable; no other site was tried. No live 365Scores request was made: only the real samples were read.
+
+### What changed
+- New: `src/fanfeed/sources/scores365/status_mapping.py`. `STATUS_TABLE` (a tuple of 8 frozen `StatusRow`), `MappedStatus` and `map_raw_status(status_group, status_text)`.
+- New: `src/fanfeed/sources/scores365/kickoff.py`. `start_time_to_utc(raw_kickoff, position)`.
+- New: `tests/unit/test_scores365_status_mapping.py` (57 tests) and `tests/unit/test_scores365_kickoff.py` (90 tests).
+- Edited: this file only. Not changed: any dependency, `pyproject.toml` and every ruff setting, any sample, the sample tools, `tests/contract_kit/runner.py`, docs/07, `CLAUDE.md`, any foundation file, any A02 to A17 behavior, any earlier test.
+- Not built (later steps): fixture records and `parse_fixtures` (step 2), the live state record and minute handling (step 3), the all-sample invariants and the A17a summary (step 4).
+- The function is called `start_time_to_utc`, not `kickoff_to_utc`: an A07 invariant test (`test_the_one_kickoff_function_is_in_kickoff_py_and_no_module_converts_an_epoch`) requires that no module other than the Flashscore one defines a function with that name. I did not touch that test.
+
+### The status table (observed in samples)
+
+Key: the pair (`statusGroup`, `statusText`). It is the only pair that exists in every sample: the day lists have no `statusId`; the game data has `statusId` but only 3 and 6 were seen, and each comes with a pair that is a row below. `shortStatusText` and `statusId` are not part of the key. Counts were made by a regular expression over the raw text of all 15 json files (`"statusGroup": N, "statusText": "..."`), and cross-checked against `json.load` plus `Counter` on the two day lists. A game that appears in several files is counted in each. 365 pairs in total (one per game object, equal to the 365 `startTime` values).
+
+| statusGroup | statusText | MatchStatus | Count (all samples) | Where, with an example game |
+|---|---|---|---|---|
+| 2 | Scheduled | NOT_STARTED | 86 | `live_list_na_20261129-092659.json` 36 (games[53] Arsenal v Manchester City 4741992); LaLiga standings `fixtures_na_20261211-104139.json` 20; PL standings `unlabeled_unlabeled_20261129-092718.json` 20; suggestions `match_detail_finished_20261211-104008.json` 8; bets teaser `match_detail_finished_20261211-103836.json` 2 |
+| 3 | 1st Half | LIVE | 5 | day list of 11-29 3 (games[21] Slavia Praha II v Arsenal Ceska Lipa 4744085); game data `match_detail_live_20261129-164915.json` 1 (4741992, `statusId` 6); statistics `match_detail_live_20261129-164915-2.json` 1 |
+| 3 | 2nd Half | LIVE | 2 | day list of 11-29 2 (games[14] Taichung v Leopard Cat FC 4858042, 70') |
+| 3 | Halftime | HALF_TIME | 3 | day list of 11-29 3 (games[16] Hong Kong FC v Hong Kong Rangers 4803335, short text "HT") |
+| 4 | Final | FINISHED | 113 | day list of 11-29 13 (games[0] Austria Lustenau v Rapid Vienna 4747920); PL standings 100. Only with `langId=9` |
+| 4 | Ended | FINISHED | 151 | day list of 12-07 47 (games[8] Atletico Madrid v Real Betis 4750769); LaLiga standings 100; game data `match_detail_finished_20261211-103835.json` 1 (`statusId` 3); statistics 2 files, 1 each; suggestions 1 |
+| 4 | After Penalties | FINISHED | 4 | day list of 11-29 1 (games[12] Velez Sarsfield v Independiente 4898845); day list of 12-07 3 |
+| 4 | Cancelled | CANCELLED | 1 | day list of 12-07 1 (games[30] Oita Trinita v Kumamoto 4905314, short text "Canc.", scores -1.0) |
+
+- Day list counts per file (also asserted by the tests): 11-29: Scheduled 36, 1st Half 3, 2nd Half 2, Halftime 3, Final 13, After Penalties 1 (= 58). 12-07: Ended 47, After Penalties 3, Cancelled 1 (= 51).
+- **The meaning of each row is inferred** from the English text and the group, never stated by the source: UNVERIFIED. `After Penalties` is FINISHED because its games sit in group 4 with a win text (`MatchStatus` has no "penalties" member; the detail stays in the raw text). `statusGroup` 4 holds finished AND cancelled games, so the group alone cannot decide the status.
+- The configuration asks for `langId=1` ("Ended"). `Final` is mapped because it is in the samples (`langId=9` captures), not because the adapter will ask for it.
+- Matching is exact: nothing is trimmed or case-folded. A group that is not a whole number (a float, a bool) or a text that is not text is unknown and is not kept.
+
+### How an unknown status is expressed
+`MatchStatus` has no "unknown" member and the A06b `FixtureRecord.status` and `LiveStateRecord.status` are required, so **a record cannot say "unknown"**. As in A07a, I did not invent a member and did not guess: `map_raw_status` returns `status=None` with the raw group and text kept (`MappedStatus.is_known` is False) and never raises. The raw values for the record's `raw_status` field come from `MappedStatus.raw_status`, one text such as `3:1st Half` (my choice of format; only the part that exists is shown; a blank text is not kept because the record field cannot hold it). What the record step does with a `None` status is step 2 (Flashscore raises a loud error for the page; see question 1).
+
+### States no sample shows (unobserved)
+No row exists for them and the tests say so (`POSTPONED` and `ABANDONED` have no row; every other `MatchStatus` member has one):
+- postponed, abandoned, suspended, delayed, interrupted, awarded or walkover;
+- extra time (any extra-time period, break, or "End of 90 minutes" as a game status);
+- a penalty shoot-out in progress (only the finished `After Penalties` exists);
+- not started in game data (only in lists), half time in game data (only in the day list), 2nd half in game data;
+- any `statusId` other than 3 (Ended) and 6 (1st Half); 8 (2nd Half) exists only as an event status;
+- any `statusGroup` other than 2, 3 and 4.
+All of these give `status=None` today.
+
+### Kickoff time evidence
+**Format (observed in samples).** All 365 `startTime` values in 11 of the 15 files (day lists, game data, standings, suggestions, teaser, statistics) have one form, `YYYY-MM-DDTHH:MM:SS+HH:MM`, and all 365 have the offset `+05:30`. No `Z`, no fraction, no value without an offset (regular expression over the raw text, plus a check that each is a full match of the form).
+
+**Conversion.** `start_time_to_utc` reads the offset from the value: no zone is assumed and no zone database is used (the code, outside its docstrings, contains no `+05:30`, `Calcutta` or `zoneinfo`; a test reads the module to check). Only the exact form is accepted; anything else raises `SourceFormatError` through `changed_format` with the entry position (a parameter) in the message and never the value. The result is `datetime` with `tzinfo` `UTC`. There is no upper limit on the year (a "far future" check is a later step).
+
+**Evidence that the written offset is the true one** (the value is `Asia/Calcutta` local time, the `timezoneName` of every request):
+1. Three games equal the true UTC kickoff of the same game in Flashscore's `fixtures` feed (A07a: a UTC epoch). Everton v Liverpool: `17:30+05:30` = 12:00 UTC = Flashscore `AD` 1795953600. Sunderland v Tottenham: `19:35+05:30` = 14:05 UTC. Arsenal v Manchester City: `22:00+05:30` = 16:30 UTC. A fourth, Valencia v Osasuna (`18:30+05:30` = 13:00 UTC), agrees with a record of another feed on the Flashscore La Liga page; it is not in the feed the reader reads, so it is not used in a test.
+2. The live sample's game clock: `match_detail_live_20261129-164915.json` was captured at 16:49:15 UTC (`_notes.md`) and its `preciseGameTime` was 18 min 46 s, so the game began about 16:30:29 UTC. The converted kickoff is 16:30:00 UTC. No time zone is used for this check. It also equals the 16:30 UTC of the A17 study.
+3. The finished match (Atletico Madrid v Real Betis, 4750769): `2026-12-07T01:30:00+05:30` = 2026-12-06 20:00 UTC, the day the external hint gives (hint only). It is also in the day list requested for 07/12 in the Calcutta zone, as its local date requires.
+4. All 109 day-list games start with the request day written in the value and all of them have `+05:30`.
+5. The UTC times of the Premier League and LaLiga games in the samples fall on the usual slots (LaLiga 13:00, 15:15, 17:30, 20:00 UTC; Premier League 12:00, 14:05, 15:00, 16:30 and so on). Soft evidence only.
+
+**A trap found in the samples (UNVERIFIED cause).** The statistics answers (`/web/game/stats/`: `match_detail_live_20261129-164915-2.json`, `match_detail_finished_20261211-103835-2.json`, `match_detail_finished_20261211-104132.json`) give a different `startTime` for the same game: `2026-12-06T20:00:00+05:30` for 4750769 (the game data and the day list say `2026-12-07T01:30:00+05:30`), and `2026-11-29T16:30:00+05:30` for 4741992 (the others say `22:00:00+05:30`). They are exactly 5 h 30 min earlier, the same clock reading as UTC but labelled `+05:30`, and they contradict Flashscore, the game clock and the request day. **Only the `startTime` of day lists and game data may be converted.** A test pins the 5 h 30 min gap. Statistics are out of scope (D18) and no reader reads them.
+
+**Clock changes.** Because the value carries the offset in force, a clock change cannot change the result. The tests use made-up values around the 2026 changes of the United Kingdom and Spain (Sunday 2026-03-29 forward, Sunday 2026-10-25 back), including the repeated hour (`01:30+01:00` and `01:30+00:00` are one hour apart).
+
+### Tests (offline)
+- `test_scores365_status_mapping.py`: one test per mapped value with a pair copied from a sample (comment says where); the table equals the tested rows; no duplicate; immutability; 19 made-up unknown pairs; odd types; audit text; the lookup never raises and does not touch the network; every pair found by regular expression in all real samples is in the table or in `DELIBERATELY_UNKNOWN` (empty), and every row is seen in a sample; the counts of the table above; the two day lists map completely with their counts; 8 hand-picked real entries hold the copied values; both game data samples; the samples are unchanged; every table row is in this file's table.
+- `test_scores365_kickoff.py`: 9 real raw values copied from the samples with the UTC time worked out by hand (finished match, live match, 7 list games, among them a local midnight and the last game of a list); three games compared with Flashscore; the live game clock; the request-day check; the statistics trap; all 109 list games and all 365 `startTime` values convert to aware UTC; made-up midnight, new year, negative offset, leap day, offset read from the value and the clock-change dates; 34 unreadable made-up values raise with the position and without the text (no `__cause__` or `__context__`); non-text input; no network; the samples are unchanged.
+- Mutation checks: reversing the sign of the offset made 36 kickoff tests fail; changing `Halftime` to LIVE or adding a `Postponed` row made 4 status tests fail. All reverted.
+
+### Real output of checks
+```
+uv sync --locked
+Resolved 39 packages in 1ms
+Checked 37 packages in 0.30ms
+
+uv run ruff check .
+All checks passed!
+
+uv run ruff format --check .
+327 files already formatted
+
+uv run mypy .
+Success: no issues found in 309 source files
+
+uv run pytest
+4592 passed, 88 skipped, 39 errors in 77.35s (0:01:17)
+
+uv run python -m fanfeed.tools.samples check (run on its own)
+    none
+
+No rule violations. Missing items are only a report, not an error.
+exit 0
+
+GET /health on PORT=18080: 200 (status ok, database not_configured)
+The 39 pytest errors are all FileNotFoundError for tests/fixtures/tool_tests/HANDMADE_small.har (left out of the zip by rule). Because pytest does not exit 0 here, the && chain stops, so samples check was run on its own.
+88 skipped: 84 need TEST_DATABASE_URL, 4 are opt-in smoke tests. New this step: 147 tests, no new skip.
+```
+
+### Sample checksums (SHA-256, `tests/fixtures/scores365/`)
+Before and after are identical (`diff` of the two `sha256sum` lists is empty; 17 entries including `.gitkeep`, `_notes.md` and all 15 json samples):
+```
+e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855  .gitkeep
+59dc0d1d937b8f27060c7fa74949db92c0b64b3383c9abe249930407708cd8c5  _notes.md
+23aab7dc03151050bce6a7499014626f7157508ae06b74fdcfe1fec8f58eef89  fixtures_na_20261211-103835.json
+556a30c2812b8183de44913a799bdb6ea4a3917f03d6c270333fbaaa0336c517  fixtures_na_20261211-104139.json
+3d768d3970308254e00bed63d54b34f34ba51a6996c85fc349bd9f677bfb924b  lineups_live_20261129-164927.json
+3cfc3ec5f0eb1aebec3556d2237d1b2d0488fdc369a88d7690a75e688c4ecb65  live_list_na_20261129-092659.json
+aa71763bac78dceeb79dc5c503cce7de40ae674fe83cc2b00b235ccfd8532c87  match_detail_finished_20261211-103835-2.json
+0ac271619edc02579ccc8f054e9be894390610e2368baca90b08a774b80f1d4d  match_detail_finished_20261211-103835.json
+07f4ad0474d285c64802c23e858aeda842f3af89623c2756a00a6cc23c80dd0c  match_detail_finished_20261211-103836-2.json
+33bba5bd1793d9f2d9f8de1fb9f5aa5e7157c811d4ee181d62ccea3c947f36c5  match_detail_finished_20261211-103836.json
+e3d8da508be81f7ca655fbb4551b44a301a1e7758a124a4c0b5be6f5ba69b3e3  match_detail_finished_20261211-104008.json
+cbed3f2ef0e00742c22495c050b47056947eb9a3665c860ae4f5b7e06e7a2031  match_detail_finished_20261211-104132.json
+475b0148dd5e9948c3936597ba83cd458e132586ffc6ec0551fd23917f07f407  match_detail_live_20261129-164915-2.json
+93c9966bfe9b16135f47d9e1f2b0e88fd45cbac0a615841f6b3c3f4930f7661b  match_detail_live_20261129-164915.json
+b5a199720792d893c6db92c68f176d82e653e51aae9101635a2d788045ba46dc  match_detail_live_20261129-164952.json
+06f8947f729c784f921646379710cb5416276f088d7d5c4969d5d57e82b97b85  unlabeled_unlabeled_20261129-092715.json
+6d86a31180dec7f09e48fbbbebd626bb7d67ae77d0c82c067d2dc29011c2e8b3  unlabeled_unlabeled_20261129-092718.json
+```
+
+### What was NOT verified
+- That the URLs and headers work live, and that `Asia/Calcutta` is what the site will answer with in production (it is what the samples were requested with).
+- The meaning of every status row (inferred from the text and the group) and of every state under "States no sample shows".
+- Why the statistics answers carry a `startTime` that is 5 h 30 min earlier.
+- That the written offset stays the request zone's in answers we have no sample of (a competition list, a game not started).
+- That the 39 HAR-dependent tests pass: the zip rule leaves `*.har` out, so my copy does not have `HANDMADE_small.har` (same as builds 25 to 31). On the owner's machine that file stays when the zip is extracted.
+
+### Decisions and assumptions
+- Key = (`statusGroup`, `statusText`); `statusId` and the short text are not used. Proposal, owner may object.
+- `After Penalties` is FINISHED; `Final` is kept as a row because it is in the samples. Both meanings are inferred.
+- Unknown status = `status=None` plus the raw values, never an invented member, never an exception (A07a convention).
+- `MappedStatus.raw_status` is `group:text`. My format choice.
+- The kickoff function reads the offset from the value instead of using a fixed zone, accepts only the observed form (no `Z`, no fraction), and refuses an offset of 24 h or more. Everything outside the form is an error, not a guess.
+- Position is a parameter of the kickoff function, as asked; the status function has none (it never raises).
+
+### Open problems
+- The unknown-status policy of the record step (question 1).
+- No competition list, no game data of a game not started, at half time or in the 2nd half, and no sample of any state under "States no sample shows".
+- The `_notes.md` stale entry for `unlabeled_unlabeled_20261129-092659.json` is still there (harmless).
+
+### Questions that block the next step (the fixture records)
+1. Unknown status in a fixture record. `FixtureRecord.status` cannot hold "unknown". Proposal: as for Flashscore, the first entry with a `None` status stops the parse with a loud `SourceFormatError` naming only the entry position (nothing dropped, no partial result). The alternative is a new `MatchStatus` member, which is a foundation change. Which one?
+2. Is it right for the fallback to fix `langId=1` and treat a `Final` text (the `langId=9` captures) as seen but not expected?
+3. Not blocking: if you can capture a day list for a day with a game not started, half time and a postponed game, and a game data answer at half time, the table gains rows with evidence.
+
+## A17a step 1 summary
+Added the status table (8 rows seen in the samples, one pair key, unknown gives `status=None` with the raw values kept) and `start_time_to_utc` (reads the offset in the value, always returns aware UTC, raises with the position and never the text). The offset was checked against Flashscore's UTC epochs, the live game clock and the request day. The statistics answers carry a wrong `startTime` label and must not be converted. Full check results are above.
+
 ## Owner steps for next build
 One step, in cmd, in the project folder:
 
-1. Extract `build_31.zip` over the project folder, then run the full check and push:
+1. Extract `build_32.zip` over the project folder, run the full check, then push:
 ```
-uv sync --locked && uv run ruff check . && uv run ruff format --check . && uv run mypy . && uv run pytest && uv run python -m fanfeed.tools.samples check && git add -A && git commit -m "A17 step 4 part 2b, 365Scores all-sample run and roadmap" && git push
+uv sync --locked && uv run ruff check . && uv run ruff format --check . && uv run mypy . && uv run pytest && uv run python -m fanfeed.tools.samples check && git add -A && git commit -m "A17a step 1, 365Scores status table and kickoff conversion" && git push
 ```
 If it stops, send the output.
