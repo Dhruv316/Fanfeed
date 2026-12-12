@@ -4962,11 +4962,212 @@ None block it. For your decision: (1) is it acceptable that a live game in added
 ## A17a step 3 summary
 Added `read_game_minute` and `parse_scores365_live_state`: a pure function from a 365Scores game data answer or games list to live state records of Premier League (7) and LaLiga (11), in source order; other competitions are skipped and counted before their status is looked at. The minute (from `gameTime`, cross-checked with the display) is carried only for a live game; scores `-1.0` are None for not started and cancelled games; an unknown status, an unreadable minute of a live game, a missing score or field raise with the position. Checked on the real live game (19', 0-0), the real finished game (5-6) and real day lists; half-time and 2nd-half cases use labeled copies. 130 new tests; samples unchanged.
 
+## A17a step 4: all-sample sweep and summary (build 32)
+
+**Environment of this build.** I could run code and ruff 0.17.6 (the lockfile version, Python 3.13.14). `uv sync --locked` worked: the package registry was reachable (a quick `curl` to pypi.org answered 200); no other site was tried. No live 365Scores request was made: only the real samples were read.
+
+### What changed
+- New: `tests/unit/test_scores365_sweep.py` (20 tests, offline). It is a new file: `test_scores365_all_samples.py` (readers) and all earlier tests are untouched.
+- Edited: `docs/07_ROADMAP_AND_BUILD_PLAN.md` (the "Sample needs" row only) and this file.
+- No source file under `src/` changed: the sweep found no bug. No dependency, `pyproject.toml` or ruff setting, `CLAUDE.md`, sample, sample tool or `tests/contract_kit/runner.py` was touched.
+- Docs edits, one by one: (1) docs/07 "Sample needs" row for A17, A17a, A17b, A17c, A18: the missing-sample list now also names what the sweep shows is missing (see below). (2) docs/07 A17a row and every other row: **no change needed** (the A17a row still says "fixtures and live state records (status mapping, UTC kickoff, scores, minute)" and "hand-checked records", which is what was built; A17b, A17c, A18, A19 still depend on the right steps). (3) This section, "A17a summary" and the new owner steps.
+- Not built (later steps): events and lineups records (A17b); duplicate, truncation and missing-field hardening, empty-answer and content-type checks, the contract kit run, adapters, request building and the registry entry (A17c); linking (A18); the fallback switch (A19).
+
+### What the tests do (they fill gaps; steps 1 to 3 have their own per-sample tests)
+- Inventory: every file of `tests/fixtures/scores365` is in `PARSED` or `NOT_PARSED` (with a reason); a new file in neither fails. The three statistics answers are pinned as never parsed (the TRAP).
+- Counts: records + skipped = the reader's game count (and an independent regular-expression count of game heads in the raw text); the live record count and ids equal the fixture record count and ids for each day list; per-league counts equal an independent count of the raw text.
+- Invariants over all 24 records: model re-validation, source, `fetched_at` and body SHA-256 tie back to the input, no naive datetime, status mapped and equal to its own `raw_status` text, scores None for not started (never 0), whole non-negative ints for finished and live, a finished game always has a score, a minute only for a live game, ids non-empty text and unique per response, live state equals fixture for the same game in the same day list.
+- Cross-sample: finished game (list v game data) and live game (list v game data), see below.
+- Raw status values over all 15 json files by two methods (a JSON walk and a regular expression); the states no sample shows, checked as really absent.
+- Time and memory for all parses and for the largest sample; no network; equal input gives equal output; samples unchanged.
+
+### The sweep (samples, parser, records, skipped)
+Counting method: the "games" column is the reader's count (`len(entries)` + markers; 1 for game data); it equals a regular expression `"id":(\d+),"sportId":1,"competitionId":(\d+),` over the raw text (one match per game head: 58, 51, 1, 1). The per-league numbers are counts of the heads with competition id 7 or 11, from the raw text only.
+
+| Sample | Parser | Records | Skipped | Games | Leagues (PL 7 / LaLiga 11) |
+|---|---|---|---|---|---|
+| `live_list_na_20261129-092659.json` | `parse_scores365_fixtures` | 10 | 48 | 58 | 6 / 4 |
+| `live_list_na_20261129-092659.json` | `parse_scores365_live_state` | 10 | 48 | 58 | 6 / 4 |
+| `fixtures_na_20261211-103835.json` | `parse_scores365_fixtures` | 1 | 50 | 51 | 0 / 1 |
+| `fixtures_na_20261211-103835.json` | `parse_scores365_live_state` | 1 | 50 | 51 | 0 / 1 |
+| `match_detail_live_20261129-164915.json` | `parse_scores365_live_state` | 1 | 0 | 1 | 1 / 0 |
+| `match_detail_finished_20261211-103835.json` | `parse_scores365_live_state` | 1 | 0 | 1 | 0 / 1 |
+| `fixtures_na_20261211-104139.json` | not parsed: LaLiga standings, not a day list | | | | |
+| `unlabeled_unlabeled_20261129-092718.json` | not parsed: Premier League standings | | | | |
+| `unlabeled_unlabeled_20261129-092715.json` | not parsed: catalogue of popular teams | | | | |
+| `lineups_live_20261129-164927.json` | not parsed: availability metrics, not a game or a lineup | | | | |
+| `match_detail_live_20261129-164915-2.json` | not parsed: statistics (D18), `startTime` 5 h 30 min early (TRAP) | | | | |
+| `match_detail_live_20261129-164952.json` | not parsed: news articles | | | | |
+| `match_detail_finished_20261211-103835-2.json` | not parsed: statistics (D18), TRAP | | | | |
+| `match_detail_finished_20261211-104132.json` | not parsed: small statistics (D18), TRAP | | | | |
+| `match_detail_finished_20261211-103836.json` | not parsed: odds teaser of two OTHER games | | | | |
+| `match_detail_finished_20261211-103836-2.json` | not parsed: play-by-play preview | | | | |
+| `match_detail_finished_20261211-104008.json` | not parsed: suggested games (other games, not a day list) | | | | |
+| `_notes.md`, `.gitkeep` | not parsed: notes, not a sample | | | | |
+
+Totals: 6 parses (fixtures 2 samples, live state 4 samples), 24 records (11 fixture records, 13 live state records), 98 skipped games (48 + 50, all of other competitions; the reader's non-game markers are 0). `parse_scores365_fixtures` is not run on game data: it reads day lists only (the A17 table gives it no game data sample).
+
+Statuses of the 24 records (one `raw_status` each): `2:Scheduled` 18, `4:Ended` 3, `4:Final` 2, `3:1st Half` 1. The other four rows of the table (`2nd Half`, `Halftime`, `After Penalties`, `Cancelled`) are in the samples only in games of other competitions (skipped) and are tested on labeled copies in steps 2 and 3.
+
+### Cross-sample results
+- **Finished game 4750769, Atletico Madrid (134) v Real Betis (146):** the 2026-12-07 day list (fixture record and live state record) and the game data agree on the kickoff (the day list record and `start_time_to_utc` of the game data's `startTime` are both 2026-12-06 20:00 UTC, worked out by hand), on both team names and ids, on the status (`4:Ended`, finished), on no minute, and on the score **5-6** (external hint, only a hint: the match ended 5-6). Read as JSON (not parsed), the three other samples that hold the game (`match_detail_finished_20261211-103835-2.json`, `match_detail_finished_20261211-104132.json`, the suggestions answer `match_detail_finished_20261211-104008.json`) also show Atletico Madrid 5.0 and Real Betis 6.0. **No disagreement.**
+- **Live game 4741992, Arsenal (104) v Manchester City (110):** kickoff (list fixture record and game data) is 2026-11-29 16:30 UTC in both; team names agree. The STATE differs: the list says `2:Scheduled`, no score, no minute; the game data says `3:1st Half`, 0-0, minute 19. **Explanation (not a bug):** the list was captured at 09:26:59 UTC (before kickoff) and the game data at 16:49:15 UTC (`_notes.md` and the file names agree). A test checks that capture(list) < kickoff < capture(game data) and that the minute fits the clock: 19 min 15 s after kickoff, minute 19, so the source's rounding up (step 3) fits again.
+- **Statistics samples:** not parsed (the TRAP). A test re-pins the gap (5 h 30 min) between the day list's `startTime` and the statistics answer's for game 4750769.
+- **Live state against fixture, same game, same day list:** equal in status, raw status and scores for all 11 games of ours.
+
+### Raw statuses over all samples
+Two methods (a JSON walk over every dict with `statusGroup` and `statusText`, and a regular expression over the raw text) give the same 365 pairs, and every pair is in the table; `DELIBERATELY_UNKNOWN` is empty and every table row is seen:
+
+| statusGroup | statusText | MatchStatus | Count over all 15 files |
+|---|---|---|---|
+| 2 | Scheduled | NOT_STARTED | 86 |
+| 3 | 1st Half | LIVE | 5 |
+| 3 | 2nd Half | LIVE | 2 |
+| 3 | Halftime | HALF_TIME | 3 |
+| 4 | Final | FINISHED | 113 |
+| 4 | Ended | FINISHED | 151 |
+| 4 | After Penalties | FINISHED | 4 |
+| 4 | Cancelled | CANCELLED | 1 |
+
+The counts equal the step 1 table. In OUR leagues' games of the two day lists only `Scheduled`, `Final` and `Ended` occur.
+
+### States no sample shows (checked as absent by the test, from the samples)
+1. postponed, abandoned, suspended, delayed, interrupted, awarded, walkover (`MatchStatus.POSTPONED` and `ABANDONED` have no table row; no status text contains these words);
+2. extra time (any period or break) and a penalty shoot-out in progress (the only text with "penalt" is the finished `After Penalties`);
+3. added time on the game clock;
+4. not started, half time and 2nd half in GAME DATA (game data has only `1st Half` statusId 6 and `Ended` statusId 3; the day lists show the others);
+5. any `statusId` other than 3 and 6 on a game (8 appears only as an event status), any `statusGroup` other than 2, 3 and 4;
+6. a live, half-time or cancelled game of Premier League or LaLiga in a day list (their live, half-time, 2nd-half and cancelled rows come from other leagues);
+7. a finished Premier League game (the only finished games of ours are LaLiga: 4750774 and 4750769).
+
+### Time and memory
+`tracemalloc` and `time.perf_counter`, Python 3.13.14, this container, three runs of the same test:
+- **All 6 parses of the 4 assigned samples in one test:** 117.5 to 123.0 ms with `tracemalloc` on; peak 1.44 MB. Limits asserted: 64 MB and 30 s.
+- **Largest assigned sample, `live_list_na_20261129-092659.json` (215,977 bytes, also the largest file):** `parse_scores365_fixtures` median 2.4 to 2.7 ms of 5 runs, peak 0.92 MB; `parse_scores365_live_state` median 4.1 to 4.7 ms, peak 1.41 MB (the live parser decodes the body twice, as its text says). Limits asserted: 64 MB and 10 s per parse.
+- Far inside the 512 MB host.
+
+### Real output of checks
+```
+uv sync --locked                 Resolved 39 packages / Checked 37 packages  -> OK
+uv run ruff check .              All checks passed!
+uv run ruff format --check .     334 files already formatted
+uv run mypy .                    Success: no issues found in 316 source files
+uv run pytest                    4839 passed, 88 skipped, 39 errors in 67.01s
+uv run python -m fanfeed.tools.samples check   No rule violations. (exit 0)
+PORT=18080 uv run python -m fanfeed -> GET /health: HTTP 200 {"status":"ok", ... "database":{"status":"not_configured"}}
+```
+- `uv run ruff format .` was run after every code change (the new test file was reformatted once by it; nothing was wrapped by hand).
+- The 39 errors are the KNOWN condition: `FileNotFoundError` for `tests/fixtures/tool_tests/HANDMADE_small.har` (the zip rule leaves `*.har` out; they pass on the owner's machine). The count is the same 39 as before this step: they are not new failures. Because pytest does not exit 0 here, the `&&` chain stops at it, so `samples check` was run on its own.
+- 88 skipped: 84 need `TEST_DATABASE_URL`, 4 are opt-in smoke tests (all in `tests/integration`). No unit test and no real-sample test skipped. New this step: 20 tests (4819 + 20 = 4839), no new skip.
+- Mutation checks on a scratch copy of `src/fanfeed/sources/scores365/` (each made, the sweep run, then restored; `diff -r` of the folder against the original is empty): the no-score mark returned as 0 in the live parser (3 sweep tests failed); the kickoff offset sign reversed (2); the minute read for finished games (3); `Ended` mapped to LIVE (3); the two scores swapped in the fixture record (3); skipped games not counted in the fixtures parser (3). One apparent failure after restoring was a stale `__pycache__` (same-size edit within one second); it passed after the cache was cleared.
+
+### Sample checksums (SHA-256, `tests/fixtures/scores365/`)
+Taken before any change and after all work, with `sha256sum *` in the folder: **identical** (`diff` empty; 16 entries: 15 json samples and `_notes.md`; `.gitkeep` is hidden and was not touched). The values are the same as in "A17 step 4 part 2b" and "A17a step 1":
+```
+59dc0d1d937b8f27060c7fa74949db92c0b64b3383c9abe249930407708cd8c5  _notes.md
+23aab7dc03151050bce6a7499014626f7157508ae06b74fdcfe1fec8f58eef89  fixtures_na_20261211-103835.json
+556a30c2812b8183de44913a799bdb6ea4a3917f03d6c270333fbaaa0336c517  fixtures_na_20261211-104139.json
+3d768d3970308254e00bed63d54b34f34ba51a6996c85fc349bd9f677bfb924b  lineups_live_20261129-164927.json
+3cfc3ec5f0eb1aebec3556d2237d1b2d0488fdc369a88d7690a75e688c4ecb65  live_list_na_20261129-092659.json
+aa71763bac78dceeb79dc5c503cce7de40ae674fe83cc2b00b235ccfd8532c87  match_detail_finished_20261211-103835-2.json
+0ac271619edc02579ccc8f054e9be894390610e2368baca90b08a774b80f1d4d  match_detail_finished_20261211-103835.json
+07f4ad0474d285c64802c23e858aeda842f3af89623c2756a00a6cc23c80dd0c  match_detail_finished_20261211-103836-2.json
+33bba5bd1793d9f2d9f8de1fb9f5aa5e7157c811d4ee181d62ccea3c947f36c5  match_detail_finished_20261211-103836.json
+e3d8da508be81f7ca655fbb4551b44a301a1e7758a124a4c0b5be6f5ba69b3e3  match_detail_finished_20261211-104008.json
+cbed3f2ef0e00742c22495c050b47056947eb9a3665c860ae4f5b7e06e7a2031  match_detail_finished_20261211-104132.json
+475b0148dd5e9948c3936597ba83cd458e132586ffc6ec0551fd23917f07f407  match_detail_live_20261129-164915-2.json
+93c9966bfe9b16135f47d9e1f2b0e88fd45cbac0a615841f6b3c3f4930f7661b  match_detail_live_20261129-164915.json
+b5a199720792d893c6db92c68f176d82e653e51aae9101635a2d788045ba46dc  match_detail_live_20261129-164952.json
+06f8947f729c784f921646379710cb5416276f088d7d5c4969d5d57e82b97b85  unlabeled_unlabeled_20261129-092715.json
+6d86a31180dec7f09e48fbbbebd626bb7d67ae77d0c82c067d2dc29011c2e8b3  unlabeled_unlabeled_20261129-092718.json
+```
+
+### What was NOT verified
+- The meaning of every status row (inferred from the text and the group), and every state under "States no sample shows".
+- Any live, half-time, 2nd-half, cancelled or after-penalties game of OUR leagues: those are tested only on labeled copies of other leagues' games (steps 2 and 3).
+- Whether the day list and the game data keep the same layout for a game not started, at half time or in extra time (no game data sample of them).
+- That the clock rounds up to a whole minute every time (one game data sample, the day list's minutes were compared in step 3).
+- Why the statistics answers' `startTime` is 5 h 30 min early (cause UNVERIFIED).
+- The live site, the URLs and headers, and that `+05:30` stays the offset in answers we have no sample of.
+- That the 39 HAR-dependent tests pass in this zip (they pass on the owner's machine).
+- That the file-name stamp of a sample is its capture time: `_notes.md` says so for all samples used; not independently verifiable.
+
+### Decisions and assumptions
+- Followed the two owner decisions (unknown status of a configured league raises with the position and no new `MatchStatus`; no `langId` filter, all eight rows kept).
+- The sweep never gives a statistics, standings, news, teaser or suggestions file to a parser. It reads some of them as plain JSON only (statuses, the finished game's score, the TRAP gap).
+- The live parser is run on day lists and game data; the fixtures parser on day lists only (the A17 coverage table).
+- `EXPECTED_TO_RAISE` and `DELIBERATELY_UNKNOWN` exist and are empty: no sample is expected to raise and no raw status is deliberately unknown.
+- Time and memory limits (64 MB, 30 s, 10 s) are about 40 times the measured values.
+- docs/07 A17a row: no change needed. The "Sample needs" row now also lists what the sweep shows is missing (a live, half-time or cancelled game of our leagues in a day list, a finished Premier League game, added time, extra time, a shoot-out in progress, abandoned, suspended, delayed, interrupted games); A17c and A19 need them.
+
+### Open problems
+- A live game in added time raises until a sample shows how the clock is written (step 3, unchanged).
+- Duplicate games in a list would give two records (A17c).
+- The three statistics answers carry the early `startTime`; nothing reads them.
+- `_notes.md` still has the stale entry for `unlabeled_unlabeled_20261129-092659.json` (harmless).
+- `_score` exists in both parsers (a possible clean-up in A17c).
+
+## A17a step 4 summary
+Added `tests/unit/test_scores365_sweep.py`: both parsers run over every assigned real sample (6 parses, 24 records, 98 skipped games of other competitions), every other file listed as deliberately not parsed, counts checked against independent counts of the raw text, invariants on all records, the finished 5-6 game and the live game compared across samples (no disagreement; the live state differs only because of the capture times), all raw statuses and the unobserved states listed, and time and memory recorded (about 120 ms and 1.4 MB for everything). No source change; samples unchanged.
+
+## A17a summary
+
+### What A17a built (steps 1 to 4)
+1. Step 1: `STATUS_TABLE` (8 rows) with `map_raw_status`, and `start_time_to_utc`.
+2. Step 2: `parse_scores365_fixtures` (day list to `FixtureRecord`s of Premier League 7 and LaLiga 11) with `Scores365FixtureError`.
+3. Step 3: `read_game_minute` and `parse_scores365_live_state` (day list or game data to `LiveStateRecord`s) with `Scores365MinuteError` and `Scores365LiveStateError`.
+4. Step 4: the all-sample sweep, invariants, cross-sample checks, numbers, roadmap check and this summary. No source change.
+
+Not built: events and lineups records (A17b), hardening, contract kit, adapters, registry, smoke test (A17c), linking (A18), the fallback switch (A19).
+
+### The final status table (key: `statusGroup` + `statusText`, observed in samples; the meanings are inferred: UNVERIFIED)
+| statusGroup | statusText | MatchStatus |
+|---|---|---|
+| 2 | Scheduled | NOT_STARTED |
+| 3 | 1st Half | LIVE |
+| 3 | 2nd Half | LIVE |
+| 3 | Halftime | HALF_TIME |
+| 4 | Final (`langId=9`) | FINISHED |
+| 4 | Ended (`langId=1`) | FINISHED |
+| 4 | After Penalties | FINISHED (score is the playing-time score; the shoot-out is in `penaltyScore`, no record field) |
+| 4 | Cancelled | CANCELLED |
+
+Unknown pair: the map gives `status=None` and keeps the raw values; a game of a configured league with an unknown pair raises the typed error naming the position (owner decision 1). `statusId` is not part of the key (day lists have none).
+
+### Time evidence and zone
+All 365 `startTime` values have the form `YYYY-MM-DDTHH:MM:SS+05:30` (the request's `Asia/Calcutta`). `start_time_to_utc` reads the offset from the value (no zone database), accepts only that form and returns aware UTC. The offset is the true one: three games equal Flashscore's UTC epochs (Everton v Liverpool 12:00 UTC, Sunderland v Tottenham 14:05, Arsenal v Manchester City 16:30), the live game clock (18 min 46 s at 16:49:15 UTC) fits a 16:30 UTC kickoff, and the finished game's `01:30+05:30` on 2026-12-07 is 2026-12-06 20:00 UTC. TRAP: the `/web/game/stats/` answers say 5 h 30 min earlier for the same game (cause UNVERIFIED); they are never parsed.
+
+### The minute layout
+The minute is `gameTime` (a whole-number float, `19.0`); `gameTimeDisplay` (`"19'"`) is only a cross-check; `-1.0` is the source's "no time" mark. It is read only for a LIVE game (1st or 2nd half); half time (`45.0`), finished (`90.0`, `125.0` to `128.0` after penalties), not started and cancelled games get no minute. `added_time` is always None (no sample shows added time); a display such as `45+2'` raises.
+
+### How games look
+- **Not started** (`2:Scheduled`): both scores `-1.0` and `gameTime -1.0`; record scores None (never 0), no minute.
+- **Cancelled** (`4:Cancelled`, one game, competition 321): scores `-1.0`; scores None, no minute. `-1.0` is accepted as "no score" only for these two states; anywhere else it raises.
+- **Finished** (`4:Ended` or `4:Final`): scores whole numbers (5.0 and 6.0), `gameTime 90.0`, empty display; no minute. After penalties: playing-time score kept, raw status `4:After Penalties`.
+
+### States no sample shows
+See the list in "A17a step 4" (postponed, abandoned, suspended, delayed, interrupted, extra time, a shoot-out in progress, added time, game data of a game not started, at half time or in the 2nd half, other `statusId` or `statusGroup` values, a live, half-time or cancelled game of our leagues in a list, a finished Premier League game). All give an unknown status (a raise for our leagues) today.
+
+### The two owner decisions
+1. An unknown status in a game of a configured league: typed changed-format error naming the position; no new `MatchStatus` member, no change to A02; a game of an unconfigured competition is skipped and counted before its status is looked at.
+2. No filtering by `langId` in the parser; all eight rows stay.
+
+### Everything still UNVERIFIED
+The meaning of each status row and of the states above; that the URLs, headers, `langId=1`, the time zone and `onlyMajorGames=true` work live; the clock's rounding rule; the cause of the early `startTime` in statistics answers; `winner`, `isHomeAwayInverted` and `ttl`; that a competition's games list has the day list layout; that `onlyMajorGames=true` never hides one of our games; the live site.
+
+### Open questions for A17b (events and lineups records; none blocks it)
+1. Event times: the event has `gameTime` (float) and `addedTime` (int) next to a display that does not show the added time (`90'` with `addedTime 9`). Proposal: the record `minute` is `gameTime` (whole number) and `added_time` the event's `addedTime`, only when it is above 0.
+2. Event kinds with no record: "Goal Disallowed" (VAR), a card to a coach (`notInPlay: true`), and any kind no sample shows (own goal, red card, second yellow, missed penalty). Proposal: skip and count disallowed goals and coach cards as not events; an unknown kind in a configured league raises (as for status).
+3. Goals and the score: the count of goals per team equals the score (5 and 6 in the finished game). Should the parse compare them and raise or warn on a mismatch, or leave it to the validator (A11)?
+4. Lineups: take only "Starting" and "Substitute" and skip "Missing" and "Management" (the reader already skips status 4)? Is a "Missing" player (injured) a lineup entry or not?
+5. Assists exist in 365Scores (`extraPlayers[0]`); D3 expected none. May the goal record carry them for the fallback?
+6. No sample shows a probable lineup or a game data of a game not started: should a missing `events` list or lineup be an empty result (valid) or a raise?
+
 ## Owner steps for next build
 One step, in cmd, in the project folder:
 
 1. Extract `build_32.zip` over the project folder, run the full check, then push:
 ```
-uv sync --locked && uv run ruff check . && uv run ruff format --check . && uv run mypy . && uv run pytest && uv run python -m fanfeed.tools.samples check && git add -A && git commit -m "A17a step 3, 365Scores live state record and minute handling" && git push
+uv sync --locked && uv run ruff check . && uv run ruff format --check . && uv run mypy . && uv run pytest && uv run python -m fanfeed.tools.samples check && git add -A && git commit -m "A17a step 4, 365Scores sweep and summary" && git push
 ```
 If it stops, send the output.
