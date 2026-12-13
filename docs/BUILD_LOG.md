@@ -5775,8 +5775,95 @@ Bounds 130 and 25 as for Flashscore. HTTP 204 now gives an empty result (before:
 ### Open problems
 The statistics, suggestions and bets teaser answers also parse as games lists (unchanged); A17d must request only the intended URLs.
 
+## A17c step 3: events parser hardening
+
+**Environment.** I could NOT run the project: no internet, no Python 3.13, no pytest, pydantic, ruff or mypy. **ruff format, ruff check, mypy, pytest, `uv sync`, `samples check` and `/health` are NOT run.** A logic smoke check ran on Python 3.12 with throwaway stand-ins for pydantic, pytest and structlog (outside the project). It proves nothing about the real libraries.
+
+### What changed
+- `events_parser.py`: the hardening below. A17b mapping unchanged. Uses `open_answer`; the shared pieces are unchanged.
+- New: `tests/unit/test_scores365_events_hardening.py` (40 cases). No earlier test, sample, dependency or setting changed.
+
+### Rules (also in the parser docstring)
+1. `open_answer` first (MATCH_DETAIL). HTTP 204 and an empty or whitespace body: valid empty result. Wrong content type, not one JSON object, update answer, no `game` object: `SourceFormatError`.
+2. `"events": []`: valid empty result (MADE UP test; no sample shows it). A missing `events` key still raises.
+3. An event object with `competitorId`, `playerId` or `gameTime` but no whole-number `eventType.id` raises with its position (before: counted as a non-event item).
+4. Missing minute, side, player, or player off: typed error with the position (A17b, unchanged).
+5. Substitution with the same player on and off: raises (the record model's rule, unchanged).
+6. Minute above 130: kept, one warning. Evidence: event minutes reach 90 (added time 5 and 9 is kept apart); no sample shows extra time; same bound as Flashscore and live state.
+7. More than 25 goals for one side: kept, one warning. Evidence: at most 6 in the samples; same number as Flashscore. Flashscore RAISES here; this parser warns, as the step 3 prompt says "flagged" and as the step 2 score rule does.
+8. Unknown kinds: skipped and counted. No assist from the source: assist stays empty.
+
+A missing `eventType.subTypeId` is still an unrecognised kind (skipped with a warning, A17b). A missing `gameTimeDisplay` is accepted (cross-check only).
+
+### Duplicates: NOT implemented, needs an owner answer
+No event in any sample has an id (`source_event_id` is always None, A17b). The rule "same id: keep the first" has nothing to work on, and no field was invented. `duplicate_warning` is therefore not called by this parser. Events without an id are never merged: a repeated event stays twice.
+
+### Truncation
+Events parser samples: finished game data (134,727 B) and live game data (87,945 B). 2 x 8 = 16 cuts. Each file is one JSON object, so no proper prefix is valid JSON. No plausibility guard. A complete answer that lists fewer events cannot be detected.
+
+### Contract kit
+2 real samples x 5 rules = 10 checks. One documented exception: rule 3's "empty body" sub-case expects an error, but A06b makes it a valid empty result for match detail (as in A13c). The test replaces only that sub-case; `tests/contract_kit/` is unchanged. Note: the step 2 live state parser raises on an empty 200 body because of an older test.
+
+### Measurements
+NOT measured in this step. Last measured (A17b step 2, before hardening): median 1.82 ms, peak 623 KiB on the finished sample. The hardening decodes the body once more, so expect somewhat more. The existing test `test_size_time_and_memory_of_the_largest_game_detail_sample` (under 5 s, under 32 MiB) covers it and was not duplicated.
+
+### Mutations tested (written as tests)
+16 cuts; 19 missing fields; 2 duplicate cases; 207 garbage bodies; 4 bad bodies, 2 empty answers, 1 zero-events case (MADE UP); 6 sanity cases.
+
+### Checks
+Full check line: NOT run. Stand-in smoke check only: the new file 40 of 40 and the old events parser tests 58 of 58 passed, as did the consistency, sweep, all-samples and answer-check files. Expected on a real run: 5131 + 40 = 5171 passed, 88 skipped, plus the 39 known `HANDMADE_small.har` errors where that file is absent (not verified).
+
+SHA-256 of `tests/fixtures/scores365/` before:
+```
+59dc0d1d937b8f27060c7fa74949db92c0b64b3383c9abe249930407708cd8c5  _notes.md
+23aab7dc03151050bce6a7499014626f7157508ae06b74fdcfe1fec8f58eef89  fixtures_na_20261211-103835.json
+556a30c2812b8183de44913a799bdb6ea4a3917f03d6c270333fbaaa0336c517  fixtures_na_20261211-104139.json
+3d768d3970308254e00bed63d54b34f34ba51a6996c85fc349bd9f677bfb924b  lineups_live_20261129-164927.json
+3cfc3ec5f0eb1aebec3556d2237d1b2d0488fdc369a88d7690a75e688c4ecb65  live_list_na_20261129-092659.json
+aa71763bac78dceeb79dc5c503cce7de40ae674fe83cc2b00b235ccfd8532c87  match_detail_finished_20261211-103835-2.json
+0ac271619edc02579ccc8f054e9be894390610e2368baca90b08a774b80f1d4d  match_detail_finished_20261211-103835.json
+07f4ad0474d285c64802c23e858aeda842f3af89623c2756a00a6cc23c80dd0c  match_detail_finished_20261211-103836-2.json
+33bba5bd1793d9f2d9f8de1fb9f5aa5e7157c811d4ee181d62ccea3c947f36c5  match_detail_finished_20261211-103836.json
+e3d8da508be81f7ca655fbb4551b44a301a1e7758a124a4c0b5be6f5ba69b3e3  match_detail_finished_20261211-104008.json
+cbed3f2ef0e00742c22495c050b47056947eb9a3665c860ae4f5b7e06e7a2031  match_detail_finished_20261211-104132.json
+475b0148dd5e9948c3936597ba83cd458e132586ffc6ec0551fd23917f07f407  match_detail_live_20261129-164915-2.json
+93c9966bfe9b16135f47d9e1f2b0e88fd45cbac0a615841f6b3c3f4930f7661b  match_detail_live_20261129-164915.json
+b5a199720792d893c6db92c68f176d82e653e51aae9101635a2d788045ba46dc  match_detail_live_20261129-164952.json
+06f8947f729c784f921646379710cb5416276f088d7d5c4969d5d57e82b97b85  unlabeled_unlabeled_20261129-092715.json
+6d86a31180dec7f09e48fbbbebd626bb7d67ae77d0c82c067d2dc29011c2e8b3  unlabeled_unlabeled_20261129-092718.json
+```
+After (identical, compared with `diff`):
+```
+59dc0d1d937b8f27060c7fa74949db92c0b64b3383c9abe249930407708cd8c5  _notes.md
+23aab7dc03151050bce6a7499014626f7157508ae06b74fdcfe1fec8f58eef89  fixtures_na_20261211-103835.json
+556a30c2812b8183de44913a799bdb6ea4a3917f03d6c270333fbaaa0336c517  fixtures_na_20261211-104139.json
+3d768d3970308254e00bed63d54b34f34ba51a6996c85fc349bd9f677bfb924b  lineups_live_20261129-164927.json
+3cfc3ec5f0eb1aebec3556d2237d1b2d0488fdc369a88d7690a75e688c4ecb65  live_list_na_20261129-092659.json
+aa71763bac78dceeb79dc5c503cce7de40ae674fe83cc2b00b235ccfd8532c87  match_detail_finished_20261211-103835-2.json
+0ac271619edc02579ccc8f054e9be894390610e2368baca90b08a774b80f1d4d  match_detail_finished_20261211-103835.json
+07f4ad0474d285c64802c23e858aeda842f3af89623c2756a00a6cc23c80dd0c  match_detail_finished_20261211-103836-2.json
+33bba5bd1793d9f2d9f8de1fb9f5aa5e7157c811d4ee181d62ccea3c947f36c5  match_detail_finished_20261211-103836.json
+e3d8da508be81f7ca655fbb4551b44a301a1e7758a124a4c0b5be6f5ba69b3e3  match_detail_finished_20261211-104008.json
+cbed3f2ef0e00742c22495c050b47056947eb9a3665c860ae4f5b7e06e7a2031  match_detail_finished_20261211-104132.json
+475b0148dd5e9948c3936597ba83cd458e132586ffc6ec0551fd23917f07f407  match_detail_live_20261129-164915-2.json
+93c9966bfe9b16135f47d9e1f2b0e88fd45cbac0a615841f6b3c3f4930f7661b  match_detail_live_20261129-164915.json
+b5a199720792d893c6db92c68f176d82e653e51aae9101635a2d788045ba46dc  match_detail_live_20261129-164952.json
+06f8947f729c784f921646379710cb5416276f088d7d5c4969d5d57e82b97b85  unlabeled_unlabeled_20261129-092715.json
+6d86a31180dec7f09e48fbbbebd626bb7d67ae77d0c82c067d2dc29011c2e8b3  unlabeled_unlabeled_20261129-092718.json
+```
+
+### Not verified
+All checks above; the live site; an event id in any real answer; a game without events; the 512 MB host.
+
+### Decisions and assumptions
+Both bounds warn and keep. Empty body is an empty result. Rule 3 (lost kind) is an addition in the spirit of the lost-id rule of steps 1 and 2.
+
+### Open problems
+A malformed `extraPlayers` (wrong type) on a goal reads as "no assist" (A17b reader behavior).
+
 ## Owner steps for next build
 One step, in cmd: extract `build_34.zip` over the project folder, then run the full check and push:
 ```
-uv sync --locked && uv run ruff check . && uv run ruff format --check . && uv run mypy . && uv run pytest && uv run python -m fanfeed.tools.samples check && git add -A && git commit -m "A17c step 2, 365Scores live state hardening" && git push
+uv sync --locked && uv run ruff check . && uv run ruff format --check . && uv run mypy . && uv run pytest && uv run python -m fanfeed.tools.samples check && git add -A && git commit -m "A17c step 3, 365Scores events hardening" && git push
 ```
+If only the format check fails, run `uv run ruff format .` and then the same line again. If anything else fails, send the output back.

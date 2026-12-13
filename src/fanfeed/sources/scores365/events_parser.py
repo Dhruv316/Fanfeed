@@ -50,11 +50,24 @@ WHAT RAISES (`SourceFormatError`; the text names the entry's position and never 
 Per entry the order is: kind, (skip), not-in-play, minute, team, players, record. The first
 failing entry stops the parse: never a partial result.
 
-NOT HERE (A17c): empty answer and content-type checks, duplicates, truncation, implausible minute
-and goal count warnings, the contract kit run. NOT HERE (A17b step 4): the consistency checks
-between events and lineups.
+HARDENING (A17c step 3, docs/BUILD_LOG.md). The A17b mapping above is unchanged.
+1. ANSWER. `answer_checks.open_answer` runs first, with `Capability.MATCH_DETAIL`: HTTP 204 and
+   an empty or whitespace body give a valid empty result (A06b table, as the Flashscore events
+   parser); a wrong content type, a body that is not one JSON object (every cut document), an
+   update answer or no `game` object raise. No plausibility guard is needed for truncation.
+2. ZERO EVENTS. `"events": []` is a valid empty result. A missing `events` key still raises.
+3. LOST KIND. An event object with `competitorId`, `playerId` or `gameTime` but no whole-number
+   `eventType.id` raises (step `fields`). It is never dropped as a "not an event" item.
+4. SAME PLAYER on and off: raises (step `record`, the record model's rule).
+5. MINUTE above MAX_PLAUSIBLE_MINUTE (130, as for Flashscore and live state): kept, one warning.
+   Samples: event minutes up to 90, added time kept apart, no extra time.
+6. GOALS of one side above MAX_GOALS_PER_SIDE (25; samples: at most 6): kept, one warning.
+7. DUPLICATES. The source gives no event id (see `source_event_id` above), and events without an
+   id are never merged, so identical entries all stay. `order` is not used as an id.
 """
 
+from collections import Counter
+from collections.abc import Mapping
 from typing import Final, Literal
 
 from pydantic import ValidationError
@@ -62,8 +75,19 @@ from pydantic import ValidationError
 from fanfeed.domain.enums import CardColour, EventType, Source
 from fanfeed.domain.errors import SourceFormatError
 from fanfeed.sources.fetch.models import RawResponse
-from fanfeed.sources.parsing import ParseResult, build_result
+from fanfeed.sources.parsing import (
+    Capability,
+    ParseResult,
+    build_result,
+    empty_result,
+)
 from fanfeed.sources.records import CardRecord, EventRecord, GoalRecord, SubstitutionRecord
+from fanfeed.sources.scores365.answer_checks import open_answer
+from fanfeed.sources.scores365.answer_format import (
+    list_of,
+    mapping_of,
+    whole_number_of,
+)
 from fanfeed.sources.scores365.event_kinds import (
     SEEN_BUT_UNMAPPED_EVENT_KINDS,
     EventKindRow,
@@ -72,12 +96,20 @@ from fanfeed.sources.scores365.event_kinds import (
 from fanfeed.sources.scores365.event_minute import read_event_minute
 from fanfeed.sources.scores365.event_side import resolve_team_name
 from fanfeed.sources.scores365.game_detail_reader import (
+    EVENTS_KEY,
+    GAME_KEY,
     RawGameDetail,
     RawGameEvent,
     read_game_detail,
 )
 
 EventStep = Literal["fields", "flags", "record"]
+
+# Bounds of rules 5 and 6, the same values as the Flashscore events checks.
+MAX_PLAUSIBLE_MINUTE: Final = 130
+MAX_GOALS_PER_SIDE: Final = 25
+# An item with one of these keys is an event that lost its kind, not a marker.
+_EVENT_LOOKING_KEYS: Final = ("competitorId", "playerId", "gameTime")
 
 
 class Scores365EventError(SourceFormatError, ValueError):
@@ -230,6 +262,30 @@ def _record(
     return record, notes
 
 
+def _check_lost_kinds(top: Mapping[str, object]) -> None:
+    """Rule 3: an event that lost its kind is never dropped silently."""
+    game = mapping_of(top.get(GAME_KEY)) or {}
+    position = 0  # the number of event entries before the item, as the reader counts them
+    for item in list_of(game.get(EVENTS_KEY)) or []:
+        values = mapping_of(item)
+        if values is None:
+            continue
+        kind = mapping_of(values.get("eventType"))
+        if kind is not None and whole_number_of(kind, "id") is not None:
+            position += 1
+        elif any(key in values for key in _EVENT_LOOKING_KEYS):
+            raise _error(position, "fields", "the event has no kind")
+
+
+def _goal_count_warnings(goals: Counter[str]) -> list[str]:
+    """Rule 6. `goals` counts the goal records per side ("home" or "away")."""
+    return [
+        f"implausible goal count for the {side} side: above {MAX_GOALS_PER_SIDE}, kept"
+        for side in ("home", "away")
+        if goals[side] > MAX_GOALS_PER_SIDE
+    ]
+
+
 def parse_scores365_match_events(
     raw: RawResponse,
     *,
@@ -241,9 +297,15 @@ def parse_scores365_match_events(
     The team names are optional: the payload names are used, and names given here must be exactly
     equal to them. Entries that are not records are skipped and counted, with one warning line
     each. Raises `SourceFormatError` (or a subclass: see the module text) and never returns a
-    partial result.
+    partial result. HTTP 204 and an empty body give an empty result.
     """
+    top = open_answer(raw, Capability.MATCH_DETAIL, "game")
+    if top is None:
+        return empty_result(raw)
     detail = read_game_detail(raw)
+    _check_lost_kinds(top)
+    home_id = None if detail.game.home is None else detail.game.home.id
+    goals: Counter[str] = Counter()
     records: list[EventRecord] = []
     warnings: list[str] = []
     skipped = detail.skipped_markers
@@ -274,4 +336,12 @@ def parse_scores365_match_events(
         record, notes = _record(raw, detail, event, row, (home_team_name, away_team_name))
         records.append(record)
         warnings.extend(notes)
+        if record.minute > MAX_PLAUSIBLE_MINUTE:
+            warnings.append(
+                f"implausible minute at position {event.position}: "
+                f"above {MAX_PLAUSIBLE_MINUTE}, kept"
+            )
+        if row.event_type is EventType.GOAL:
+            goals["home" if event.competitor_id == home_id else "away"] += 1
+    warnings.extend(_goal_count_warnings(goals))
     return build_result(raw, records, skipped=skipped, warnings=warnings)
