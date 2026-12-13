@@ -6060,9 +6060,71 @@ The live site and every request detail; what it sends for errors, challenges, un
 4. One 365Scores request per game feeds events and lineups. Should the adapters share one fetch, or make two requests?
 5. Which games and how often feed the fallback (A19): only games that Flashscore failed on, or all live games?
 
-## Owner steps for next build
-One step, in cmd: extract `build_34.zip` over the project folder, run the full check, then push:
+## A17d step 1: fixtures and live state adapters (build 35)
+
+**Environment.** Code and ruff could be run in the locked environment (`uv sync --locked`, Python 3.13.14, ruff 0.17.6). Packages could be downloaded; no live site was requested.
+
+### What changed
+- New `src/fanfeed/sources/scores365/adapter_shared.py`, `fixtures_adapter.py`, `live_state_adapter.py`.
+- New tests: `test_scores365_adapter_shared.py`, `test_scores365_fixtures_adapter.py`, `test_scores365_live_state_adapter.py`, and the shared made-up fetchers and helpers in `tests/fakes/scores365_adapter.py` (54 tests).
+- Edited: this file. No earlier code, test, configuration, dependency, ruff setting or sample changed.
+
+### Shared pieces (step 2 reuses them)
+- `check_game_id(game_id)`: a whole number or ASCII digit text, returned as text; anything else raises `InvalidGameIdError` before a request. The digit rule is the one of `build_game_url`. No length rule (not proven).
+- `fetch_scores365(fetcher, url, config, parse)`: one `FetchRequest` (source 365Scores, configured headers passed through the A06 cleaning, `expect="json"`), then `fetch_and_parse`.
+
+### The requests
+| Adapter | URL | Where it came from in `_notes.md` |
+|---|---|---|
+| Fixtures | `/web/games/allscores/?...&sports=1&startDate={day}&endDate={day}&showOdds=true&onlyMajorGames=true&withTop=true` | entry `fixtures_na_20261211-103835.json` (identical for 07/12/2026) |
+| Live state | `/web/game/?...&gameId={id}` (no `lastUpdateId`) | entries `match_detail_finished_20261211-103835.json` and `match_detail_live_20261129-164915.json` (identical) |
+
+Host `https://webws.365scores.com`; the common query and the six headers are those of "A17 step 2: request configuration". No parameter is dropped. No cookie or authorization header.
+
+### Sample that serves each end-to-end test
+| Test | Sample | Result |
+|---|---|---|
+| Fixtures, both leagues | `fixtures_na_20261211-103835.json` | LaLiga 1 record, Premier League 0 (a valid empty result) |
+| Fixtures, both leagues | `live_list_na_20261129-092659.json` (a day list, captured with `langId=9`) | Premier League 6, LaLiga 4 |
+| Live state, finished | `match_detail_finished_20261211-103835.json` | finished, 5-6 (agrees with the external hint; hint only) |
+| Live state, live | `match_detail_live_20261129-164915.json` | live, minute 19, 0-0 |
+
+### Decisions and assumptions
+1. **The prompt asked for a "competition games request" in the A17 configuration. There is none** (A17 step 2: no sample shows one). Nothing was invented: the fixtures adapter uses the DAY LIST, the only fixtures request configured, as A17c said A17d must. The owner should confirm this.
+2. So `fetch_fixtures(league_key, day)` needs a day (`date` or `YYYY-MM-DD`; a `datetime` is refused), because an adapter has no clock.
+3. Only the league asked for is returned: the parser is given a configuration holding that league only, so the other configured league is counted in `skipped` like any other competition. The parser is unchanged. A lost-id game of the OTHER league is therefore not an error in that call.
+4. Method names and arguments follow the A07c pattern: `fetch_fixtures(...)` and `fetch_live_state(game_id)` take defaults so they fit the A06b protocols, and raise a clear error without them.
+5. The protocol text describes live state as the list of live or changed matches. This adapter reads ONE game per call, as the prompt asked. A19 and the scheduler must call it per game.
+6. The parsers are named `parse_scores365_fixtures` and `parse_scores365_live_state` (the prompt's `parse_fixtures`, `parse_live_state`).
+7. A possible later optimization, not built: one game data response could serve live state, events and lineups, so the scheduler could share one fetch.
+
+### Real output of checks
 ```
-uv sync --locked && uv run ruff check . && uv run ruff format --check . && uv run mypy . && uv run pytest && uv run python -m fanfeed.tools.samples check && git add -A && git commit -m "A17c step 4, 365Scores lineups hardening" && git push
+uv sync --locked               ok
+uv run ruff format .           358 files left unchanged
+uv run ruff check .            All checks passed!
+uv run ruff format --check .   358 files already formatted
+uv run mypy .                  Success: no issues found in 340 source files
+uv run pytest                  5284 passed, 88 skipped, 39 errors
+samples check                  exit 0, no rule violations
+/health (local start)          200, database not_configured
+```
+The 39 errors are the known missing `HANDMADE_small.har` (left out of the zip). Build 34 before the change gave 5230 passed, 88 skipped, 39 errors. `samples check` was run by itself, because the errors stop an `&&` chain here. All 16 files in `tests/fixtures/scores365/` have the same SHA-256 before and after.
+
+### What was NOT verified
+- That either URL or the headers work on the live site, and the real curl client with these adapters.
+- Windows; the 39 HAR tests; the skipped tests; time and memory on the Render host.
+- That `onlyMajorGames=true` never hides a league game.
+
+### Open problems
+- No season check: the A17 season and stage numbers are still not compared with any answer.
+- The adapter does not compare the game id in the answer with the id asked for.
+- A game of a competition that is not configured gives an empty live state result, not an error.
+- Fixtures cover one day per call; two leagues on one day cost two identical requests.
+
+## Owner steps for next build
+One step, in cmd: extract `build_35.zip` over the project folder, run the full check, then push:
+```
+uv sync --locked && uv run ruff check . && uv run ruff format --check . && uv run mypy . && uv run pytest && uv run python -m fanfeed.tools.samples check && git add -A && git commit -m "A17d step 1, 365Scores fixtures and live state adapters" && git push
 ```
 If only the format check fails, run `uv run ruff format .` and then the same line again. If anything else fails, send the output back.
