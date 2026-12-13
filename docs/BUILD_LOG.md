@@ -5861,9 +5861,208 @@ Both bounds warn and keep. Empty body is an empty result. Rule 3 (lost kind) is 
 ### Open problems
 A malformed `extraPlayers` (wrong type) on a goal reads as "no assist" (A17b reader behavior).
 
-## Owner steps for next build
-One step, in cmd: extract `build_34.zip` over the project folder, then run the full check and push:
+## A17c step 4: lineups parser hardening and roadmap
+
+**Environment.** I could run code and ruff 0.17.6 (Python 3.13). `uv sync --locked` worked (package registry reachable). No live 365Scores request was made: only the real samples were read. This is the first build since step 2 that ran the whole check line, so it also verified the step 3 work, which step 3 could not run (see "Step 3 follow-up").
+
+### What changed
+- `src/fanfeed/sources/scores365/lineups_parser.py`: the hardening below. The A17b mapping (roles, marker, position vocabulary, empty lineup) is unchanged. It uses `open_answer` and `duplicate_warning` from step 1; the shared pieces are unchanged.
+- New: `tests/unit/test_scores365_lineups_hardening.py` (59 tests).
+- `docs/07_ROADMAP_AND_BUILD_PLAN.md`: edits below. This file.
+- Not changed: the readers (`lineup_reader.py`, `game_detail_reader.py`), the shared pieces, `tests/contract_kit/`, records, any earlier test, any sample, `pyproject.toml`, dependencies, CLAUDE.md.
+
+### Lineups parser rules (also in the parser docstring)
+Evidence for the samples: the finished game 4750769 and the live game 4741992 are the only two samples with lineups (`game.<side>Competitor.lineups.members`, A17b step 3). `lineups_live_20261129-164927.json` is season availability data, not a lineup, and is not read.
+1. `open_answer` first (`Capability.LINEUPS`). HTTP 204 and an empty or whitespace body: valid empty result. A content type that is not JSON, a body that is not one JSON object (every cut), an update answer, no `game` object: `SourceFormatError`.
+2. Empty or unpublished lineup: no `lineups` object, `{}`, no `members` or `"members": []` gives a valid empty result (A06b and A17b). No sample shows it: the tests are MADE UP. One published and one unpublished side gives the published players only.
+3. Lost marker or id (new): a lineup item that is not an object (step `fields`), has no whole-number `status` (step `marker`), or has a status other than 4 but no whole-number `id` (step `fields`) raises `Scores365LineupError`, named by its position (the reader's entry index), never by a value. Before this step the reader counted such an item as a coach. This closes open problem 1 of A17b step 3 without changing the reader: it is a local check in the parser, like the lost-id checks of steps 1 to 3. A coach (status 4) is still only counted, with or without an `id`.
+4. No player name: raises (step `fields`, A17b, unchanged). A side that is not home or away, or does not match the team id: raises (step `side`, A17b). A competitor block without an `id` raises `Scores365SideError` (A17b).
+5. Duplicates (new): the same lineup member `id` twice for the SAME side: the first is kept, the later copy is dropped, one warning (`duplicate home player id '<id>': kept the entry at position N, dropped the entry at position M`). The same id on the other side is another entry. The later copy is checked in full before it is dropped. Dropped duplicates are not added to `skipped`, as in the live state parser. There is no "same name and shirt number" fallback: a lineup item without an `id` is never a player (rule 3), and two players with the same name and shirt number but different ids are NOT merged (tested, MADE UP).
+6. More than 11 starters for one side (`MAX_STARTERS_PER_TEAM`): kept, one warning, not an error. Evidence: exactly 11 in all four lineups (A17b step 3).
+7. More than 25 on the bench for one side (`MAX_BENCH_PER_TEAM`): kept, one warning. Evidence: 12 and 12 (finished), 9 and 9 (live). 25 is generous (about twice the largest observed bench); no source states a limit. The warning text holds the side and the bound, never a name.
+8. An unrecognised status: skipped and counted, one warning (A17b, unchanged). "Missing" (3) and the coach (4): unchanged.
+The first failing entry stops the parse: never a partial result. The order inside the parser: answer check, reader, lost-marker check, then per entry side, status, text, team, record, duplicate; the size warnings come last.
+
+### Truncation finding
+| Sample kind | Cuts | Result |
+|---|---|---|
+| Finished game data (134,727 B) and live game data (87,945 B), the two lineup samples | 2 x 8 = 16 (1 byte, 10, 25, 50, 75, 90, 99%, length - 1) | all raise the changed-format error, `__context__` is None |
+Each sample is one JSON object that ends with its closing brace, so no proper prefix is valid JSON. No plausibility guard was added. NOT detectable: a complete, well-formed answer with fewer players (the answer holds no player count). A lineup whose `members` key is removed is the same as an unpublished lineup (rule 2) and cannot be told apart.
+
+### Mutations tested (written as tests)
+- 16 cuts.
+- 26 raising missing-field cases: `status` and `id` removed from 5 players (starters and bench, both samples; 10), the name key removed and the member object removed for the same 5 players (10), 2 lineup items replaced by a non-object, 4 competitor blocks without an `id`. Each checks the position and that no name is in the message. Controls that must NOT raise: 2 coaches without an id, 1 missing shirt number (the record allows it).
+- 5 duplicate cases (2 repeated real players, the same id on the other side, two players with the same name and number, two players without an id).
+- 208 garbage bodies (200 seeded random, `null`, `[]`, non-UTF-8 twice, two 100,000-deep nestings, empty objects).
+- 4 bad made-up bodies, 3 empty answers, 4 unpublished or empty lineup shapes plus 1 half-published case, 4 sanity cases (12 starters, bench at 25 and at 26, an unknown status).
+- Four deliberate code breakages (made, then restored byte for byte): lost-marker check off (13 tests failed), duplicate drop off (2), `open_answer` off (7), bench bound 99 (1).
+
+### Contract kit
+`parse_scores365_lineups` on both lineup samples: 5 rules x 2 samples = 10 checks, all pass. One documented exception, as for events: rule 3's "empty body" sub-case expects an error, but A06b makes it a valid empty result for lineups. The test replaces only that sub-case; `tests/contract_kit/` is unchanged. No other check is not applicable.
+
+### Measurements (this host, Linux, Python 3.13; `parse_scores365_lineups` on the finished sample, the largest it reads)
+Standalone run, 20 runs: min 3.96, median 5.56, max 7.40 ms; `tracemalloc` peak 1,163 KiB, 23 KiB held. Inside the test run: median 4.46 ms, peak 1,190,819 B. The body is decoded three times (`open_answer`, the reader, the game detail reader). Before the hardening (A17b step 3): median 3.67 ms, peak 672 KiB. The test asserts only 5 s per run and 64 MiB, far below the 512 MB host and not flaky. The real host was not measured.
+
+### Real output of checks
 ```
-uv sync --locked && uv run ruff check . && uv run ruff format --check . && uv run mypy . && uv run pytest && uv run python -m fanfeed.tools.samples check && git add -A && git commit -m "A17c step 3, 365Scores events hardening" && git push
+uv sync --locked                 Resolved 39 packages / Checked 37 packages -> OK
+uv run ruff check .              All checks passed!
+uv run ruff format --check .     351 files already formatted
+uv run mypy .                    Success: no issues found in 333 source files
+uv run pytest                    5230 passed, 88 skipped, 39 errors in 71.53s
+uv run python -m fanfeed.tools.samples check   No rule violations. (exit 0)
+GET /health on PORT=18080        200 {"status":"ok", ... "database":{"status":"not_configured"}}
+```
+- `ruff format .` was run after every code change. No ruff setting was changed.
+- The 39 errors are the KNOWN `FileNotFoundError` for `tests/fixtures/tool_tests/HANDMADE_small.har` (all 39 `E` lines name it; none other), left out of the zip by the zip rule. Not new failures. Because of them pytest exits 1 here, so the parts were run one by one.
+- The 88 skips are `tests/integration` (database and opt-in smoke tests).
+- 5230 passed = 5171 expected after step 3 + 59 new. No test was weakened or deleted.
+
+SHA-256 of `tests/fixtures/scores365/` before (computed first, and again after, identical by `diff`):
+```
+59dc0d1d937b8f27060c7fa74949db92c0b64b3383c9abe249930407708cd8c5  _notes.md
+23aab7dc03151050bce6a7499014626f7157508ae06b74fdcfe1fec8f58eef89  fixtures_na_20261211-103835.json
+556a30c2812b8183de44913a799bdb6ea4a3917f03d6c270333fbaaa0336c517  fixtures_na_20261211-104139.json
+3d768d3970308254e00bed63d54b34f34ba51a6996c85fc349bd9f677bfb924b  lineups_live_20261129-164927.json
+3cfc3ec5f0eb1aebec3556d2237d1b2d0488fdc369a88d7690a75e688c4ecb65  live_list_na_20261129-092659.json
+aa71763bac78dceeb79dc5c503cce7de40ae674fe83cc2b00b235ccfd8532c87  match_detail_finished_20261211-103835-2.json
+0ac271619edc02579ccc8f054e9be894390610e2368baca90b08a774b80f1d4d  match_detail_finished_20261211-103835.json
+07f4ad0474d285c64802c23e858aeda842f3af89623c2756a00a6cc23c80dd0c  match_detail_finished_20261211-103836-2.json
+33bba5bd1793d9f2d9f8de1fb9f5aa5e7157c811d4ee181d62ccea3c947f36c5  match_detail_finished_20261211-103836.json
+e3d8da508be81f7ca655fbb4551b44a301a1e7758a124a4c0b5be6f5ba69b3e3  match_detail_finished_20261211-104008.json
+cbed3f2ef0e00742c22495c050b47056947eb9a3665c860ae4f5b7e06e7a2031  match_detail_finished_20261211-104132.json
+475b0148dd5e9948c3936597ba83cd458e132586ffc6ec0551fd23917f07f407  match_detail_live_20261129-164915-2.json
+93c9966bfe9b16135f47d9e1f2b0e88fd45cbac0a615841f6b3c3f4930f7661b  match_detail_live_20261129-164915.json
+b5a199720792d893c6db92c68f176d82e653e51aae9101635a2d788045ba46dc  match_detail_live_20261129-164952.json
+06f8947f729c784f921646379710cb5416276f088d7d5c4969d5d57e82b97b85  unlabeled_unlabeled_20261129-092715.json
+6d86a31180dec7f09e48fbbbebd626bb7d67ae77d0c82c067d2dc29011c2e8b3  unlabeled_unlabeled_20261129-092718.json
+```
+After:
+```
+59dc0d1d937b8f27060c7fa74949db92c0b64b3383c9abe249930407708cd8c5  _notes.md
+23aab7dc03151050bce6a7499014626f7157508ae06b74fdcfe1fec8f58eef89  fixtures_na_20261211-103835.json
+556a30c2812b8183de44913a799bdb6ea4a3917f03d6c270333fbaaa0336c517  fixtures_na_20261211-104139.json
+3d768d3970308254e00bed63d54b34f34ba51a6996c85fc349bd9f677bfb924b  lineups_live_20261129-164927.json
+3cfc3ec5f0eb1aebec3556d2237d1b2d0488fdc369a88d7690a75e688c4ecb65  live_list_na_20261129-092659.json
+aa71763bac78dceeb79dc5c503cce7de40ae674fe83cc2b00b235ccfd8532c87  match_detail_finished_20261211-103835-2.json
+0ac271619edc02579ccc8f054e9be894390610e2368baca90b08a774b80f1d4d  match_detail_finished_20261211-103835.json
+07f4ad0474d285c64802c23e858aeda842f3af89623c2756a00a6cc23c80dd0c  match_detail_finished_20261211-103836-2.json
+33bba5bd1793d9f2d9f8de1fb9f5aa5e7157c811d4ee181d62ccea3c947f36c5  match_detail_finished_20261211-103836.json
+e3d8da508be81f7ca655fbb4551b44a301a1e7758a124a4c0b5be6f5ba69b3e3  match_detail_finished_20261211-104008.json
+cbed3f2ef0e00742c22495c050b47056947eb9a3665c860ae4f5b7e06e7a2031  match_detail_finished_20261211-104132.json
+475b0148dd5e9948c3936597ba83cd458e132586ffc6ec0551fd23917f07f407  match_detail_live_20261129-164915-2.json
+93c9966bfe9b16135f47d9e1f2b0e88fd45cbac0a615841f6b3c3f4930f7661b  match_detail_live_20261129-164915.json
+b5a199720792d893c6db92c68f176d82e653e51aae9101635a2d788045ba46dc  match_detail_live_20261129-164952.json
+06f8947f729c784f921646379710cb5416276f088d7d5c4969d5d57e82b97b85  unlabeled_unlabeled_20261129-092715.json
+6d86a31180dec7f09e48fbbbebd626bb7d67ae77d0c82c067d2dc29011c2e8b3  unlabeled_unlabeled_20261129-092718.json
+```
+
+### Step 3 follow-up
+Step 3 could not run any check. This build ran them: the 40 events hardening tests pass, the whole suite passes, mypy and ruff are clean, the events contract kit passes (10 checks). The events measurement that step 3 did not make is below (A17c summary).
+
+### Docs edits (docs/07 and this file only)
+1. docs/07 intro line and the Part A heading: A17d added to the list of inserted steps.
+2. docs/07 row A17c rewritten to "365Scores adapter part 4: hardening of the four parsers and the contract kit", needs A17b, done when error, truncation and sanity tests and the contract kit pass for all four parsers.
+3. docs/07 new row A17d: "365Scores adapter part 5: adapters for fixtures, live state, events and lineups, registry entry, smoke test", needs A17c, done when adapter tests pass and the smoke test returns data.
+4. docs/07 row A18 now needs A17d (was A17c).
+5. docs/07 "Sample needs" row: A17d added to its list of steps (consistency only, no text about samples changed).
+6. This section, "A17c summary" and the new owner steps.
+
+### What was NOT verified
+Anything on the live site; what the site sends for an unpublished, probable or abandoned lineup, an error, a challenge or an update; that member `id` is stable between polls; the real host's time and memory; the 39 HAR tests here; the database tests.
+
+### Decisions and assumptions
+- A lineup item with no `status` raises, even if it was a coach. Assumption: a coach always has status 4 (true in all samples).
+- A lineup item with a status other than 4 and no `id` raises instead of being counted as a coach.
+- Bench bound 25, starter bound 11: flagged only.
+- Duplicates are dropped but not counted in `skipped` (as the live state parser).
+- A lineups object without a `members` list is an empty lineup (cannot be told from unpublished).
+
+### Open problems
+1. `read_game_detail` still raises for a game with no `events` list (A17b). If the site leaves `events` out for a game not started, an unpublished lineup of such a game would raise instead of being an empty result. UNVERIFIED either way: no sample.
+2. Each parse decodes the body three times (about 5 ms and 1.2 MB peak on the largest sample). Fine for the host; a shared decode could be done in A17d if needed.
+
+## A17c summary
+
+### What A17c built (steps 1 to 4)
+1. Step 1: the shared pieces (`answer_checks.py`: `open_answer`, `check_content_type`, `duplicate_warning`) and the fixtures parser hardening.
+2. Step 2: the live state parser hardening.
+3. Step 3: the events parser hardening.
+4. Step 4: the lineups parser hardening, the roadmap edits and this summary.
+No adapter, no request code, no registry entry (A17d). A17b mappings unchanged in all four parsers.
+
+### Shared pieces and where they live
+`src/fanfeed/sources/scores365/answer_checks.py`: `open_answer(raw, capability, required)` (204 and empty body per A06b, content type, one JSON object, update answer, `games` list or `game` object), `duplicate_warning(first_seen, kind, item_id, position)`. `games_reader.games_of` (step 1) decodes once. Warnings use `ParseResult.warnings` (A07b). Lost-item checks are local to each parser (fixtures, live state, events, lineups) because they raise that parser's own error type.
+
+### Rules per parser, one line each
+- Fixtures: `open_answer`; empty 200 body and 204 per fixtures rules; lost game id, missing field, duplicate game id (first kept), kickoff over 365 days away and not-started oddities flagged; finished game without a score is an error.
+- Live state: `open_answer`; a game of ours without id or a required field raises with position; minute over 130, score over 25 and not-started oddities flagged; duplicate game id: first kept; live without a readable minute raises.
+- Events: `open_answer`; `"events": []` is empty; an event that lost its kind raises; minute over 130 and over 25 goals per side flagged; same player on and off raises; no event ids exist, so no merging (repeats stay).
+- Lineups: `open_answer`; unpublished or empty lineup is empty; a lost marker, id or name raises with position; same player id twice on one side: first kept, warning; over 11 starters or 25 bench flagged; unknown status skipped and counted.
+
+### Truncation finding per sample kind and parser
+Every `webws` sample is one JSON object ending with `}`, so every proper prefix is invalid JSON and `open_answer` raises. No plausibility guard in any parser.
+| Parser | Samples | Cuts |
+|---|---|---|
+| Fixtures | 2 day lists | 16 (plus a one-off `json.loads` check of 8 cuts for each other JSON sample) |
+| Live state | 2 game data, 2 day lists, 2 finished stats, 1 live stats, suggestions, bets teaser | 72 |
+| Events | finished and live game data | 16 |
+| Lineups | finished and live game data | 16 |
+Not detectable by any parser: a complete answer that simply lists fewer games, events or players.
+
+### Delta finding
+No real sample is an update (delta) answer: every sample with `requestedUpdateId` holds -1. A `requestedUpdateId` other than -1 raises in all four parsers, tested on MADE UP bodies only. What the site really sends for an update is UNVERIFIED.
+
+### Bounds chosen, with evidence
+| Bound | Value | Parsers | Evidence |
+|---|---|---|---|
+| Minute | 130, flagged | live state, events | live minutes up to 71, finished after penalties 128, event minutes up to 90; no extra time seen; same as Flashscore |
+| Score per side | 25, flagged | live state | samples up to 6; as Flashscore |
+| Goals per side | 25, flagged | events | at most 6 in samples |
+| Kickoff distance | 365 days, flagged | fixtures | A07b |
+| Starters per team | 11, flagged | lineups | exactly 11 in all four lineups |
+| Bench per team | 25, flagged | lineups | 12 and 12 (finished), 9 and 9 (live) |
+Flagged means kept with one warning, never an error.
+
+### Cuts and mutations per parser
+| Parser | Cuts | Other mutations (tests) |
+|---|---|---|
+| Fixtures | 16 | 26 missing-field removals plus 2 lost-id cases, 4 duplicates, 215 garbage bodies, 13 made-up bad bodies, 12 kickoff and not-started cases |
+| Live state | 72 | 18 missing fields, 1 duplicate, 207 garbage, 6 made-up bad or empty answers, 1 zero-games case, 9 sanity cases |
+| Events | 16 | 19 missing fields, 2 duplicate cases, 207 garbage, 4 bad bodies, 2 empty answers, 1 zero-events case, 6 sanity cases |
+| Lineups | 16 | 26 raising missing-field cases (3 controls), 5 duplicates, 208 garbage, 4 bad bodies, 3 empty answers, 5 empty or unpublished shapes, 4 sanity cases |
+
+### Contract kit result per parser
+| Parser | Checks run | Not applicable |
+|---|---|---|
+| Fixtures | 10 (5 rules x 2 day lists) | none |
+| Live state | 45 (5 rules x 9 samples) | none (empty 200 body raises, per an A17a test) |
+| Events | 10 (5 rules x 2) | none; rule 3's empty-body sub-case is replaced by "valid empty result" (A06b) |
+| Lineups | 10 (5 rules x 2) | none; same documented replacement |
+All pass. `tests/contract_kit/` is unchanged.
+
+### Measured time and peak memory of the largest sample per parser
+| Parser | Largest sample | Median | Peak (`tracemalloc`) |
+|---|---|---|---|
+| Fixtures | `live_list_na_20261129-092659.json`, 215,977 B | 2.6 ms | 0.92 MB |
+| Live state | same | 4.3 ms | 0.92 MB |
+| Events | finished game data, 134,727 B | 4.24 ms (standalone run in step 4; step 3 had not measured) | 1,129 KiB |
+| Lineups | same | 5.56 ms (standalone run; 4.46 ms inside the tests) | 1,163 KiB |
+Test limits are generous (5 s, 32 to 64 MiB). The 512 MB host was not measured.
+
+### Everything still UNVERIFIED
+The live site and every request detail; what it sends for errors, challenges, unknown games, updates, days without games, games not started (no `events`, `lineups`), unpublished or probable lineups and extra time; event ids and whether `order` is stable between polls; member id stability; whether any real answer has a duplicate; the real host's time and memory; the database tests and the 39 HAR tests in this environment.
+
+### Open questions for A17d
+1. The fixtures parser also accepts other answers that hold a `games` list (statistics, suggestions, bets teaser): A17d must request only the day list URL, or add a layout check. Confirm that A17d may add one.
+2. A game with no `events` list makes the events and lineups parsers raise. Should A17d treat a game not started specially (for example by checking `statusGroup`), or wait for a real sample?
+3. Each of the three game data parsers decodes the body separately. Should A17d share one decode through a small wrapper, or leave it (about 5 ms each)?
+4. One 365Scores request per game feeds events and lineups. Should the adapters share one fetch, or make two requests?
+5. Which games and how often feed the fallback (A19): only games that Flashscore failed on, or all live games?
+
+## Owner steps for next build
+One step, in cmd: extract `build_34.zip` over the project folder, run the full check, then push:
+```
+uv sync --locked && uv run ruff check . && uv run ruff format --check . && uv run mypy . && uv run pytest && uv run python -m fanfeed.tools.samples check && git add -A && git commit -m "A17c step 4, 365Scores lineups hardening" && git push
 ```
 If only the format check fails, run `uv run ruff format .` and then the same line again. If anything else fails, send the output back.

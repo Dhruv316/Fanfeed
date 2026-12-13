@@ -5,7 +5,7 @@ The project has two parts, built one after the other:
 - **Part A: data source and pipeline.** Setup, first deployment, database, scrapers, matching, validation, scheduling, fallback.
 - **Part B: API infrastructure.** REST API, access rules, Realtime, load testing, app contract, hand-off.
 
-Part A is A01 to A20 plus the inserted steps A02a, A05a, A06a, A06b, A07a to A07c, A08a, A08b, A09a, A13a, A13b, A13c, A14a, A14b, A15a, A15b, A17a, A17b and A17c. Part B is B01 to B20 plus B06a. The count is a plan, not a cap. Inserted steps use letter suffixes and existing IDs never change.
+Part A is A01 to A20 plus the inserted steps A02a, A05a, A06a, A06b, A07a to A07c, A08a, A08b, A09a, A13a, A13b, A13c, A14a, A14b, A15a, A15b, A17a, A17b, A17c and A17d. Part B is B01 to B20 plus B06a. The count is a plan, not a cap. Inserted steps use letter suffixes and existing IDs never change.
 
 Why two parts and not "all parts growing together": the builder does one kind of work at a time, which keeps quality high. The owner decided this and it replaced the earlier vertical-slice idea.
 
@@ -18,7 +18,7 @@ Rules for the planned prompts:
 
 P0 is the owner saving real samples (06_SAMPLE_COLLECTION_GUIDE.md). It runs in parallel with A01 to A06. The helper tool built in A05 makes P0 small for the owner.
 
-## Part A: Data source and pipeline (A01 to A20 plus A02a, A05a, A06a, A06b, A07a, A07b, A07c, A08a, A08b, A09a, A13a, A13b, A13c, A14a, A14b, A15a, A15b, A17a, A17b, A17c)
+## Part A: Data source and pipeline (A01 to A20 plus A02a, A05a, A06a, A06b, A07a, A07b, A07c, A08a, A08b, A09a, A13a, A13b, A13c, A14a, A14b, A15a, A15b, A17a, A17b, A17c, A17d)
 | ID | Step | Needs | Done when |
 |---|---|---|---|
 | A01 | Project skeleton and tooling: pyproject, lockfile, ruff, mypy, pytest, folder structure, settings loader, logging | none | Install, lint, typecheck and tests pass, with real output |
@@ -57,8 +57,9 @@ P0 is the owner saving real samples (06_SAMPLE_COLLECTION_GUIDE.md). It runs in 
 | A17 | 365Scores adapter part 1: sample study, request configuration, raw readers | A06, A06b, P0 (365Scores samples) | Offline tests pass on real samples |
 | A17a | 365Scores adapter part 2: fixtures and live state records (status mapping, UTC kickoff, scores, minute) | A17 | Offline tests pass on the real samples with hand-checked records |
 | A17b | 365Scores adapter part 3: events and lineups records (goal, card, substitution, assists empty if absent; lineups starter and bench) | A17a | Offline tests pass with hand-checked records and goal counts matching the score |
-| A17c | 365Scores adapter part 4: hardening, contract kit, adapters, registry, smoke test | A17b | Error and truncation tests and the contract kit pass and the smoke test returns data |
-| A18 | Cross-source match linking, `source_mappings`, 365Scores normalized into the same format | A08b, A17c | Real samples link the same match across sources. Unknowns flagged |
+| A17c | 365Scores adapter part 4: hardening of the four parsers and the contract kit | A17b | Error, truncation and sanity tests and the contract kit pass for all four parsers |
+| A17d | 365Scores adapter part 5: adapters for fixtures, live state, events and lineups, registry entry, smoke test | A17c | Adapter tests pass and the smoke test returns data |
+| A18 | Cross-source match linking, `source_mappings`, 365Scores normalized into the same format | A08b, A17d | Real samples link the same match across sources. Unknowns flagged |
 | A19 | Source health and fallback: switching to 365Scores (assists empty) and back (lineups and substitutions only if the 365Scores samples show them) | A14, A18 | A simulated main-source failure switches and recovers |
 | A20 | Pipeline hardening: stale-data and zero-result detection, `scrape_runs`, structured logs, restart recovery, full pipeline run on a real match, lineups included in the real-match comparison | A16, A19 | Real match compared with reality. Restart recovery and stale-data alert proven |
 
@@ -97,7 +98,7 @@ Starts when A20 is done.
 | A13, A14 | Flashscore match detail, ideally with a correction; also a finished match with a red card, an own goal and a missed penalty (their incident names are not in any sample) |
 | A13a, A14a | Flashscore lineup samples |
 | A15, A15a, A16 | Rubiscore match data (the JSON of `/api/match/{id}`): live, at full time (a substitute with a rating), and before kickoff. The polling files `match_detail_poll_*` must be in the project |
-| A17, A17a, A17b, A17c, A18 | 365Scores fixtures and live data; 365Scores lineup samples if they exist. Missing so far: full game data of a game not started, at half time, in the 2nd half, in added time and of a postponed game; a probable or unpublished lineup; a list of one competition's games. Added by the A17a sweep (no sample shows them; A17a tests them only on labeled copies): a live, half-time or cancelled game of Premier League or LaLiga in a day list; a finished Premier League game; a game clock in added time; extra time and a penalty shoot-out in progress; abandoned, suspended, delayed or interrupted games (needed by A17c, A19). Added by the A17b sweep (no sample shows them; A17b tests none of them on real data): a goal event that is an own goal, a red card, a second yellow, a missed penalty, a VAR-confirmed goal, an event in extra time or a shoot-out (all needed by A17c, which hardens the event mapping), the lineup of an abandoned game, and a second poll of one live game to see whether event `order` stays stable (needed by A14) |
+| A17, A17a, A17b, A17c, A17d, A18 | 365Scores fixtures and live data; 365Scores lineup samples if they exist. Missing so far: full game data of a game not started, at half time, in the 2nd half, in added time and of a postponed game; a probable or unpublished lineup; a list of one competition's games. Added by the A17a sweep (no sample shows them; A17a tests them only on labeled copies): a live, half-time or cancelled game of Premier League or LaLiga in a day list; a finished Premier League game; a game clock in added time; extra time and a penalty shoot-out in progress; abandoned, suspended, delayed or interrupted games (needed by A17c, A19). Added by the A17b sweep (no sample shows them; A17b tests none of them on real data): a goal event that is an own goal, a red card, a second yellow, a missed penalty, a VAR-confirmed goal, an event in extra time or a shoot-out (all needed by A17c, which hardens the event mapping), the lineup of an abandoned game, and a second poll of one live game to see whether event `order` stays stable (needed by A14) |
 
 ## Build rules (apply to every build)
 - Every build returns the WHOLE project as `build_N.zip`.
