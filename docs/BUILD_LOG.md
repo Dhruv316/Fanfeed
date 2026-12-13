@@ -5601,8 +5601,86 @@ The live site and all request details; the unobserved kinds above; `notInPlay`'s
 4. The reader treats a lineup member without a whole-number `id` or `status` as a coach marker: may A17c make the reader report such members separately?
 5. An empty answer (HTTP 204), a game not started (no `events`, `lineups`) and unpublished lineups: valid empty result (A06b) for all three?
 
-## Owner steps for next build
-One step, in cmd: extract `build_33.zip` over the project folder, run the full check, then push:
+## A17c step 1: shared hardening and fixtures parser (build 34)
+
+**Environment of this build.** I could run code and ruff 0.17.6 (Python 3.13.14). `uv sync --locked` worked (package registry reachable). No live 365Scores request was made: only the real samples were read.
+
+### What changed
+- New: `src/fanfeed/sources/scores365/answer_checks.py`, the ONE place for the shared pieces: `open_answer(raw, capability, required)` (the response check, truncation included), `check_content_type`, `duplicate_warning(first_seen, kind, item_id, position)`. Steps 2 to 4 call these.
+- `fixtures_parser.py`: the hardening rules below. A17a mapping unchanged.
+- `games_reader.py`: one small refactor, `games_of(source, top)` reads an already decoded answer so the body is decoded once; `read_games` now calls it and behaves as before.
+- New tests: `test_scores365_answer_checks.py` (45), `test_scores365_fixtures_hardening.py` (49), `test_scores365_fixtures_contract_kit.py` (1).
+- Not changed: the live state, events and lineups parsers, any earlier test, any sample, `pyproject.toml`, dependencies, `tests/contract_kit/`, records, `ParseResult`, CLAUDE.md, docs/07. No record or warning extension was needed (A07b's `ParseResult.warnings` is used).
+
+### The shared check, in order
+1. HTTP 204: the A06b table (`answer_is_empty`): fixtures raises `SourceEmptyResultError`; live state, events and lineups get None (valid empty result).
+2. Empty or whitespace body with another status: fixtures raises the changed-format error (the A07b and contract kit rule); the other three get None (the A06b table, as the Rubiscore and Flashscore events parsers do). For steps 2 to 4 this means the kit's "empty body" sub-case is a documented exception, as in A13c.
+3. A content type that is not JSON raises (a missing header is accepted).
+4. A body that is not one JSON object raises (HTML or challenge page, text, `null`, a list, bad UTF-8, too deep, any cut).
+5. A `requestedUpdateId` other than -1 raises.
+6. No `games` list (or no `game` object, for the other parsers) raises.
+
+A parser never raises `SourceBlockedError`: the fetch layer (`check_response`) does, when a web page arrives where JSON was asked for. A test shows it passing through `fetch_and_parse`. Nothing works around a block (D12).
+
+### Fixtures parser rules
+- A `games` list with items but no game entry raises. `[]`, or a list without games of ours, is a valid empty result.
+- An item without a whole-number `id` that has `homeCompetitor`, `awayCompetitor` or `startTime`, of our competition or of an unreadable one, raises and names its position. Before this step such a game was silently counted as skipped. Of another competition it is still only counted.
+- A missing required field raises with the position (13 fields tested). Home equal to away raises (A17a, unchanged).
+- Kickoff more than 365 days from `fetched_at`: kept, one warning (exactly 365 days is inside).
+- Not-started game with a score: kept, one warning. With a minute (`gameTime` other than -1, or a non-blank `gameTimeDisplay`): kept, one warning. A score on one side only is refused by the record model (A06b, unchanged).
+- Finished game with no score: **still a typed error**, as since A17a. The prompt says "flagged"; a warning instead would have loosened A17a behavior and broken its test, and the prompt also says to keep that behavior.
+- Same game id twice among our games: first kept, one warning. A later copy is fully checked first.
+
+### Truncation finding
+| Sample kind | Cuts tested | Result |
+|---|---|---|
+| Day lists (fixtures parser, both samples) | 16 through the parser (1 byte, 10, 25, 50, 75, 90, 99%, length - 1) | all raise the changed-format error |
+| Every other JSON sample (game data, stats, standings and so on) | 8 each with `json.loads` only, a one-off run | all invalid JSON; their parsers are tested in steps 2 to 4 |
+
+Evidence: every JSON sample starts with `{` and ends with `}` with nothing after it, so no proper prefix can be valid JSON. No plausibility guard was added. NOT detectable: a complete, well-formed answer that simply lists fewer games (the day lists carry no game count).
+
+### Delta finding
+No real sample is a delta-like response. Every sample that has `requestedUpdateId` holds -1; `ttl` (5 to 600) and `lastUpdateId` appear in full answers, so they are not used to judge. Small answers that do exist (statistics, suggestions, bets teaser) are full answers to other requests. The rules 5 and 6 above are therefore tested on MADE UP bodies only: what the site really returns is UNVERIFIED.
+
+### Contract kit
+`parse_scores365_fixtures` on both real day lists: 5 rules x 2 samples = 10 checks, all pass. No check is not applicable.
+
+### Measurements
+Largest games list (`live_list_na_20261129-092659.json`, 215,977 B), `parse_scores365_fixtures`: median 2.6 ms over 20 runs (2.5 to 3.2), 0.92 MB peak (`tracemalloc`), 0.017 MB held. The new test limits are 5 s and 50 MB through `fetch_and_parse`.
+
+### Mutations tested
+16 cuts; 26 missing-field removals (13 fields x 2 samples) plus 2 lost-id cases; 4 duplicate cases; 215 garbage bodies (seeded); 13 made-up bad bodies, each through the shared check and through `fetch_and_parse`; 204, HTML-as-block and empty-answer cases; 6 kickoff shifts and 6 not-started cases (controls included). Six deliberate code breakages (made, then restored) each made at least one new test fail. Home equal to away, the finished game without a score and determinism on unchanged samples are already covered by A17a tests and were not repeated.
+
+### Real output of checks
 ```
-uv sync --locked && uv run ruff check . && uv run ruff format --check . && uv run mypy . && uv run pytest && uv run python -m fanfeed.tools.samples check && git add -A && git commit -m "A17b step 4, 365Scores consistency checks and summary" && git push
+uv sync --locked                 Resolved 39 packages / Checked 37 packages -> OK
+uv run ruff check .              All checks passed!
+uv run ruff format --check .     348 files already formatted
+uv run mypy .                    Success: no issues found in 330 source files
+uv run pytest                    5076 passed, 88 skipped, 39 errors in 63.39s
+uv run python -m fanfeed.tools.samples check   No rule violations.
+GET /health on PORT=18080        200 {"status":"ok", ... "database":{"status":"not_configured"}}
+```
+The 39 errors are the KNOWN condition (`HANDMADE_small.har` is left out of the zip); 0 failures. Because of them pytest exits 1 here, so the parts of the check line were run one by one. 88 skipped: database and opt-in smoke tests in `tests/integration`. Before this step: 4981 passed, 88 skipped, 39 errors.
+
+SHA-256 of every file in `tests/fixtures/scores365/` before and after: identical.
+
+### What was NOT verified
+- What the site returns for an error, a challenge, an unknown game, an update request or a day without games.
+- Anything against the live site; the run on the 512 MB host; the database tests.
+- The 39 HAR tests in this environment.
+
+### Decisions and assumptions
+- -1 is the only accepted `requestedUpdateId`; a missing key is accepted.
+- Lost-id detection keys: `homeCompetitor`, `awayCompetitor`, `startTime`.
+- 365-day threshold, as in A07b.
+
+### Open problems
+- The fixtures parser accepts other answers that hold a `games` list: the statistics samples give 1 record (their `startTime` is 5 h 30 min early), the suggestions sample 1, the bets teaser 2. Unchanged behavior; A17d must feed it the day list URL only, or a later step can add a layout check.
+- A game that loses its `id` and all three detection keys is still only counted.
+
+## Owner steps for next build
+One step, in cmd: extract `build_34.zip` over the project folder, run the full check, then push:
+```
+uv sync --locked && uv run ruff check . && uv run ruff format --check . && uv run mypy . && uv run pytest && uv run python -m fanfeed.tools.samples check && git add -A && git commit -m "A17c step 1, 365Scores shared hardening and fixtures parser" && git push
 ```

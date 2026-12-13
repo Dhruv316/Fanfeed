@@ -57,6 +57,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Final
 
+from fanfeed.domain.enums import Source
 from fanfeed.sources.fetch.models import RawResponse
 from fanfeed.sources.parsing import changed_format
 from fanfeed.sources.scores365.answer_format import (
@@ -244,10 +245,14 @@ def read_games(raw: RawResponse) -> RawGames:
 
     Raises `SourceFormatError` only when the overall structure is not recognised.
     """
-    top = decode_answer(raw)
+    return games_of(raw.source, decode_answer(raw))
+
+
+def games_of(source: Source, top: Mapping[str, object]) -> RawGames:
+    """The raw game entries of an answer that was already decoded (A17c step 1). Pure."""
     items = list_of(top.get(GAMES_KEY))
     if items is None:
-        raise changed_format(raw.source, "the answer has no games list")
+        raise changed_format(source, "the answer has no games list")
     entries: list[RawGameEntry] = []
     skipped = 0
     for item in items:
