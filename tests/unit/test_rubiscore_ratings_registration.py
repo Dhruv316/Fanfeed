@@ -116,19 +116,31 @@ def test_the_flashscore_adapters_are_still_registered_and_unchanged() -> None:
         Capability.FIXTURES,
         Capability.MATCH_DETAIL,
     }
-    assert registry.sources_with(Capability.FIXTURES) == (Source.FLASHSCORE,)
-    assert registry.sources_with(Capability.MATCH_DETAIL) == (Source.FLASHSCORE,)
+    # A17d step 3: 365Scores is the second source of both.
+    both = (Source.FLASHSCORE, Source.SCORES365)
+    assert registry.sources_with(Capability.FIXTURES) == both
+    assert registry.sources_with(Capability.MATCH_DETAIL) == both
     assert events._fetcher is registry.fetcher(Source.FLASHSCORE)
     assert fixtures._fetcher is registry.fetcher(Source.FLASHSCORE)
 
 
 def test_nothing_else_is_registered() -> None:
     registry = built_registry()
-    assert registry.capabilities(Source.SCORES365) == frozenset()
+    # A17d step 3: the only other entries are the four 365Scores adapters (never ratings).
+    assert registry.capabilities(Source.SCORES365) == {
+        Capability.FIXTURES,
+        Capability.LIVE_STATE,
+        Capability.MATCH_DETAIL,
+        Capability.LINEUPS,
+    }
     assert _entries(registry) == [
         (Source.FLASHSCORE, Capability.FIXTURES),
         (Source.FLASHSCORE, Capability.MATCH_DETAIL),
         (Source.RUBISCORE, Capability.RATINGS),
+        (Source.SCORES365, Capability.FIXTURES),
+        (Source.SCORES365, Capability.LIVE_STATE),
+        (Source.SCORES365, Capability.MATCH_DETAIL),
+        (Source.SCORES365, Capability.LINEUPS),
     ]
 
 
@@ -150,7 +162,7 @@ def test_registering_the_defaults_again_raises_the_registry_error_and_changes_no
     assert registry.fixtures(Source.FLASHSCORE) is fixtures
     assert registry.match_detail(Source.FLASHSCORE) is events
     assert registry.ratings(Source.RUBISCORE) is ratings
-    assert len(_entries(registry)) == 3
+    assert len(_entries(registry)) == 7
 
 
 def test_a_second_ratings_adapter_is_the_duplicate_error_for_ratings() -> None:

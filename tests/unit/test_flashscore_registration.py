@@ -108,7 +108,8 @@ def test_the_build_registers_the_flashscore_fixtures_adapter() -> None:
     assert isinstance(adapter, FlashscoreFixturesAdapter)
     assert isinstance(adapter, FixturesProvider)
     assert adapter.source is Source.FLASHSCORE
-    assert registry.sources_with(Capability.FIXTURES) == (Source.FLASHSCORE,)
+    # A17d step 3: 365Scores is the second fixtures source.
+    assert registry.sources_with(Capability.FIXTURES) == (Source.FLASHSCORE, Source.SCORES365)
 
 
 def test_the_fixtures_adapter_is_registered_for_the_fixtures_capability_only() -> None:
@@ -119,7 +120,8 @@ def test_the_fixtures_adapter_is_registered_for_the_fixtures_capability_only() -
     assert registry.adapter(Source.FLASHSCORE, Capability.MATCH_DETAIL) is not fixtures
     for capability in (Capability.LIVE_STATE, Capability.LINEUPS):
         assert not registry.has(Source.FLASHSCORE, capability), capability
-        assert registry.sources_with(capability) == (), capability
+        # A17d step 3: only 365Scores provides live state and lineups.
+        assert registry.sources_with(capability) == (Source.SCORES365,), capability
     # A15b step 2: ratings belong to the Rubiscore adapter only, never to Flashscore.
     assert not registry.has(Source.FLASHSCORE, Capability.RATINGS)
     assert registry.sources_with(Capability.RATINGS) == (Source.RUBISCORE,)
@@ -127,16 +129,24 @@ def test_the_fixtures_adapter_is_registered_for_the_fixtures_capability_only() -
 
 def test_no_other_source_and_no_other_entry_is_registered() -> None:
     registry = built_registry()
-    # A15b step 2: the one other entry is the Rubiscore ratings adapter (ratings only).
-    for source in Source:
-        if source not in (Source.FLASHSCORE, Source.RUBISCORE):
-            assert registry.capabilities(source) == frozenset(), source
+    # A15b step 2: the Rubiscore ratings adapter (ratings only). A17d step 3: the four 365Scores
+    # adapters (fixtures, live state, match detail, lineups; never ratings).
     assert registry.capabilities(Source.RUBISCORE) == {Capability.RATINGS}
+    assert registry.capabilities(Source.SCORES365) == {
+        Capability.FIXTURES,
+        Capability.LIVE_STATE,
+        Capability.MATCH_DETAIL,
+        Capability.LINEUPS,
+    }
     entries = [(s, c) for s in Source for c in Capability if registry.has(s, c)]
     assert entries == [
         (Source.FLASHSCORE, Capability.FIXTURES),
         (Source.FLASHSCORE, Capability.MATCH_DETAIL),
         (Source.RUBISCORE, Capability.RATINGS),
+        (Source.SCORES365, Capability.FIXTURES),
+        (Source.SCORES365, Capability.LIVE_STATE),
+        (Source.SCORES365, Capability.MATCH_DETAIL),
+        (Source.SCORES365, Capability.LINEUPS),
     ]
 
 

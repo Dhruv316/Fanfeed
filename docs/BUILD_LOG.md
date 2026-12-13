@@ -6178,9 +6178,79 @@ The rule 4 line run as one chain stops at pytest here (exit 1) because of the 39
 - A game data answer with no `events` list raises in both parsers (A17c open question 2), so lineups published before kickoff might raise. UNVERIFIED: no sample of a game not started.
 - Events, lineups and live state each request the same URL (three requests per game). Sharing one fetch is possible later, not built.
 
+## A17d step 3: registry entries and capability query (build 35)
+
+**Environment.** Code and ruff ran in the locked environment (`uv sync --locked`, ruff 0.17.6). Packages were available; no live site was requested.
+
+### What changed
+- `src/fanfeed/sources/default_adapters.py`: `register_default_adapters` now also registers the four 365Scores adapters, each for its own capability only, on the ONE 365Scores `ResilientFetcher` the registry already holds (made by the existing factory with the 365Scores settings). The Flashscore and Rubiscore lines are untouched. Only the module text was updated (the old note "the 365Scores source has no adapter yet").
+- New `tests/unit/test_scores365_registration.py` (30 tests, offline).
+- Three earlier registration test files had their EXPECTED registry contents updated, because they asserted the state "365Scores has nothing registered" (see "Earlier tests edited"). No test was deleted or weakened.
+- Edited: this file. No dependency, ruff setting, sample, `CLAUDE.md` or other doc changed.
+
+### Registered for 365Scores
+| Capability | Adapter | Registered |
+|---|---|---|
+| Fixtures | `Scores365FixturesAdapter` | yes |
+| Live state | `Scores365LiveStateAdapter` | yes |
+| Match detail (events) | `Scores365EventsAdapter` | yes |
+| Lineups | `Scores365LineupsAdapter` | yes |
+| Ratings | none (365Scores has no ratings) | no: asking gives `AdapterNotRegisteredError` |
+
+### What the capability query answers
+The registry already had the query: `AdapterRegistry.sources_with(capability)` (sources in `Source` order) and `has` / `capabilities`. Answers after this step:
+| Capability | `sources_with` |
+|---|---|
+| Fixtures | Flashscore, 365Scores |
+| Live state | 365Scores only (Flashscore has no live state adapter yet) |
+| Match detail | Flashscore, 365Scores |
+| Lineups | 365Scores only (Flashscore has no lineups adapter yet) |
+| Ratings | Rubiscore only |
+
+### Was the registry extended? No.
+The registry answers "which sources provide a capability" already, so NOTHING was added. It does NOT answer "which of them is the fallback": the registry has no priority or role (its own text says it "never guesses a fallback source"), and neither `Settings` nor `Source` holds one. The only statement of roles is the table "Source roles" in docs/04_ARCHITECTURE.md (Flashscore primary, 365Scores fallback; ratings: Rubiscore, no fallback). No rule was invented. See the question below.
+
+### Earlier tests edited (needed by this step, listed as the prompt asks)
+The new registrations change what the build registers, so the expected values of nine tests changed. Each still checks what it checked before (the Flashscore and Rubiscore entries are exactly as before); only the "who else is registered" part moved:
+- `test_flashscore_registration.py`: `sources_with(FIXTURES)` is now Flashscore, 365Scores; `sources_with` of live state and lineups is now 365Scores (was empty); the full entry list has the four new entries (3 tests).
+- `test_flashscore_events_registration.py`: `sources_with(MATCH_DETAIL)` and `sources_with(FIXTURES)` now include 365Scores; the "nothing else" test lists the four new entries (3 tests).
+- `test_rubiscore_ratings_registration.py`: the same kind of change; the "again" test counts 7 entries, not 3 (3 tests).
+
+### Decisions and assumptions
+1. The four adapters are registered in `register_default_adapters`, the one place that says which adapters the service registers (A07c), so `build_registry` gives them to everything that uses it.
+2. The adapters are built with the default `SCORES365_REQUEST_CONFIG`, as in the steps 1 and 2 tests; the settings only configure the fetcher.
+3. The registry's method names are those of the A06b protocols: events are `MATCH_DETAIL`.
+4. Registered adapters keep their step 1 and 2 signatures: `fetch_fixtures(league_key, day)`, `fetch_live_state(game_id)`, `fetch_events(match)`, `fetch_lineups(match)`. Called through the protocol without arguments, fixtures and live state raise their clear errors (they need a league and day, or a game id).
+5. Fixtures: this adapter needs a league key and a day; the protocol method takes none. A19 and the scheduler must pass them.
+
+### Real output of checks
+```
+uv sync --locked               ok
+uv run ruff check .            All checks passed!
+uv run ruff format --check .   363 files already formatted
+uv run mypy .                  Success: no issues found in 345 source files
+uv run pytest                  5351 passed, 88 skipped, 39 errors
+samples check (run by itself)  exit 0, "No rule violations."
+/health (local start)          200, database not_configured
+```
+Before this step: 5321 passed, 88 skipped, 39 errors; 5321 + 30 = 5351. The 39 errors are the known missing `HANDMADE_small.har` (FileNotFoundError on `tests/fixtures/tool_tests/HANDMADE_small.har`, left out of the zip), not new failures. The rule 4 line run as one chain stops at pytest here because of them, so `samples check` was run by itself. All 15 files in `tests/fixtures/scores365/` plus `_notes.md` have the same SHA-256 before and after (checked with `sha256sum`, no difference).
+
+### What was NOT verified
+- That the 365Scores URLs or headers work on the live site, or the real curl client through the registry.
+- Windows; the 39 HAR tests; the 88 skipped tests; time and memory on the Render host.
+- Any fallback behavior (not built; A19).
+
+### Open problems
+- Flashscore has no live state and no lineups adapter, so for those two capabilities 365Scores is the ONLY registered source. A19 has no primary to prefer for them.
+- Fixtures through the registry need a league and a day, and live state a game id, which the protocols do not carry.
+- Each 365Scores adapter still makes its own request for the same game URL (three per game).
+
+### Question that blocks A19 (how the fallback role is expressed)
+The registry has no notion of "primary" or "fallback". Options, for the owner to choose (nothing was built): (a) a small read-only role table in the registry module (for example Flashscore primary and 365Scores fallback for fixtures and match detail), copied from docs/04; (b) a setting per source in `Settings`; (c) leave it to A19 itself. Also: for live state and lineups, should A19 treat 365Scores as the only source until Flashscore adapters exist?
+
 ## Owner steps for next build
 One step, in cmd: extract `build_35.zip` over the project folder, run the full check, then push:
 ```
-uv sync --locked && uv run ruff check . && uv run ruff format --check . && uv run mypy . && uv run pytest && uv run python -m fanfeed.tools.samples check && git add -A && git commit -m "A17d step 2, 365Scores events and lineups adapters" && git push
+uv sync --locked && uv run ruff check . && uv run ruff format --check . && uv run mypy . && uv run pytest && uv run python -m fanfeed.tools.samples check && git add -A && git commit -m "A17d step 3, 365Scores registry entries" && git push
 ```
 If only the format check fails, run `uv run ruff format .` and then the same line again. If anything else fails, send the output back.
