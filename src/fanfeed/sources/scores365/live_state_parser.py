@@ -44,28 +44,70 @@ score problem or a record the model refuses become `Scores365LiveStateError` (po
 never a value). Per game the order is: competition, (skip), fields, status, minute, scores,
 record. The first failing game stops the parse.
 
-NOT HERE (A17c): empty answer and content-type checks, duplicate ids, truncation, partial
-results, the contract kit run.
+HARDENING (A17c step 2, docs/BUILD_LOG.md). The mapping above is unchanged.
+1. ANSWER. An empty or whitespace body with a status other than 204 raises (A17a behavior and the
+   contract kit rule). Then `answer_checks.open_answer`: HTTP 204 gives a valid empty result;
+   wrong content type, not a JSON object (every cut document), update answer, or no `game`
+   object / `games` list raise. No plausibility guard is needed for truncation.
+2. NO GAME AT ALL. A `games` list with items but no game entry raises. `[]`, or a list without
+   games of ours, is a valid empty result.
+3. LOST ID. A game of ours (or of an unreadable competition) without a whole-number `id` raises,
+   naming its position (list form: recognised by `homeCompetitor`, `awayCompetitor` or
+   `startTime`; game data form: position 0).
+4. MINUTE of a live game above MAX_PLAUSIBLE_MINUTE (130, as for Flashscore): kept, one warning.
+   Samples: live games up to 71, finished after penalties up to 128, no live extra time.
+5. SCORE of a side above MAX_GOALS_PER_SIDE (25, as for Flashscore; samples: at most 6): kept,
+   one warning.
+6. CONTRADICTIONS, kept, one warning each: a not-started game with a score; a not-started or
+   cancelled game with a minute (`gameTime` other than -1, or a non-blank display); a finished
+   game with a non-blank `gameTimeDisplay` (the live form). A live game without a readable
+   minute raises (owner decision 3). The half-time clock (45) is normal.
+7. DUPLICATE GAME ID among our games: the first is kept, each later one is dropped with a
+   warning. A later copy is checked in full first, so a broken copy raises.
 """
 
-from typing import Literal
+from typing import Final, Literal
 
 from pydantic import ValidationError
 
 from fanfeed.domain.enums import MatchStatus, Source
 from fanfeed.domain.errors import SourceFormatError
 from fanfeed.sources.fetch.models import RawResponse
-from fanfeed.sources.parsing import ParseResult, build_result
+from fanfeed.sources.parsing import (
+    Capability,
+    ParseResult,
+    build_result,
+    changed_format,
+    empty_result,
+    is_empty_answer,
+)
 from fanfeed.sources.records import LiveStateRecord
-from fanfeed.sources.scores365.answer_format import decode_answer, mapping_of
-from fanfeed.sources.scores365.fixtures_parser import NO_SCORE
+from fanfeed.sources.scores365.answer_checks import (
+    RequiredData,
+    duplicate_warning,
+    open_answer,
+)
+from fanfeed.sources.scores365.answer_format import (
+    decode_answer,
+    list_of,
+    mapping_of,
+    whole_number_of,
+)
+from fanfeed.sources.scores365.fixtures_parser import NO_MINUTE, NO_SCORE
 from fanfeed.sources.scores365.game_detail_reader import (
     GAME_KEY,
     RawGameDetailGame,
     read_game_detail,
 )
 from fanfeed.sources.scores365.game_minute import Scores365Minute, read_game_minute
-from fanfeed.sources.scores365.games_reader import RawGameEntry, RawGameTeam, read_games
+from fanfeed.sources.scores365.games_reader import (
+    AWAY_KEY,
+    GAMES_KEY,
+    HOME_KEY,
+    RawGameEntry,
+    RawGameTeam,
+    games_of,
+)
 from fanfeed.sources.scores365.request_config import (
     SCORES365_REQUEST_CONFIG,
     Scores365RequestConfig,
@@ -81,6 +123,11 @@ LiveStep = Literal["fields", "status", "scores", "record"]
 _STATES_WITHOUT_SCORE = frozenset({MatchStatus.NOT_STARTED, MatchStatus.CANCELLED})
 # The position of the one game of a game data answer.
 _ONLY_GAME_POSITION = 0
+# Bounds of rules 4 and 5, the same values as the Flashscore events checks.
+MAX_PLAUSIBLE_MINUTE: Final = 130
+MAX_GOALS_PER_SIDE: Final = 25
+# A skipped item with one of these keys is a game that lost its id, not a marker.
+_GAME_LOOKING_KEYS: Final = (HOME_KEY, AWAY_KEY, "startTime")
 
 
 class Scores365LiveStateError(SourceFormatError, ValueError):
@@ -164,33 +211,102 @@ def _record(raw: RawResponse, entry: RawGame, position: int) -> LiveStateRecord:
     return record
 
 
+def _form_of(raw: RawResponse) -> RequiredData:
+    """Which input form to ask `open_answer` for. It judges nothing: an unreadable answer is
+    called a games list, and `open_answer` then raises the right error for it."""
+    try:
+        top = decode_answer(raw)
+    except SourceFormatError:
+        return "games"
+    return "game" if mapping_of(top.get(GAME_KEY)) is not None else "games"
+
+
+def _check_lost_games(items: list[object], our_ids: set[str]) -> None:
+    """Rule 3 for a games list: a game of ours without an id is never dropped silently."""
+    position = 0  # the number of game entries before the item, as the reader counts them
+    for item in items:
+        values = mapping_of(item)
+        if values is None:
+            continue
+        if whole_number_of(values, "id") is not None:
+            position += 1
+            continue
+        if not any(key in values for key in _GAME_LOOKING_KEYS):
+            continue
+        competition = whole_number_of(values, "competitionId")
+        if competition is None or str(competition) in our_ids:
+            raise _error(position, "fields", "the game has no id")
+
+
+def _warnings_of(record: LiveStateRecord, game: RawGame, position: int) -> list[str]:
+    """Rules 4 to 6: lines for a game that is kept but looks odd. Positions only."""
+    found: list[str] = []
+    if record.minute is not None and record.minute > MAX_PLAUSIBLE_MINUTE:
+        found.append(
+            f"implausible minute at position {position}: above {MAX_PLAUSIBLE_MINUTE}, kept"
+        )
+    scores = (record.home_score, record.away_score)
+    if any(score is not None and score > MAX_GOALS_PER_SIDE for score in scores):
+        found.append(f"implausible score at position {position}: above {MAX_GOALS_PER_SIDE}, kept")
+    display = bool((game.game_time_display or "").strip())
+    has_minute = display or (game.game_time is not None and game.game_time != NO_MINUTE)
+    if record.status is MatchStatus.NOT_STARTED:
+        if any(score is not None for score in scores):
+            found.append(f"not-started game with a score: entry {position}, kept")
+        if has_minute:
+            found.append(f"not-started game with a minute: entry {position}, kept")
+    if record.status is MatchStatus.CANCELLED and has_minute:
+        found.append(f"cancelled game with a minute: entry {position}, kept")
+    if record.status is MatchStatus.FINISHED and display:
+        found.append(f"finished game with a live minute form: entry {position}, kept")
+    return found
+
+
 def parse_scores365_live_state(
     raw: RawResponse, config: Scores365RequestConfig = SCORES365_REQUEST_CONFIG
 ) -> ParseResult[LiveStateRecord]:
     """Parse a 365Scores game data answer or games list into live state records. Pure.
 
     Records come in the order of the list. Games of other competitions are skipped and counted in
-    `ParseResult.skipped` (together with the reader's non-game markers of a games list). Raises
+    `ParseResult.skipped` (together with the reader's non-game markers of a games list). Odd but
+    readable games and dropped duplicates are named in `ParseResult.warnings`. Raises
     `SourceFormatError` (or a subclass: see the module text) and never returns a partial result.
-    The body is decoded twice (once to tell the two forms apart, once by the reader): the answers
-    are at most about 90 kB in the samples.
+    HTTP 204 gives an empty result.
     """
-    top = decode_answer(raw)
+    if is_empty_answer(raw) and raw.status != 204:
+        raise changed_format(raw.source, "the body is empty where an answer was expected")
+    top = open_answer(raw, Capability.LIVE_STATE, _form_of(raw))
+    if top is None:
+        return empty_result(raw)
+    league_of = {league.competition_id for league in config.leagues}
     games: list[tuple[int, RawGame]]
-    if mapping_of(top.get(GAME_KEY)) is not None:
+    game_data = mapping_of(top.get(GAME_KEY))
+    if game_data is not None:
+        if whole_number_of(game_data, "id") is None:
+            raise _error(_ONLY_GAME_POSITION, "fields", "the game has no id")
         games = [(_ONLY_GAME_POSITION, read_game_detail(raw).game)]
         skipped = 0  # the detail reader's markers are events, not games
     else:
-        read = read_games(raw)
+        read = games_of(raw.source, top)
+        _check_lost_games(list_of(top.get(GAMES_KEY)) or [], league_of)
+        if not read.entries and read.skipped_markers:
+            raise changed_format(raw.source, "the games list holds no game entry")
         games = [(entry.position, entry) for entry in read.entries]
         skipped = read.skipped_markers
-    league_of = {league.competition_id for league in config.leagues}
     records: list[LiveStateRecord] = []
+    warnings: list[str] = []
+    first_position: dict[str, int] = {}
     for position, game in games:
         if game.competition_id is None:
             raise _error(position, "fields", "the game has no competition id")
         if str(game.competition_id) not in league_of:
             skipped += 1
             continue
-        records.append(_record(raw, game, position))
-    return build_result(raw, records, skipped=skipped)
+        record = _record(raw, game, position)
+        warnings.extend(_warnings_of(record, game, position))
+        dropped = duplicate_warning(first_position, "match", record.match_id, position)
+        if dropped is not None:
+            warnings.append(dropped)
+            continue
+        records.append(record)
+    return build_result(raw, records, skipped=skipped, warnings=warnings)

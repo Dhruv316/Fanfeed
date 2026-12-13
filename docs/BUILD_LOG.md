@@ -5679,8 +5679,104 @@ SHA-256 of every file in `tests/fixtures/scores365/` before and after: identical
 - The fixtures parser accepts other answers that hold a `games` list: the statistics samples give 1 record (their `startTime` is 5 h 30 min early), the suggestions sample 1, the bets teaser 2. Unchanged behavior; A17d must feed it the day list URL only, or a later step can add a layout check.
 - A game that loses its `id` and all three detection keys is still only counted.
 
-## Owner steps for next build
-One step, in cmd: extract `build_34.zip` over the project folder, run the full check, then push:
+## A17c step 2: live state parser hardening
+
+**Environment.** I could run code and ruff 0.17.6 (Python 3.13.14). `uv sync --locked` worked. No live 365Scores request was made.
+
+### What changed
+- `live_state_parser.py`: the hardening below. A17a mapping unchanged. It uses `open_answer` and `duplicate_warning` from step 1; the shared pieces are unchanged.
+- New: `tests/unit/test_scores365_live_state_hardening.py`. No earlier test, sample, dependency or setting changed.
+
+### Rules
+1. Empty or whitespace body, status other than 204: changed-format error. HTTP 204: valid empty result.
+2. Then the step 1 check: content type, one JSON object, not an update answer, `game` object or `games` list. A small first decode (`_form_of`) only picks which of the two keys to ask for.
+3. A `games` list with items but no game entry raises. `[]` or no game of ours: valid empty result.
+4. A game of ours (or with an unreadable competition) without `id` raises with its position. This is a local check, because the step 1 lost-id check is private to the fixtures parser and raises the fixtures error type.
+5. Required: id, competition id, status pair, both teams, both scores; minute for a live game. Missing: typed error with the position.
+6. Live minute above 130: kept, one warning. Evidence: live samples reach 71, finished after penalties 128, no sample shows live extra time.
+7. Score of a side above 25: kept, one warning. Evidence: samples reach 6; same bound as Flashscore.
+8. One warning each, game kept: not-started with a score; not-started or cancelled with a minute; finished with a non-blank minute display. Live without a readable minute raises (owner decision 3).
+9. Same id twice among our games: first kept, one warning; the later copy is checked in full first.
+
+### Truncation
+| Samples | Form | Cuts | Result |
+|---|---|---|---|
+| Live game data, finished game data | game data | 16 | all changed-format error |
+| 2 day lists, 2 finished stats, 1 live stats, suggestions, bets teaser | games list | 56 | all changed-format error |
+
+72 cuts. Every sample is one JSON object, so no proper prefix is valid; no plausibility guard. A complete answer that lists fewer games cannot be detected.
+
+### Contract kit
+9 real samples x 5 rules = 45 checks, all pass. None is not applicable: the empty body case passes because of rule 1. This differs from the step 1 note, which expected an exception; an earlier A17a test requires the error for an empty 200 body.
+
+### Measurements
+Largest sample (`live_list_na_20261129-092659.json`, 215,977 B): median 4.3 ms over 20 runs (4.2 to 4.7), 0.92 MB peak (`tracemalloc`), 0.018 MB held. Test limits: 5 s, 50 MB.
+
+### Mutations
+72 cuts; 18 missing fields (9 x 2 forms); 1 duplicate; 207 garbage bodies; 6 made-up bad or empty answers (5 raise, 204 is empty); 1 zero-games case; 7 sanity cases (1 control); 2 sanity errors.
+
+### Real output of checks
 ```
-uv sync --locked && uv run ruff check . && uv run ruff format --check . && uv run mypy . && uv run pytest && uv run python -m fanfeed.tools.samples check && git add -A && git commit -m "A17c step 1, 365Scores shared hardening and fixtures parser" && git push
+uv sync --locked                 Resolved 39 packages / Checked 37 packages
+uv run ruff check .              All checks passed!
+uv run ruff format --check .     349 files already formatted
+uv run mypy .                    Success: no issues found in 331 source files
+uv run pytest                    5131 passed, 88 skipped, 39 errors
+uv run python -m fanfeed.tools.samples check   No rule violations.
+GET /health on port 18080        200 {"status":"ok", ...}
+```
+The 39 errors are the known missing `HANDMADE_small.har`; 0 failures. So the parts were run one by one, not as one chain. 88 skipped: integration tests.
+
+Sample SHA-256 before:
+```
+59dc0d1d937b8f27060c7fa74949db92c0b64b3383c9abe249930407708cd8c5  tests/fixtures/scores365/_notes.md
+23aab7dc03151050bce6a7499014626f7157508ae06b74fdcfe1fec8f58eef89  tests/fixtures/scores365/fixtures_na_20261211-103835.json
+556a30c2812b8183de44913a799bdb6ea4a3917f03d6c270333fbaaa0336c517  tests/fixtures/scores365/fixtures_na_20261211-104139.json
+3d768d3970308254e00bed63d54b34f34ba51a6996c85fc349bd9f677bfb924b  tests/fixtures/scores365/lineups_live_20261129-164927.json
+3cfc3ec5f0eb1aebec3556d2237d1b2d0488fdc369a88d7690a75e688c4ecb65  tests/fixtures/scores365/live_list_na_20261129-092659.json
+aa71763bac78dceeb79dc5c503cce7de40ae674fe83cc2b00b235ccfd8532c87  tests/fixtures/scores365/match_detail_finished_20261211-103835-2.json
+0ac271619edc02579ccc8f054e9be894390610e2368baca90b08a774b80f1d4d  tests/fixtures/scores365/match_detail_finished_20261211-103835.json
+07f4ad0474d285c64802c23e858aeda842f3af89623c2756a00a6cc23c80dd0c  tests/fixtures/scores365/match_detail_finished_20261211-103836-2.json
+33bba5bd1793d9f2d9f8de1fb9f5aa5e7157c811d4ee181d62ccea3c947f36c5  tests/fixtures/scores365/match_detail_finished_20261211-103836.json
+e3d8da508be81f7ca655fbb4551b44a301a1e7758a124a4c0b5be6f5ba69b3e3  tests/fixtures/scores365/match_detail_finished_20261211-104008.json
+cbed3f2ef0e00742c22495c050b47056947eb9a3665c860ae4f5b7e06e7a2031  tests/fixtures/scores365/match_detail_finished_20261211-104132.json
+475b0148dd5e9948c3936597ba83cd458e132586ffc6ec0551fd23917f07f407  tests/fixtures/scores365/match_detail_live_20261129-164915-2.json
+93c9966bfe9b16135f47d9e1f2b0e88fd45cbac0a615841f6b3c3f4930f7661b  tests/fixtures/scores365/match_detail_live_20261129-164915.json
+b5a199720792d893c6db92c68f176d82e653e51aae9101635a2d788045ba46dc  tests/fixtures/scores365/match_detail_live_20261129-164952.json
+06f8947f729c784f921646379710cb5416276f088d7d5c4969d5d57e82b97b85  tests/fixtures/scores365/unlabeled_unlabeled_20261129-092715.json
+6d86a31180dec7f09e48fbbbebd626bb7d67ae77d0c82c067d2dc29011c2e8b3  tests/fixtures/scores365/unlabeled_unlabeled_20261129-092718.json
+```
+Sample SHA-256 after (identical):
+```
+59dc0d1d937b8f27060c7fa74949db92c0b64b3383c9abe249930407708cd8c5  tests/fixtures/scores365/_notes.md
+23aab7dc03151050bce6a7499014626f7157508ae06b74fdcfe1fec8f58eef89  tests/fixtures/scores365/fixtures_na_20261211-103835.json
+556a30c2812b8183de44913a799bdb6ea4a3917f03d6c270333fbaaa0336c517  tests/fixtures/scores365/fixtures_na_20261211-104139.json
+3d768d3970308254e00bed63d54b34f34ba51a6996c85fc349bd9f677bfb924b  tests/fixtures/scores365/lineups_live_20261129-164927.json
+3cfc3ec5f0eb1aebec3556d2237d1b2d0488fdc369a88d7690a75e688c4ecb65  tests/fixtures/scores365/live_list_na_20261129-092659.json
+aa71763bac78dceeb79dc5c503cce7de40ae674fe83cc2b00b235ccfd8532c87  tests/fixtures/scores365/match_detail_finished_20261211-103835-2.json
+0ac271619edc02579ccc8f054e9be894390610e2368baca90b08a774b80f1d4d  tests/fixtures/scores365/match_detail_finished_20261211-103835.json
+07f4ad0474d285c64802c23e858aeda842f3af89623c2756a00a6cc23c80dd0c  tests/fixtures/scores365/match_detail_finished_20261211-103836-2.json
+33bba5bd1793d9f2d9f8de1fb9f5aa5e7157c811d4ee181d62ccea3c947f36c5  tests/fixtures/scores365/match_detail_finished_20261211-103836.json
+e3d8da508be81f7ca655fbb4551b44a301a1e7758a124a4c0b5be6f5ba69b3e3  tests/fixtures/scores365/match_detail_finished_20261211-104008.json
+cbed3f2ef0e00742c22495c050b47056947eb9a3665c860ae4f5b7e06e7a2031  tests/fixtures/scores365/match_detail_finished_20261211-104132.json
+475b0148dd5e9948c3936597ba83cd458e132586ffc6ec0551fd23917f07f407  tests/fixtures/scores365/match_detail_live_20261129-164915-2.json
+93c9966bfe9b16135f47d9e1f2b0e88fd45cbac0a615841f6b3c3f4930f7661b  tests/fixtures/scores365/match_detail_live_20261129-164915.json
+b5a199720792d893c6db92c68f176d82e653e51aae9101635a2d788045ba46dc  tests/fixtures/scores365/match_detail_live_20261129-164952.json
+06f8947f729c784f921646379710cb5416276f088d7d5c4969d5d57e82b97b85  tests/fixtures/scores365/unlabeled_unlabeled_20261129-092715.json
+6d86a31180dec7f09e48fbbbebd626bb7d67ae77d0c82c067d2dc29011c2e8b3  tests/fixtures/scores365/unlabeled_unlabeled_20261129-092718.json
+```
+
+### Not verified
+Live site; what it sends for errors, updates, added time, extra time or a day without games; the 512 MB host; database tests; the 39 HAR tests here.
+
+### Decisions and assumptions
+Bounds 130 and 25 as for Flashscore. HTTP 204 now gives an empty result (before: error), per the A06b table. An empty 200 body still raises.
+
+### Open problems
+The statistics, suggestions and bets teaser answers also parse as games lists (unchanged); A17d must request only the intended URLs.
+
+## Owner steps for next build
+One step, in cmd: extract `build_34.zip` over the project folder, then run the full check and push:
+```
+uv sync --locked && uv run ruff check . && uv run ruff format --check . && uv run mypy . && uv run pytest && uv run python -m fanfeed.tools.samples check && git add -A && git commit -m "A17c step 2, 365Scores live state hardening" && git push
 ```
