@@ -6248,9 +6248,159 @@ Before this step: 5321 passed, 88 skipped, 39 errors; 5321 + 30 = 5351. The 39 e
 ### Question that blocks A19 (how the fallback role is expressed)
 The registry has no notion of "primary" or "fallback". Options, for the owner to choose (nothing was built): (a) a small read-only role table in the registry module (for example Flashscore primary and 365Scores fallback for fixtures and match detail), copied from docs/04; (b) a setting per source in `Settings`; (c) leave it to A19 itself. Also: for live state and lineups, should A19 treat 365Scores as the only source until Flashscore adapters exist?
 
-## Owner steps for next build
-One step, in cmd: extract `build_35.zip` over the project folder, run the full check, then push:
+## A17d step 4: smoke test and docs (build 35)
+
+**Environment.** Code and ruff ran in the locked environment (`uv sync --locked`, Python 3.13.14, ruff 0.17.6). The sandbox reached the package hosts only (`uv sync` worked), so there was NO internet in the sense of the live sites: no 365Scores request was made, and the new smoke test was NOT run. It is the owner's to run.
+
+### What changed
+- New `tests/integration/test_scores365_smoke.py`: the opt-in smoke test `test_scores365_real_world_smoke`, skipped unless `FANFEED_SMOKE_SCORES365=1`.
+- New `tests/unit/test_scores365_smoke_guard.py` (59 tests, offline): the switch, the import and collection safety, the defaults and overrides, the whole path on the real saved samples, and the checks.
+- `tests/integration/conftest.py`: the file name was added to `SMOKE_TEST_FILES`, so that the database skip does not hide the smoke test behind the wrong reason (the same entry every earlier smoke test has).
+- Docs: `docs/08_DECISIONS_LOG.md` (D46 to D48 added), `docs/09_OPEN_ITEMS.md` (1 removed, 7 added), this file. `docs/07_ROADMAP_AND_BUILD_PLAN.md`: no change needed (see below).
+- No adapter, parser, registry, configuration, dependency, ruff setting, sample, `CLAUDE.md` or other foundation file changed. All 16 files in `tests/fixtures/scores365/` have the same SHA-256 before and after (list below).
+
+### The smoke test
+- **Stack.** `build_registry` (the registry's normal build path, `smoke_registry`): one real `CurlFetcher` per source, each inside a `ResilientFetcher`, with `scores365_max_attempts=1` set on a COPY of the default settings (the same way `load_fixtures_command` sets the Flashscore attempts). The four registered 365Scores adapters are used through the registry: `adapter(SCORES365, FIXTURES)`, `match_detail(SCORES365)` and `lineups(SCORES365)`. Live state is not asked: the prompt names only fixtures, events and lineups.
+- **Requests: at most FOUR, in this order, never a retry, stop at the first error.** (1) fixtures Premier League (a day list), (2) fixtures LaLiga (the same URL: the day list holds all competitions and the adapter picks one league, so two leagues cost two requests), (3) events of the reference game, (4) lineups of the reference game. The 365Scores minimum interval between requests (2 s by default) applies, so a run takes at least 6 seconds.
+- **Which game.** The default id is read from the `_notes.md` entry of `match_detail_finished_20261211-103835.json` (`4750769`, Atletico Madrid v Real Betis, finished) and checked against `build_game_url`; no URL is written in the test. Override: `FANFEED_SMOKE_SCORES365_GAME_ID` (empty means the default).
+- **Which day (decision, see below).** The fixtures adapter needs a day. Default: the next Saturday AFTER today (UTC date), so it is never over. Override: `FANFEED_SMOKE_SCORES365_DAY` (YYYY-MM-DD). This is a third variable that the prompt did not name; it is needed because a day list holds one day.
+- **Checks.** Fixtures: more than zero per league, every kickoff in UTC, and when the day is after today more than half of the kickoffs in the future (for today or a past day the future check is not asserted). Events: more than zero, and the goal events per team equal what the events adapter gives on the saved finished sample, replayed offline (only for the default game); the failure text says that 365Scores changed its data or a season-bound parameter went stale. Lineups: exactly two teams, and the goal-scoring teams are among them.
+- **Output.** Only counts and the first three items of each list (team names with kickoff, or minute, kind and player, or team, player and role), as plain ASCII. No body, header or address. A typed error is shown as its class name and short message and fails the test.
+- **Skipped without the switch.** Verified here: `uv run pytest tests\integration -k scores365 -rs` gives `1 skipped` with the reason `FANFEED_SMOKE_SCORES365 is not set to 1`. The unit tests prove it also in a child pytest process (values unset, `0`, `true`), that importing starts nothing, and that collecting with the switch at `1` and every outside connection refused makes no attempt.
+
+### Offline dry run on the real saved samples (NOT live data)
+The whole path (registry, four requests, report, checks) was run with a replay of the saved day list `live_list_na_20261129-092659.json` and the saved finished game data. It made exactly 4 requests (two day list URLs, two game data URLs). The printed report was:
 ```
-uv sync --locked && uv run ruff check . && uv run ruff format --check . && uv run mypy . && uv run pytest && uv run python -m fanfeed.tools.samples check && git add -A && git commit -m "A17d step 3, 365Scores registry entries" && git push
+fixtures premier-league on 2026-11-29: 6, 52 skipped
+  Everton v Liverpool 2026-11-29 12:00 UTC
+  Sunderland v Tottenham 2026-11-29 14:05 UTC
+  Fulham v Bournemouth 2026-11-29 14:05 UTC
+fixtures la-liga on 2026-11-29: 4, 54 skipped
+  Real Madrid v Alaves 2026-11-28 20:00 UTC
+  Valencia v Osasuna 2026-11-29 13:00 UTC
+  Deportivo A Coruna v FC Barcelona 2026-11-29 15:15 UTC
+events: 22, 0 skipped
+goal events: Atletico Madrid 5, Real Betis 6
+saved sample goal events: Atletico Madrid 5, Real Betis 6
+  6' goal Marc Pubill
+  31' goal Giuliano Simeone
+  39' goal Isco
+lineups: 46, 6 skipped, teams: 2
+  Atletico Madrid: Jan Oblak (starter)
+  Atletico Madrid: Dani Martinez (starter)
+  Atletico Madrid: David Hancko (starter)
+```
+5 and 6 agree with the external hint (it ended Atletico Madrid 5, Real Betis 6; hint only). This shows the test code works; it proves nothing about the live site.
+
+### Sample checksums (SHA-256), before and after
+All 16 files of `tests/fixtures/scores365/` (15 samples and `_notes.md`) were hashed before the first change and after the last one with `sha256sum`; `diff` of the two lists is empty. The list (identical both times):
+```
+59dc0d1d937b8f27060c7fa74949db92c0b64b3383c9abe249930407708cd8c5  _notes.md
+23aab7dc03151050bce6a7499014626f7157508ae06b74fdcfe1fec8f58eef89  fixtures_na_20261211-103835.json
+556a30c2812b8183de44913a799bdb6ea4a3917f03d6c270333fbaaa0336c517  fixtures_na_20261211-104139.json
+3d768d3970308254e00bed63d54b34f34ba51a6996c85fc349bd9f677bfb924b  lineups_live_20261129-164927.json
+3cfc3ec5f0eb1aebec3556d2237d1b2d0488fdc369a88d7690a75e688c4ecb65  live_list_na_20261129-092659.json
+aa71763bac78dceeb79dc5c503cce7de40ae674fe83cc2b00b235ccfd8532c87  match_detail_finished_20261211-103835-2.json
+0ac271619edc02579ccc8f054e9be894390610e2368baca90b08a774b80f1d4d  match_detail_finished_20261211-103835.json
+07f4ad0474d285c64802c23e858aeda842f3af89623c2756a00a6cc23c80dd0c  match_detail_finished_20261211-103836-2.json
+33bba5bd1793d9f2d9f8de1fb9f5aa5e7157c811d4ee181d62ccea3c947f36c5  match_detail_finished_20261211-103836.json
+e3d8da508be81f7ca655fbb4551b44a301a1e7758a124a4c0b5be6f5ba69b3e3  match_detail_finished_20261211-104008.json
+cbed3f2ef0e00742c22495c050b47056947eb9a3665c860ae4f5b7e06e7a2031  match_detail_finished_20261211-104132.json
+475b0148dd5e9948c3936597ba83cd458e132586ffc6ec0551fd23917f07f407  match_detail_live_20261129-164915-2.json
+93c9966bfe9b16135f47d9e1f2b0e88fd45cbac0a615841f6b3c3f4930f7661b  match_detail_live_20261129-164915.json
+b5a199720792d893c6db92c68f176d82e653e51aae9101635a2d788045ba46dc  match_detail_live_20261129-164952.json
+06f8947f729c784f921646379710cb5416276f088d7d5c4969d5d57e82b97b85  unlabeled_unlabeled_20261129-092715.json
+6d86a31180dec7f09e48fbbbebd626bb7d67ae77d0c82c067d2dc29011c2e8b3  unlabeled_unlabeled_20261129-092718.json
+```
+The task text spoke of "polling files" in this folder: there are none for 365Scores (`samples check` says 15 real samples, 0 polled); the polling files belong to Rubiscore.
+
+### Docs edits (each one)
+- `docs/08_DECISIONS_LOG.md`: added D46 (365Scores is the fallback for fixtures, live state, events and lineups, not ratings; the roles are not in the code; the samples show assists, so D3 does not match them and was not changed), D47 (the request forms and why; none fetched live), D48 (season-bound parameters in ONE place; the typed-error rule; the check is NOT built). No earlier row changed.
+- `docs/09_OPEN_ITEMS.md`. Removed 1 item: "Is Account 3 (the builder) Claude Code or normal chat? Does it have internet and can it run code?" Answered by the Environment line of every build from 31 to 35 (code and ruff run in the locked environment; packages can be downloaded; no live site is reachable from the build environment). Added 7 items: the unbuilt season and stage check; all 365Scores request details unverified live (and no list of one competition's games); the unexplained `startTime` offset of the statistics answers; the states no sample shows (postponed, abandoned, extra time, a shoot-out, and so on); how the fallback role is expressed; the game id not compared with the answer; fixtures need a league and a day and live state a game id (the protocols carry none); and the shared game data fetch as a possible later optimization.
+- `docs/07_ROADMAP_AND_BUILD_PLAN.md`: **no change needed.** The A17 to A17d rows and the A18 row still describe what was built (A17d: adapters, registry entry, smoke test; A17d ends with "the smoke test returns data", which only the owner's run can show). The A19 row still says "assists empty"; the 365Scores samples show assists. A19 is outside the rows this step may change, so it is an open item (docs/09) and a question below.
+
+### Real output of checks
+```
+uv sync --locked               ok (Checked 37 packages)
+uv run ruff format .           365 files left unchanged (run after every code change; the last change was formatted by it)
+uv run ruff check .            All checks passed!
+uv run ruff format --check .   365 files already formatted
+uv run mypy .                  Success: no issues found in 347 source files
+uv run pytest                  5410 passed, 89 skipped, 39 errors in 75.79s
+samples check (run by itself)  exit 0, "No rule violations."
+/health (local start)          200, {"status":"ok", ... "database":{"status":"not_configured"}}
+```
+Before this step: 5351 passed, 88 skipped, 39 errors. 5351 + 59 new tests = 5410. The one new skip is the smoke test itself. The 39 errors are the known missing `HANDMADE_small.har` (all 39 are `FileNotFoundError ... tests/fixtures/tool_tests/HANDMADE_small.har`, left out of the zip by the zip rule; they pass on the owner's machine), not new failures. The rule 4 line run as one chain stops at pytest here because of them (exit 1), so `samples check` was run by itself, as in steps 1 to 3. The 89 skipped tests are 84 that need `TEST_DATABASE_URL` and 5 opt-in smoke tests.
+
+### What was NOT verified
+- The smoke test itself against the live site. No 365Scores request was made. The owner runs it (steps below).
+- That the day list URL, the game data URL, the six headers and the real curl client work on the live site (docs/09).
+- That a Saturday day list holds a game of BOTH leagues (the default day is a guess).
+- Windows; the 39 HAR tests; the 84 database tests; time and memory on the Render host.
+
+### Decisions and assumptions
+1. **The season and stage check is not built, although the task text called it known.** The prompt listed as a known fact that a stale season-bound value "must end in a typed error, never a half result". BUILD_LOG (A17 step 2, the A17 summary, A17d step 1) says it is planned and not built, and a search of `src/` confirms that no code outside the readers uses `season_num` or `stage_num`. D48 records the rule AND that it is not built. I changed no adapter or parser (not part of this step). The smoke test's goal count comparison is the only early warning today.
+2. **The fixtures request is a day list, not a league request.** The prompt asked for "the fixtures of BOTH leagues (one request each)". That is what it does (two requests), but both are the same day list URL, for ONE day. So the test needs a day: default the next Saturday after today, override `FANFEED_SMOKE_SCORES365_DAY`. If that Saturday has no game of one league (a break, or `onlyMajorGames=true` hides it), the check "more than zero fixtures" fails with a text that says so and names the override. That is a false alarm, not a source change.
+3. The smoke test calls the fixtures adapter with its own arguments through `registry.adapter(...)` and a type check, because the A06b protocol method takes none.
+4. "Kickoffs valid" is: a UTC time (offset 0). The kickoff type is already validated by the record model.
+5. Lineups "both teams present" is: exactly two team names, and the teams of the goal events are among them.
+6. Live state is not asked in the smoke test (the prompt lists fixtures, events and lineups; at most four requests).
+7. The smoke test uses default settings (`Settings()`), not the environment, so the owner's other variables cannot change it; only the 365Scores attempts are changed, on a copy.
+8. D46 to D48 are builder choices or records of a status, not yet confirmed by the owner.
+
+### Open problems
+- The season and stage check (D48, docs/09).
+- The A19 row of the roadmap says "assists empty", the samples show assists.
+- The smoke test was never run live: every statement about the live site stays UNVERIFIED.
+
+## A17d summary
+
+### What A17d built (steps 1 to 4)
+1. Step 1: the shared pieces (`check_game_id`, `fetch_scores365`), the fixtures adapter and the live state adapter.
+2. Step 2: the events adapter and the lineups adapter.
+3. Step 3: the registry entries for all four adapters and the capability query answers (no registry change).
+4. Step 4: the opt-in smoke test (at most four requests), the decisions D46 to D48, the open items, the roadmap check (no change) and this summary.
+No linking to our games, teams or players (A18), no saving, no scheduling, no fallback switch (A19).
+
+### The four adapters and their requests
+| Adapter | Method | Request, in one line |
+|---|---|---|
+| Fixtures | `fetch_fixtures(league_key, day)` | `GET` the day list `/web/games/allscores/` for ONE day (all competitions), the league picked out by competition id (7, 11) |
+| Live state | `fetch_live_state(game_id)` | `GET` the game data `/web/game/?gameId={id}`, full form, one game |
+| Events | `fetch_events(match)` | the same game data URL, parsed for goals, cards and substitutions |
+| Lineups | `fetch_lineups(match)` | the same game data URL, parsed for starters and bench |
+Host `webws.365scores.com`, query start `appTypeId=5&langId=1&timezoneName=Asia%2FCalcutta&userCountryId=80`, six headers, no cookie, no authorization, no `lastUpdateId`. All from `request_config.py` and `_notes.md`.
+
+### The registry result and the capability query
+`register_default_adapters` registers the four adapters, each for its own capability only, on the one 365Scores `ResilientFetcher`. 365Scores has no ratings adapter (asking gives `AdapterNotRegisteredError`). `sources_with`: fixtures Flashscore and 365Scores; live state 365Scores only; match detail Flashscore and 365Scores; lineups 365Scores only; ratings Rubiscore only. The registry has no primary or fallback notion (open question).
+
+### Everything still UNVERIFIED
+That any 365Scores URL, header or request choice works on the live site (the smoke test is the first real answer); `onlyMajorGames=true` hiding a game; whether a day list holds both leagues on the default smoke day; the meaning of the status codes and of every state no sample shows (postponed, abandoned, extra time, a shoot-out, a game not started in the game data, an unpublished lineup); that `extraPlayers[0]` is always the assist; that event `order` and ids are stable between polls; the `startTime` offset of the statistics answers; the season and stage numbers (not even compared with an answer); the real host's time and memory; Windows; the 39 HAR tests in this environment.
+
+### Open questions for A18
+1. Linking needs the 365Scores team ids and names. The records carry `home_source_team_id` and the payload team names: may A18 add them as aliases (D28) only through seed migrations?
+2. The adapters do not compare the game id in the answer with the id asked for: raise or warn, before anything is saved (docs/09)?
+3. Should the season and stage check (D48) be built before A18, or in A19?
+4. How is the fallback role expressed, and does 365Scores serve live state and lineups alone until Flashscore has such adapters (docs/09, A17d step 3 question)?
+5. Which games and how often feed the fallback (A19): only games Flashscore failed on, or all live games? (A17c question 5, still unanswered.)
+6. The owner's smoke test result: which day and game were used, and did both leagues have fixtures?
+
+## Owner steps for next build
+One step, in cmd: extract `build_35.zip` over the project folder, run the full check, then the optional real-world test (three separate lines), then push.
+
+1. Run these in cmd, in the project folder (the full check, one line):
+```
+uv sync --locked && uv run ruff check . && uv run ruff format --check . && uv run mypy . && uv run pytest && uv run python -m fanfeed.tools.samples check
 ```
 If only the format check fails, run `uv run ruff format .` and then the same line again. If anything else fails, send the output back.
+
+Then the optional real-world test, at most four real requests to 365Scores (at least 6 seconds, the source rate limit). Each line on its own:
+```
+set FANFEED_SMOKE_SCORES365=1
+uv run pytest tests\integration -k scores365 -s -v
+set FANFEED_SMOKE_SCORES365=
+```
+Paste back the printed output (it shows only counts and three items per list). If a league shows "no fixtures", that day may simply hold no game of it: you can try another day with `set FANFEED_SMOKE_SCORES365_DAY=2026-12-20` (and empty it afterwards). Then push:
+```
+git add -A && git commit -m "A17d step 4, 365Scores smoke test and docs" && git push
+```
