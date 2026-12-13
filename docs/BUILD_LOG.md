@@ -5163,11 +5163,56 @@ The meaning of each status row and of the states above; that the URLs, headers, 
 5. Assists exist in 365Scores (`extraPlayers[0]`); D3 expected none. May the goal record carry them for the fallback?
 6. No sample shows a probable lineup or a game data of a game not started: should a missing `events` list or lineup be an empty result (valid) or a raise?
 
-## Owner steps for next build
-One step, in cmd, in the project folder:
+## A17b step 1: event mapping, minute, team side, record room
 
-1. Extract `build_32.zip` over the project folder, run the full check, then push:
+**Environment.** Code, `uv sync --locked`, ruff and the full check ran. No live 365Scores request.
+
+### What changed
+- New in `src/fanfeed/sources/scores365/`: `event_kinds.py`, `event_minute.py`, `event_side.py`.
+- Edited `src/fanfeed/sources/records.py` (record extension, below).
+- New `tests/unit/test_scores365_event_mapping.py`. No dependency, setting or sample change.
+
+### Event mapping table
+Key: `eventType.id` + `eventType.subTypeId`. Counted with a regular expression over the raw text of the finished (F) and live (L) game data samples, and again by loading the JSON.
+
+| Raw pair | Raw names | Our kind | F | L |
+|---|---|---|---|---|
+| 1, 1 | Goal / Field Goal | goal, regular | 10 | 0 |
+| 1, 3 | Goal / Penalty | goal, penalty | 1 | 0 |
+| 2, -1 | Yellow Card | card, yellow | 2 | 3 |
+| 1000, -1 | Substitution | substitution | 9 | 0 |
+| 11, 25 | Goal Disallowed / Var | unmapped on purpose | 0 | 1 |
+
+### Decisions
+- Own goals: unobserved. Which team they count for is unknown. An unknown goal subtype is unrecognised.
+- Penalty goals: subtype 3, no `extraPlayers`. A penalty goal is an ordinary goal record.
+- Missed penalties, red cards, second yellows: unobserved, so unrecognised. The raw ids and names stay in the lookup result.
+- VAR: a cancelled goal IS shown (live sample), but it has no `playerId`, and event records have no status field. No `voided` record can be built, so it is unmapped.
+- Coach card (`notInPlay: true`, live sample): the table maps it as a yellow card. Step 2 must decide whether to keep it.
+- Assists: they exist. `extraPlayers[0]` on a goal (10 of 11 goals; see A17 step 1). Absent stays None.
+- Substitution: `playerId` comes on, `extraPlayers[0]` goes off.
+
+### Minute and side
+- Minute: `gameTime` (float) is the minute; `addedTime` is separate (0 means none; 5 and 9 seen). The display (`90'`) hides added time. No text such as `45+2`, extra time or shoot-out marker was seen.
+- Side: `competitorId` is a team id. The game data holds ids and names; payload names win, and caller names must match them exactly.
+
+### Record extension
+All optional, default None: `source_player_id` (goal, card, lineup entry), `assist_source_player_id` (goal), `player_on_source_id` and `player_off_source_id` (substitution). The lineup entry already had `shirt_number` and `position`. No assembly was built.
+
+### Real output of the checks
+- `uv sync --locked`, `ruff check`, `ruff format --check`, `mypy` (320 files): passed.
+- `pytest`: 4868 passed, 88 skipped, 39 errors (the known missing `HANDMADE_small.har`, left out of the zip).
+- `samples check`: no rule violations. `GET /health`: 200.
+- Sample checksums in `tests/fixtures/scores365/`: identical before and after.
+
+### Not verified
+Anything in the live site; every unobserved state above; `extraPlayers[0]` as assist on other matches.
+
+### Open problems
+For step 2: skip and count coach cards and disallowed goals? Should an unknown event kind raise, or be skipped and counted?
+
+## Owner steps for next build
+One step, in cmd: extract `build_33.zip` over the project folder, run the full check, then push:
 ```
-uv sync --locked && uv run ruff check . && uv run ruff format --check . && uv run mypy . && uv run pytest && uv run python -m fanfeed.tools.samples check && git add -A && git commit -m "A17a step 4, 365Scores sweep and summary" && git push
+uv sync --locked && uv run ruff check . && uv run ruff format --check . && uv run mypy . && uv run pytest && uv run python -m fanfeed.tools.samples check && git add -A && git commit -m "A17b step 1, 365Scores event mapping" && git push
 ```
-If it stops, send the output.

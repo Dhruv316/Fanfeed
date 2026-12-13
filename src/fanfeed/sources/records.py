@@ -160,6 +160,8 @@ class GoalRecord(_EventRecordBase):
     type: Literal[EventType.GOAL] = EventType.GOAL
     player_name: PlayerName
     assist_player_name: PlayerName | None = None
+    source_player_id: NonEmptyStr | None = None
+    assist_source_player_id: NonEmptyStr | None = None
 
     @model_validator(mode="after")
     def _check_assist(self) -> Self:
@@ -175,6 +177,7 @@ class CardRecord(_EventRecordBase):
     type: Literal[EventType.CARD] = EventType.CARD
     player_name: PlayerName
     colour: CardColour
+    source_player_id: NonEmptyStr | None = None
 
 
 class SubstitutionRecord(_EventRecordBase):
@@ -183,6 +186,8 @@ class SubstitutionRecord(_EventRecordBase):
     type: Literal[EventType.SUBSTITUTION] = EventType.SUBSTITUTION
     player_on_name: PlayerName
     player_off_name: PlayerName
+    player_on_source_id: NonEmptyStr | None = None
+    player_off_source_id: NonEmptyStr | None = None
 
     @model_validator(mode="after")
     def _check_players(self) -> Self:
@@ -202,6 +207,7 @@ class LineupEntryRecord(MatchRecord):
     role: LineupRole
     shirt_number: ShirtNumber | None = None
     position: NonEmptyStr | None = None
+    source_player_id: NonEmptyStr | None = None
 
 
 class PlayerRatingRecord(MatchRecord):
