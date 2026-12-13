@@ -6122,9 +6122,65 @@ The 39 errors are the known missing `HANDMADE_small.har` (left out of the zip). 
 - A game of a competition that is not configured gives an empty live state result, not an error.
 - Fixtures cover one day per call; two leagues on one day cost two identical requests.
 
+## A17d step 2: events and lineups adapters (build 35)
+
+**Environment.** Code and ruff ran in the locked environment (`uv sync --locked`, Python 3.13.14, ruff 0.17.6). Packages were available; no live site was requested.
+
+### What changed
+- New `src/fanfeed/sources/scores365/events_adapter.py` (`Scores365EventsAdapter.fetch_events(match)`) and `lineups_adapter.py` (`Scores365LineupsAdapter.fetch_lineups(match)`).
+- New `tests/unit/test_scores365_events_adapter.py` and `test_scores365_lineups_adapter.py` (37 tests). They reuse `tests/fakes/scores365_adapter.py` unchanged.
+- Edited: this file. No earlier code, test, configuration, dependency, ruff setting or sample changed. The step 1 shared pieces are reused as they are.
+
+### The requests
+| Adapter | URL | Where it came from in `_notes.md` |
+|---|---|---|
+| Events | `https://webws.365scores.com/web/game/?appTypeId=5&langId=1&timezoneName=Asia%2FCalcutta&userCountryId=80&gameId={id}` | entries `match_detail_finished_20261211-103835.json` and `match_detail_live_20261129-164915.json` |
+| Lineups | the same URL | the same two entries |
+
+- Both are `GET`, expect JSON, without `lastUpdateId`, with the six headers of "A17 step 2: request configuration". No parameter is dropped. No cookie or authorization header.
+- The lineups use the SAME request form as the events (and the live state): they sit in the game data (A17 part 2a). `lineups_live_20261129-164927.json` is lineup insights, not a lineup, and is not used. Each adapter still makes its own request.
+
+### Sample that serves each end-to-end test (`ReplayFetcher`)
+| Adapter | Sample | Result |
+|---|---|---|
+| Events, finished | `match_detail_finished_20261211-103835.json` | 22 records, 0 skipped; goals Atletico Madrid 5, Real Betis 6 (agrees with the external hint; hint only) |
+| Events, live | `match_detail_live_20261129-164915.json` | 2 records (cards), 2 skipped (coach card, disallowed goal) |
+| Lineups, finished | `match_detail_finished_20261211-103835.json` | 46 records: 11 starters and 12 bench per team; 6 skipped |
+| Lineups, live | `match_detail_live_20261129-164915.json` | 40 records: 11 starters and 9 bench per team; 7 skipped |
+
+Each result equals the parser called directly on the same saved sample.
+
+### Real output of checks
+```
+uv sync --locked               ok
+uv run ruff format .           run after the code change (1 file reformatted), then clean
+uv run ruff check .            All checks passed!
+uv run ruff format --check .   362 files already formatted
+uv run mypy .                  Success: no issues found in 344 source files
+uv run pytest                  5321 passed, 88 skipped, 39 errors
+samples check (run by itself)  exit 0, "No rule violations."
+/health (local start)          200, database not_configured
+```
+The rule 4 line run as one chain stops at pytest here (exit 1) because of the 39 known errors (`HANDMADE_small.har` is left out of the zip), so `samples check` was run by itself. Before this step: 5284 passed, 88 skipped, 39 errors; 5284 + 37 = 5321. All 16 files in `tests/fixtures/scores365/` have the same SHA-256 before and after.
+
+### What was NOT verified
+- That the URL or headers work on the live site, and the real curl client with these adapters.
+- Windows; the 39 HAR tests; the 88 skipped tests; time and memory on the Render host.
+- Game data of a game not started, at half time or with unpublished lineups (no sample).
+
+### Decisions and assumptions
+1. No team name parameters: the parsers accept them only as an optional cross-check, and the payload holds the names (A17b team side form). So the prompt's missing-name and swapped-name tests do not apply.
+2. The input is a `SourceMatchRef`, as the A06b protocols and the Flashscore events adapter define. Its `match_id` is the 365Scores game id. A blank id is refused by `SourceMatchRef` itself.
+3. The parsers are named `parse_scores365_match_events` and `parse_scores365_lineups` (the prompt's `parse_match_events`, `parse_lineups`).
+
+### Open problems
+- The adapters do not compare the game id in the answer with the id asked for. The records carry the id from the answer. Proposal: decide before A14a saves anything.
+- A game data answer with no `events` list raises in both parsers (A17c open question 2), so lineups published before kickoff might raise. UNVERIFIED: no sample of a game not started.
+- Events, lineups and live state each request the same URL (three requests per game). Sharing one fetch is possible later, not built.
+
 ## Owner steps for next build
 One step, in cmd: extract `build_35.zip` over the project folder, run the full check, then push:
 ```
-uv sync --locked && uv run ruff check . && uv run ruff format --check . && uv run mypy . && uv run pytest && uv run python -m fanfeed.tools.samples check && git add -A && git commit -m "A17d step 1, 365Scores fixtures and live state adapters" && git push
+uv sync --locked && uv run ruff check . && uv run ruff format --check . && uv run mypy . && uv run pytest && uv run python -m fanfeed.tools.samples check && git add -A && git commit -m "A17d step 2, 365Scores events and lineups adapters" && git push
 ```
 If only the format check fails, run `uv run ruff format .` and then the same line again. If anything else fails, send the output back.
