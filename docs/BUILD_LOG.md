@@ -5416,8 +5416,193 @@ Anything on the live site; a lineup that is probable or not published (no sample
 - Should the check events versus lineups raise or only warn when an event player is not in the lineup (for example a coach card, which is already skipped) or a substituted-on player is a starter?
 - Should a Missing player or the coach ever be needed by those checks (the coach Arteta has a card event)? Today neither is a lineup record.
 
+## A17b step 4: consistency checks and summary
+
+**Environment.** I could run code, `uv sync --locked`, ruff (lockfile version), mypy, pytest and the service (Python 3.13). Internet only to the package hosts (a request to the package index returned 200); no 365Scores request was made. The only data read is the real samples.
+
+### What changed
+- New `tests/unit/test_scores365_consistency.py` (16 tests). No source code under `src/` changed: the tests found no bug.
+- `docs/07_ROADMAP_AND_BUILD_PLAN.md`: the A17b row and the other rows were checked and still match what was built (no change needed); the "Sample needs" row for A17 to A18 got the samples the sweep shows missing (below).
+- `docs/BUILD_LOG.md`: this section, "A17b summary", new owner steps (the previous owner steps were replaced).
+- No dependency, setting, record model, sample or earlier test was changed.
+
+### The sweep (the A17 coverage table decides which sample goes to which parser)
+| Sample | Parser | Records | Skipped |
+|---|---|---|---|
+| `match_detail_finished_20261211-103835.json` (F, game 4750769) | `parse_scores365_match_events` | 22 | 0 |
+| F | `parse_scores365_lineups` | 46 | 6 (4 Missing + 2 coaches) |
+| `match_detail_live_20261129-164915.json` (L, game 4741992) | `parse_scores365_match_events` | 2 | 2 (VAR entry, coach card) |
+| L | `parse_scores365_lineups` | 40 | 7 (5 Missing + 2 coaches) |
+| `live_list_na_20261129-092659.json`, `fixtures_na_20261211-103835.json` | not parsed: day lists, games only; used only as the A17a side of the cross-parser check | | |
+| `fixtures_na_20261211-104139.json` | not parsed: LaLiga standings | | |
+| `unlabeled_unlabeled_20261129-092718.json` | not parsed: Premier League standings | | |
+| `unlabeled_unlabeled_20261129-092715.json` | not parsed: catalogue of popular teams | | |
+| `lineups_live_20261129-164927.json` | not parsed: availability metrics, not a lineup | | |
+| `match_detail_live_20261129-164915-2.json`, `match_detail_finished_20261211-103835-2.json`, `match_detail_finished_20261211-104132.json` | not parsed: statistics (D18) | | |
+| `match_detail_live_20261129-164952.json` | not parsed: news | | |
+| `match_detail_finished_20261211-103836.json` | not parsed: odds teaser of two OTHER games | | |
+| `match_detail_finished_20261211-103836-2.json` | not parsed: play-by-play preview | | |
+| `match_detail_finished_20261211-104008.json` | not parsed: suggested games | | |
+| `_notes.md`, `.gitkeep` | not samples | | |
+
+Records plus skipped equal the raw entries: events 22 and 4; lineup members 52 and 47 (26+26 and 24+23), counted by `json.loads`. The inventory test fails if a file is in neither the parsed nor the not-parsed list.
+
+### Events versus lineups (real samples, 0 mismatches)
+Checked per record, by source player id when both sides have one (always the case here), and the name must also be equal:
+- 11 goal players, 10 assist players, 4 card players, 9 players on and 9 players off (F and L together): every one is in the lineup of the SAME team. Mismatches: 0. Nothing needed explaining (`EXPLAINED_MISMATCHES` in the test is empty; a new mismatch fails the test until it is explained or the parser bug is fixed).
+- Every player coming on is a bench player (role `bench`).
+- Substitutions against the lineups: the raw lineup member carries a `substitution` object (`playerId` = the player who went off, `time` = minute). The set (team, player on, player off, minute) built from those objects is EQUAL to the set built from the 9 substitution events (5 + 4 members; 9 events; none in L). So every bench player who came on is the "player on" of exactly one event, and every event is explained by one lineup member.
+- Every substituted-off player is a starter (all 9 are) or a bench player who came on. A player never comes on twice or goes off twice.
+- Cards: L has a card for the coach (skipped by step 2), so no card record names a non-player. Arsenal's yellow cards at 12' and 13' (Calafiori, Merino) are lineup players.
+- Mutation checks (player on id read from the off player; wrong team name on events) made 2 and 4 of the new tests fail; the file was restored byte for byte.
+
+### Cross-parser agreement with A17a (same game id)
+- Fixture records come from the day list that holds the game: F from `fixtures_na_20261211-103835.json` (game 4750769: Atletico Madrid v Real Betis), L from `live_list_na_20261129-092659.json` (game 4741992: Arsenal v Manchester City).
+- The set of lineup team names equals {fixture home, fixture away}; event team names are within it; passing the fixture names as the caller names gives results EQUAL to the payload-name parse; the home lineup block comes first.
+- Goal events per team equal the live state record's score of the same game data sample: F Atletico Madrid 5, Real Betis 6 (sample 5.0 and 6.0); L 0 and 0. External hint (hint only): 5 and 6: agrees. No own goal is in the samples, so a goal counts for the team on the event.
+
+### Invariants on all records (F and L, both parsers, 110 records)
+- Every record re-validates against its model; `source` is 365Scores; `fetched_at` is UTC-aware and equals the response's; no datetime field is naive; `body_sha256` is present and equals the SHA-256 of the body; `match_id` is the game id.
+- Every `source_player_id` (and assist, player on, player off id) is non-empty text without surrounding spaces; in the real samples every lineup entry and every event record has one.
+- No lineup player appears twice for a team (checked by id and by name).
+- Largest event minute seen: 90 (with added time 5 and 9, so 90+9; the minute field never goes above 90 in these samples). The test bound is 130, a sanity bound written in the test, NOT a source rule: A17c will document the bound it hardens with.
+- Assists: a goal record has an assist exactly when the raw event has a non-empty `extraPlayers` (10 of 11 goals; the penalty has none), and the assist id equals `extraPlayers[0]`.
+
+### Time and memory (this build host, Linux, Python 3.13; `tracemalloc` ON, which slows parsing a lot)
+| What | Time | Peak (`tracemalloc`) |
+|---|---|---|
+| Both parsers over both assigned samples (4 parses, 110 records) | 59 to 62 ms (3 runs) | 703 KiB |
+| Largest sample (F, 134,727 bytes), both parsers | 36 to 40 ms (3 runs) | 675 KiB |
+Without `tracemalloc` the step 2 and step 3 numbers apply (1.8 ms and 3.7 ms for F). The test asserts only generous bounds (30 s and 10 s, 64 MiB), far below the 512 MB host.
+
+### Network, determinism, samples
+- Both parsers take a `RawResponse` and have no fetcher, so a socket `connect` and `getaddrinfo` that raise are patched in; both were called 0 times, and parsing again gives equal results.
+- A test hashes the real samples before and after running both parsers and compares: equal (the session guard does the same for the whole run). Tests that need the real samples skip with a reason when they are absent.
+
+### Real output of the checks (the line of FORMATTING RULES rule 4)
+```
+uv sync --locked                 Resolved 39 packages / Checked 37 packages  -> OK
+uv run ruff check .              All checks passed!
+uv run ruff format --check .     344 files already formatted
+uv run mypy .                    Success: no issues found in 326 source files
+uv run pytest                    4981 passed, 88 skipped, 39 errors
+uv run python -m fanfeed.tools.samples check   No rule violations. (exit 0)
+```
+- Because the 39 known errors make pytest exit non-zero, the `&&` chain stops there in this build host; `samples check` was run separately and passed. On the owner's machine the `.har` file exists.
+- `ruff format .` was run after every code change (one test file reformatted, then clean).
+- 4965 passed before, 4981 now: 16 new tests, none skipped, none weakened or deleted. The 88 skips are `tests/integration` (database and opt-in smoke tests).
+- The 39 errors are the known `FileNotFoundError` for `tests/fixtures/tool_tests/HANDMADE_small.har` (all 39 `E` lines name it; none other). Not new failures.
+- `GET /health` on `PORT=18080`: HTTP 200, `"status":"ok"`, database `not_configured`.
+- Mypy had one error in the first draft of the new test (an untyped list); fixed, not a source change.
+
+### Sample checksums (SHA-256, all 16 files of `tests/fixtures/scores365/`, `.gitkeep` and `_notes.md` included)
+Before:
+```
+e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855  .gitkeep
+59dc0d1d937b8f27060c7fa74949db92c0b64b3383c9abe249930407708cd8c5  _notes.md
+23aab7dc03151050bce6a7499014626f7157508ae06b74fdcfe1fec8f58eef89  fixtures_na_20261211-103835.json
+556a30c2812b8183de44913a799bdb6ea4a3917f03d6c270333fbaaa0336c517  fixtures_na_20261211-104139.json
+3d768d3970308254e00bed63d54b34f34ba51a6996c85fc349bd9f677bfb924b  lineups_live_20261129-164927.json
+3cfc3ec5f0eb1aebec3556d2237d1b2d0488fdc369a88d7690a75e688c4ecb65  live_list_na_20261129-092659.json
+aa71763bac78dceeb79dc5c503cce7de40ae674fe83cc2b00b235ccfd8532c87  match_detail_finished_20261211-103835-2.json
+0ac271619edc02579ccc8f054e9be894390610e2368baca90b08a774b80f1d4d  match_detail_finished_20261211-103835.json
+07f4ad0474d285c64802c23e858aeda842f3af89623c2756a00a6cc23c80dd0c  match_detail_finished_20261211-103836-2.json
+33bba5bd1793d9f2d9f8de1fb9f5aa5e7157c811d4ee181d62ccea3c947f36c5  match_detail_finished_20261211-103836.json
+e3d8da508be81f7ca655fbb4551b44a301a1e7758a124a4c0b5be6f5ba69b3e3  match_detail_finished_20261211-104008.json
+cbed3f2ef0e00742c22495c050b47056947eb9a3665c860ae4f5b7e06e7a2031  match_detail_finished_20261211-104132.json
+475b0148dd5e9948c3936597ba83cd458e132586ffc6ec0551fd23917f07f407  match_detail_live_20261129-164915-2.json
+93c9966bfe9b16135f47d9e1f2b0e88fd45cbac0a615841f6b3c3f4930f7661b  match_detail_live_20261129-164915.json
+b5a199720792d893c6db92c68f176d82e653e51aae9101635a2d788045ba46dc  match_detail_live_20261129-164952.json
+06f8947f729c784f921646379710cb5416276f088d7d5c4969d5d57e82b97b85  unlabeled_unlabeled_20261129-092715.json
+6d86a31180dec7f09e48fbbbebd626bb7d67ae77d0c82c067d2dc29011c2e8b3  unlabeled_unlabeled_20261129-092718.json
+```
+After:
+```
+e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855  .gitkeep
+59dc0d1d937b8f27060c7fa74949db92c0b64b3383c9abe249930407708cd8c5  _notes.md
+23aab7dc03151050bce6a7499014626f7157508ae06b74fdcfe1fec8f58eef89  fixtures_na_20261211-103835.json
+556a30c2812b8183de44913a799bdb6ea4a3917f03d6c270333fbaaa0336c517  fixtures_na_20261211-104139.json
+3d768d3970308254e00bed63d54b34f34ba51a6996c85fc349bd9f677bfb924b  lineups_live_20261129-164927.json
+3cfc3ec5f0eb1aebec3556d2237d1b2d0488fdc369a88d7690a75e688c4ecb65  live_list_na_20261129-092659.json
+aa71763bac78dceeb79dc5c503cce7de40ae674fe83cc2b00b235ccfd8532c87  match_detail_finished_20261211-103835-2.json
+0ac271619edc02579ccc8f054e9be894390610e2368baca90b08a774b80f1d4d  match_detail_finished_20261211-103835.json
+07f4ad0474d285c64802c23e858aeda842f3af89623c2756a00a6cc23c80dd0c  match_detail_finished_20261211-103836-2.json
+33bba5bd1793d9f2d9f8de1fb9f5aa5e7157c811d4ee181d62ccea3c947f36c5  match_detail_finished_20261211-103836.json
+e3d8da508be81f7ca655fbb4551b44a301a1e7758a124a4c0b5be6f5ba69b3e3  match_detail_finished_20261211-104008.json
+cbed3f2ef0e00742c22495c050b47056947eb9a3665c860ae4f5b7e06e7a2031  match_detail_finished_20261211-104132.json
+475b0148dd5e9948c3936597ba83cd458e132586ffc6ec0551fd23917f07f407  match_detail_live_20261129-164915-2.json
+93c9966bfe9b16135f47d9e1f2b0e88fd45cbac0a615841f6b3c3f4930f7661b  match_detail_live_20261129-164915.json
+b5a199720792d893c6db92c68f176d82e653e51aae9101635a2d788045ba46dc  match_detail_live_20261129-164952.json
+06f8947f729c784f921646379710cb5416276f088d7d5c4969d5d57e82b97b85  unlabeled_unlabeled_20261129-092715.json
+6d86a31180dec7f09e48fbbbebd626bb7d67ae77d0c82c067d2dc29011c2e8b3  unlabeled_unlabeled_20261129-092718.json
+```
+The two lists are identical (`diff` empty).
+
+### What was NOT verified
+Anything on the live site; every state no sample shows (own goal, red card, second yellow, missed penalty, VAR-confirmed goal, extra time or shoot-out events, a lineup that is probable, unpublished or of an abandoned game, a status other than 1 to 4); that `extraPlayers[0]` is the assist and that the lineup `substitution` object is the substitution on any match but F; that event `order` and member `id` are stable between polls; timing on the real 512 MB host (the numbers above are from this build host).
+
+### Decisions and assumptions
+- The events-versus-lineups check is a test that lists every mismatch and fails only on one that is not in `EXPLAINED_MISMATCHES` (empty): this keeps it informational on real data but makes a new quirk visible.
+- The raw lineup `substitution` object is read only inside the test as independent evidence; no source code reads it and no record carries it.
+- A goal counts for the team on the event (no own goal observed).
+- Time and memory are measured with `tracemalloc`, which makes the parse about 10 to 20 times slower than a plain run; the bounds are generous so the test cannot be flaky.
+
+### Open problems
+1. Own goals, red cards, second yellows, missed penalties and VAR-confirmed goals have no sample, so their mapping (and an own goal's team side) cannot be checked.
+2. The lineup reader counts a member with no whole-number `id` or `status` as a coach marker (step 3, open problem 1).
+3. The two day lists used for the cross-parser check are the only A17a data of these games; a live game state is not compared (captured hours apart).
+
+## A17b summary
+
+### What A17b built (steps 1 to 4)
+1. Step 1: the event mapping table (`event_kinds.py`), minute reading (`event_minute.py`), team side (`event_side.py`) and the optional record fields.
+2. Step 2: `parse_scores365_match_events` with `Scores365EventError` and its real-sample tests.
+3. Step 3: the lineup mapping (`lineup_mapping.py`) and `parse_scores365_lineups` with `Scores365LineupError`.
+4. Step 4: the consistency checks (events versus lineups, cross-parser agreement with A17a, invariants, time and memory), the sample-needs update and this summary. No source change.
+
+Not built: duplicates, truncation, empty answer, contract kit, adapters, registry, smoke test (A17c), linking (A16, A18), dedupe keys, pipelines and database (A14, A14a), the fallback switch (A19).
+
+### The final event mapping table (key: `eventType.id` + `subTypeId`)
+| Raw pair | Raw names | Our kind | F | L |
+|---|---|---|---|---|
+| 1, 1 | Goal / Field Goal | goal | 10 | 0 |
+| 1, 3 | Goal / Penalty | goal (an ordinary goal record: the record cannot tell it apart) | 1 | 0 |
+| 2, -1 | Yellow Card | card, yellow (a card with `notInPlay` true, the coach, is skipped and counted) | 2 | 3 (1 coach) |
+| 1000, -1 | Substitution | substitution (`playerId` on, `extraPlayers[0]` off) | 9 | 0 |
+| 11, 25 | Goal Disallowed / Var | not mapped on purpose: skipped and counted | 0 | 1 |
+Any other pair: skipped, counted and warned with the numeric ids only.
+
+### How the special cases appear
+- Own goals: unobserved; unrecognised and skipped today.
+- Penalties: observed once (1/3, F 81', no assist); an ordinary goal record.
+- Second yellows and red cards: unobserved; unrecognised and skipped today.
+- Cancelled goals: observed once in L as VAR "Goal Disallowed", with no player; skipped and counted, no record. The live score is 0-0.
+- Assists: present (`extraPlayers[0]`, 10 of 11 goals in F); the assist stays empty when the source gave none (the penalty).
+
+### The lineup mapping
+Lineups are `game.homeCompetitor.lineups.members` and `game.awayCompetitor.lineups.members`. The marker is the member's `status`: 1 Starting is starter, 2 Substitute is bench, 3 Missing is skipped and counted, 4 Management (the coach) is skipped and counted by the reader. Roles seen: starter and bench; every team has 11 starters (F: 12 bench each side; L: 9 each). Position vocabulary (raw `position.name`, not mapped): Goalkeeper, Defender, Midfielder, Attacker. `shirt_number` is `jerseyNumber` (1 to 82 seen); `source_player_id` is the member `id` (the same id as `playerId` in events).
+
+### The team side form
+`homeCompetitor` or `awayCompetitor` of the game data, matched with `competitorId` on events; the record carries the PAYLOAD team name, and caller names must equal it.
+
+### Record extension
+Step 1 only: optional `source_player_id`, `assist_source_player_id`, `player_on_source_id`, `player_off_source_id` (default None). Steps 2 to 4 added none.
+
+### The largest minute seen
+90 (with added time 5 and 9); no extra-time minute exists in the samples.
+
+### Everything still UNVERIFIED
+The live site and all request details; the unobserved kinds above; `notInPlay`'s meaning beyond one coach card; that `order` and ids are stable between polls; `extraPlayers[0]` as the assist on other games; a lineup that is not published or of an abandoned game; the meaning of statuses other than 1 to 4; the real host's time and memory.
+
+### Open questions for A17c
+1. Should an unknown event kind in a game of our leagues stay "skipped and warned", or raise, as an unknown status does?
+2. The event records have no raw-kind field and no cancelled state (a penalty looks like any goal; a disallowed goal has no record). Do you want an optional `raw_kind` and a cancelled marker (a record extension)? A17c's contract kit may need them.
+3. Which maximum minute should the hardening use (90, plus 30 for extra time, plus added time)? The step 4 test uses a sanity bound of 130.
+4. The reader treats a lineup member without a whole-number `id` or `status` as a coach marker: may A17c make the reader report such members separately?
+5. An empty answer (HTTP 204), a game not started (no `events`, `lineups`) and unpublished lineups: valid empty result (A06b) for all three?
+
 ## Owner steps for next build
 One step, in cmd: extract `build_33.zip` over the project folder, run the full check, then push:
 ```
-uv sync --locked && uv run ruff check . && uv run ruff format --check . && uv run mypy . && uv run pytest && uv run python -m fanfeed.tools.samples check && git add -A && git commit -m "A17b step 3, 365Scores parse_lineups" && git push
+uv sync --locked && uv run ruff check . && uv run ruff format --check . && uv run mypy . && uv run pytest && uv run python -m fanfeed.tools.samples check && git add -A && git commit -m "A17b step 4, 365Scores consistency checks and summary" && git push
 ```
