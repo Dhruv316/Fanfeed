@@ -5309,8 +5309,115 @@ Anything on the live site; every kind in "not show" above; that `extraPlayers[0]
 - What goes into `position`: the raw `position.name` (for example "Goalkeeper") as given, or the short `formation.shortName`?
 - Is a team with no `lineups` object (not published) an empty result or an error?
 
+## A17b step 3: lineup mapping and parse_lineups
+
+**Environment.** Code, `uv sync --locked`, ruff, mypy, pytest and the service ran. Internet only to the package hosts; no 365Scores request was made. Only the real samples were read.
+
+### What changed
+- New `src/fanfeed/sources/scores365/lineup_mapping.py` (the mapping, typed frozen rows `LINEUP_STATUS_ROWS`, `lookup_lineup_status`).
+- New `src/fanfeed/sources/scores365/lineups_parser.py`: `parse_scores365_lineups(raw, *, home_team_name=None, away_team_name=None)` and `Scores365LineupError` (a `SourceFormatError` with `position` and `step`). The name follows `parse_scores365_match_events`, so it does not clash with Flashscore names.
+- New `tests/unit/test_scores365_lineups_parser.py` (39 tests).
+- Edited `docs/BUILD_LOG.md` only. No dependency, setting, sample, record model, reader or earlier test was changed. No bug was found in earlier steps.
+
+### The lineup mapping (evidence: finished F = game 4750769, live L = game 4741992)
+The lineups sit in the game data, under `game.homeCompetitor.lineups.members` and `game.awayCompetitor.lineups.members` (A17 part 2a). Starter or bench is the member's own `status` (whole number) with `statusText`. Counted by `json.loads` with a `Counter` per side, and by `str.count` of `"statusText":"..."` in A17 part 2a (agree).
+
+| `status` | `statusText` | Our role | F | L |
+|---|---|---|---|---|
+| 1 | Starting | starter | 22 | 22 |
+| 2 | Substitute | bench | 24 | 18 |
+| 3 | Missing | not a lineup entry (injured or doubtful): skipped, counted | 4 | 5 |
+| 4 | Management | not a lineup entry (the coach): skipped, counted (by the reader) | 2 | 2 |
+
+No other status value is in the samples: "not observed in samples". An unknown status is skipped, counted and warned (ids only), never guessed. A `statusText` that contradicts its `status` raises (step `marker`); a missing text is accepted.
+
+**Record fields.** `match_id` = `game.id` as text. `team_name` = payload name of the side's team (step 1 rule; caller names must be equal). `player_name` = `game.members[].name` as written. `source_player_id` = the lineup member `id` as text (the same id as `playerId` in the events; the `athleteId` is a different number in every case: 0 of 99 lineup members have `athleteId` equal to `id`). `role` from the table. `shirt_number` = `jerseyNumber`. `position` = raw `position.name`.
+
+**Position vocabulary (raw, NOT mapped).** The A06b `position` is free text with no defined vocabulary, so the raw `position.name` is carried. Counts over the players that become records (status 1 or 2):
+- F (46 players): Goalkeeper 5, Defender 16, Midfielder 14, Attacker 11 (home: GK 3, Def 8, Mid 7, Att 5; away: GK 2, Def 8, Mid 7, Att 6).
+- L (40 players): Goalkeeper 4, Defender 16, Midfielder 11, Attacker 9 (home: GK 2, Def 8, Mid 5, Att 5; away: GK 2, Def 8, Mid 6, Att 4).
+The values are only "Goalkeeper", "Defender", "Midfielder", "Attacker" (checked by test against the raw text); the coach has "Management" (id 0), a "Missing" player has a normal position. The finer role (`formation.name`, e.g. "Centre Back") is left out.
+
+**Shirt numbers.** Whole numbers 1 to 82 in the samples, from `game.members[].jerseyNumber`; the coach has -1 (not a record). Every record has one.
+
+**Other raw fields seen on a lineup player, NOT carried (the record has no field):** `formation` (detailed role id, name, shortName; missing on 1 to 2 players per lineup), `yardFormation` (pitch place), `ranking` (rating, only on players who played: F 16 and 15, L 11 and 11), `substitution` (F 5 and 4 bench players), `injury` (only status 3), `athleteId`, `shortName`, `competitorId` (0 on every member), team `formation` text ("4-4-2", "4-2-3-1") and `lineups.status` ("Confirmed" in all four). No captain field exists in the samples. Questions for later: do we want a rating, the team formation text or a captain flag on the lineup record?
+
+### How `parse_scores365_lineups` works
+`read_lineups` (raw entries, the coach markers) + `read_game_detail` (payload team ids and names) + `lookup_lineup_status` + `resolve_team_name` + `build_result` (source, `fetched_at` of the response, SHA-256). Pure. Per entry: side check, status lookup (unknown: skip), text check, not-an-entry (skip), team name, record. The result's `skipped` = the reader's coach markers + status 3 + unknown statuses; `warnings` has one line for the coaches and one line per other skipped entry (position and status id only). Entry `position` is the reader's index over all entries (Missing players count, the coach does not).
+
+**Raises** (`Scores365LineupError`, text names the position and step, never a value): contradicting status text, missing player name, a side that is not home or away or does not match the team id, a record the model refuses (field names only, e.g. a shirt number of 0). `Scores365SideError` for team names that disagree or are missing. The reader's structure errors pass through. The first failing entry stops the parse.
+**Unpublished or empty lineup:** a competitor without `lineups`, or no members, gives an empty valid result per A06b. No sample shows it (A17 part 2a: "not observed in samples"), so the tests are MADE UP.
+
+### Counts on the real samples
+| Sample | Team | Starters | Bench | Missing (skipped) | Coach (skipped) | Records |
+|---|---|---|---|---|---|---|
+| F | home 134 Atletico Madrid | 11 | 12 | 2 | 1 | 23 |
+| F | away 146 Real Betis | 11 | 12 | 2 | 1 | 23 |
+| L | home 104 Arsenal | 11 | 9 | 3 | 1 | 20 |
+| L | away 110 Manchester City | 11 | 9 | 2 | 1 | 20 |
+
+Every team has eleven starters (observed, not assumed). Independent count: `json.loads`, members grouped by `status` per side. Records (46 and 40) + the entries skipped by the parser (4 and 5 Missing) = the reader's entries (50 and 45); the 2 coaches per sample are the reader's markers.
+
+### Hand-checked entries (read from the raw sample; the tests carry the same comments)
+| Where read | Player | Id | Shirt | Position | Role |
+|---|---|---|---|---|---|
+| F home `members[0]` (first record) | Jan Oblak, Atletico Madrid | 325326 | 13 | Goalkeeper | starter |
+| F home `members[5]` | Álex Baena | 49550597 | 10 | Attacker | starter |
+| F home `members[12]` | Rodrigo Mendoza | 67212231 | 4 | Midfielder | bench |
+| F away `members[0]` | Álvaro Vallés, Real Betis | 18094605 | 1 | Goalkeeper | starter |
+| F away `members[5]` | Marc Roca (no `formation` object) | 3143139 | 21 | Midfielder | starter |
+| F away `members[22]` (last record) | Rodrigo Riquelme | 30465820 | 17 | Attacker | bench |
+| L home `members[0]` (first record) | David Raya, Arsenal | 537419 | 1 | Goalkeeper | starter |
+| L away `members[3]` | Abdukodir Khusanov, Manchester City | 67820202 | 45 | Defender | starter |
+| L home `members[19]` | Viktor Gyökeres | 3287853 | 14 | Attacker | bench |
+| L away `members[19]` (last record) | Allan Elias | 76945914 | 37 | Attacker | bench |
+Also checked: Missing players Alexander Sorloth (392549) and Iker Losada (35134894) and the coach Mikel Arteta (82034) are NOT records.
+
+### Time and memory (this build host, Linux, Python 3.13)
+| Sample | Bytes | Records | Time (20 runs, min / median / max) | `tracemalloc` peak | Kept |
+|---|---|---|---|---|---|
+| F (largest) | 134,727 | 46 | 3.57 / 3.67 / 4.35 ms | 672 KiB | 65 KiB |
+| L | 87,945 | 40 | 2.30 / 2.43 / 2.71 ms | 443 KiB | 54 KiB |
+The body is decoded twice (`read_lineups` and `read_game_detail`); this is why it is about twice the events parser (1.8 ms). The test asserts only generous bounds (5 s, 32 MiB).
+
+### Real output of the checks (rule 4 line)
+```
+uv sync --locked                 Resolved 39 packages / Checked 37 packages  -> OK
+uv run ruff check .              All checks passed!
+uv run ruff format --check .     343 files already formatted
+uv run mypy .                    Success: no issues found in 325 source files
+uv run pytest                    4965 passed, 88 skipped, 39 errors in 87.78s
+uv run python -m fanfeed.tools.samples check   No rule violations. (exit 0)
+```
+- `ruff format .` was run after every code change.
+- 4926 passed before, 4965 now: 39 new tests, none skipped, none weakened or deleted.
+- The 39 errors are the known `FileNotFoundError` for `tests/fixtures/tool_tests/HANDMADE_small.har` (all 39 `E` lines name it; none other). Left out of the zip by the zip rule; they pass on the owner's machine. Not new failures.
+- The 88 skips are `tests/integration` (database and opt-in smoke tests), as before.
+- `GET /health` on `PORT=18080`: HTTP 200, `"status":"ok"`.
+- SHA-256 of all 15 files in `tests/fixtures/scores365/` before and after: identical (`diff` empty).
+- Mutation checks (bench mapped to starter, `athleteId` used as the id, `formation.name` used as the position) made 5, 4 and 6 tests fail; the files were restored byte for byte.
+
+### What was NOT verified
+Anything on the live site; a lineup that is probable or not published (no sample: the empty-result tests are MADE UP); a status other than 1 to 4; whether "Missing" players should ever be bench entries (decided below, not a sample fact); a captain; that `id` is stable between polls; the real host's time and memory.
+
+### Decisions and assumptions
+- Missing (status 3) players are skipped and counted, following the task rule that injured or unavailable players are not lineup entries. Their data stays in the raw reader.
+- `position` = raw `position.name` (the four broad values), not `formation.shortName`, because it is the vocabulary the reader keeps for every entry (the finer role is missing on a few players).
+- `source_player_id` = the lineup member `id`, not `athleteId`, so lineups and events share one id.
+- A contradicting `statusText` raises; a missing one does not.
+- The parse reads the body twice rather than changing the earlier readers.
+
+### Open problems
+1. The reader counts a lineup member with no whole-number `id` or `status` as a coach marker, so the parser cannot raise for "a missing marker" (the task asks for a raise). Not observed in samples; changing the reader is outside this step. Suggest A17c makes the reader report such items separately.
+2. An empty answer (HTTP 204), duplicates, truncation and the contract kit run are A17c.
+3. Whether a game with unpublished lineups returns no `lineups` object or another shape is unknown.
+
+### Questions that block step 4 (consistency checks and summary)
+- Should the check events versus lineups raise or only warn when an event player is not in the lineup (for example a coach card, which is already skipped) or a substituted-on player is a starter?
+- Should a Missing player or the coach ever be needed by those checks (the coach Arteta has a card event)? Today neither is a lineup record.
+
 ## Owner steps for next build
 One step, in cmd: extract `build_33.zip` over the project folder, run the full check, then push:
 ```
-uv sync --locked && uv run ruff check . && uv run ruff format --check . && uv run mypy . && uv run pytest && uv run python -m fanfeed.tools.samples check && git add -A && git commit -m "A17b step 2, 365Scores parse_match_events" && git push
+uv sync --locked && uv run ruff check . && uv run ruff format --check . && uv run mypy . && uv run pytest && uv run python -m fanfeed.tools.samples check && git add -A && git commit -m "A17b step 3, 365Scores parse_lineups" && git push
 ```
