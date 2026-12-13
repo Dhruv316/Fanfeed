@@ -5211,8 +5211,106 @@ Anything in the live site; every unobserved state above; `extraPlayers[0]` as as
 ### Open problems
 For step 2: skip and count coach cards and disallowed goals? Should an unknown event kind raise, or be skipped and counted?
 
+## A17b step 2: parse_match_events and real-sample checks
+
+**Environment.** Code, `uv sync --locked`, ruff, mypy, pytest and the service ran (Python 3.13 fetched by `uv`). Internet only to the package hosts; no 365Scores request was made. The only data read is the real samples.
+
+### What changed
+- New `src/fanfeed/sources/scores365/events_parser.py`: `parse_scores365_match_events(raw, *, home_team_name=None, away_team_name=None)` and `Scores365EventError` (a `SourceFormatError` with `position` and `step`). The name follows `parse_scores365_fixtures` and `parse_scores365_live_state`, so it does not clash with the Flashscore `parse_match_events`.
+- New `tests/unit/test_scores365_events_parser.py` (58 tests).
+- Edited `docs/BUILD_LOG.md` only (this section and the owner steps). No dependency, setting, sample, record model or earlier test was changed. No bug was found in step 1 or earlier.
+
+### How it works
+It only assembles: `read_game_detail` (raw entries) -> `lookup_event_kind` (step 1 table) -> `read_event_minute` -> `resolve_team_name` -> the three A06b record models -> `build_result` (source, `fetched_at` from the response, SHA-256 of the body). Pure: no I/O, no clock. Records come in file order. `match_id` is the game `id` as text (the payload has it, so the caller binds nothing). The team names are the payload names; the optional caller names are a cross-check and must equal them (step 1 rule).
+
+### Field mapping (evidence: finished sample F = game 4750769, live sample L = game 4741992)
+| Record field | Raw source | Evidence |
+|---|---|---|
+| `match_id` | `game.id` as text | F "4750769", L "4741992" |
+| goal: `player_name`, `source_player_id` | `playerId` -> `game.members[].name`, id as text | F events[0]: 64497047, "Marc Pubill" |
+| goal: `assist_player_name`, `assist_source_player_id` | `extraPlayers[0]`; key missing or empty gives None | F events[0]: 5533521, "Lee Kang-in"; events[17] (penalty) has no key |
+| card: player, `source_player_id`, `colour` | `playerId`; colour from the table (yellow) | F events[16]; L events[1] |
+| substitution: on / off | `playerId` on, `extraPlayers[0]` off | F events[6]: Koke (79718) on, Pablo Barrios (63125761) off |
+| `minute`, `added_time` | `gameTime` (6.0 -> 6), `addedTime` (0 -> None) | F events[20]: 90.0 and 5; events[21]: 90.0 and 9 |
+| `team_name` | `competitorId` -> home or away payload name | F: 134 Atletico Madrid, 146 Real Betis |
+| `source_event_id` | always None | no sample event has an incident id |
+| raw kind text | not carried | the A06b event records have no field for it |
+
+### Decisions
+- **Coach card: skipped and counted.** L events[3] is a yellow card with `notInPlay` true for member 82034, Mikel Arteta. In the same sample he has `jerseyNumber` -1 in `game.members` and is lineup status 4 "Management" (position id 0). A coach is not a player, so no card record is made. A card with `notInPlay` true is skipped with the warning "a card marked not in play". `notInPlay` on a goal or substitution (never seen) raises (`Scores365EventError`, step `flags`) rather than being skipped, so a goal can never vanish silently. The meaning of `notInPlay` is UNVERIFIED beyond that one event.
+- **VAR "Goal Disallowed" (11/25): skipped and counted**, with the warning "a kind seen in a sample and not mapped (type id 11, sub type id 25)". The live score is 0-0 and no goal record exists, so the goal counts stay consistent.
+- **Unrecognised kinds: skipped, counted, one warning per entry** (`skipped entry at position N: unrecognised event kind (type id X, sub type id Y)`). Only the numeric ids are in a warning, never names or other body text. A known type with an unknown or missing sub type is unrecognised, never fatal.
+- **`order` is not used as an id.** `order` (1..22 in F, 1..4 in L) and `num` are positions in the list. Whether `order` stays stable between two polls of one game is UNVERIFIED, so `source_event_id` stays None. This matters for the dedupe step (A14 / A17c).
+- **Own goals, penalties, second yellows, cancelled goals follow step 1:** a penalty goal is an ordinary goal record (the record cannot tell it apart, see open problems); own goals, red cards, second yellows and missed penalties are unobserved, so they are unrecognised and skipped; a cancelled goal has no record.
+- **More than one extra player:** only the first is read (the assist, or the player off) and a warning says so (never observed). An extra player id with no member name keeps the id, leaves the name None for an assist and raises for a player off; a warning is added for the assist.
+- **Position** is the index among the event entries (the reader's number); non-event items would not move it (observed: 0 such items).
+- **Not built here (A17c):** empty answer or HTTP 204, content type, duplicates, truncation, implausible minute or goal count warnings, contract kit run.
+
+### Errors
+All are `SourceFormatError`s that name the entry and never hold a value: the reader's structure errors pass through; `Scores365MinuteError` (unreadable minute, display text, missing added time); `Scores365SideError` (id is neither side, no name, a payload name differing from the caller's); `Scores365EventError` (missing player name or player off, `notInPlay` on a goal, a record the model refuses, for example an assist equal to the scorer). The first failing entry stops the parse: never a partial result.
+
+### Results on the real samples
+Independent count: plain `json.loads` over `game.events` grouped by `eventType.id` and `subTypeId`, and a second count with `str.count` over the raw text.
+
+| Sample | Raw entries | Goals | Cards | Substitutions | Skipped |
+|---|---|---|---|---|---|
+| F (finished) | 22 | 11 (10 regular, 1 penalty) | 2 yellow | 9 | 0 |
+| L (live) | 4 | 0 | 2 yellow (3 raw, 1 coach card) | 0 | 2 (VAR entry, coach card) |
+
+- **Goal counts versus the score** (the sample's own score, read from the raw `homeCompetitor.score` and `awayCompetitor.score`): F Atletico Madrid 5 goal events, 5.0 in the sample; Real Betis 6, 6.0. External hint (a hint only): 5 and 6. L: 0 and 0, 0 and 0. No mismatch. Neither sample has an own goal.
+- **Assists exist on this source.** 10 of 11 goals in F have `extraPlayers` with one id; the one without is the penalty goal (events[17], Alex Grimaldo), whose assist stays empty.
+- **Minute consistency.** In file order the (`gameTime`, `addedTime`) pairs never decrease in either sample: no exception. `order` is 1..22 and 1..4 in file order. Two events have added time: 90+5 (yellow card) and 90+9 (goal).
+
+### Hand-checked events (read from the raw sample, not from the parser; the tests carry the same comments)
+- F events[0] (first event): goal, Atletico Madrid, 6', Marc Pubill, assist Lee Kang-in.
+- F events[2]: goal, Real Betis, 39', Isco, assist Hector Bellerin.
+- F events[6]: substitution, Atletico Madrid, 56', Koke on, Pablo Barrios off.
+- F events[16]: yellow card, Real Betis, 78', Marc Bartra.
+- F events[17]: penalty goal (1/3), Atletico Madrid, 81', Alex Grimaldo, no assist.
+- F events[18]: goal, Real Betis, 86', Troy Parrott, assist Dani Ceballos.
+- F events[20]: yellow card with added time, Real Betis, 90+5, Dani Ceballos.
+- F events[21] (last event): goal with added time, Real Betis, 90+9, Abde Ezzalzouli, assist Antony.
+- L events[1]: yellow card, Arsenal, 12', Riccardo Calafiori; L events[0] and [3] checked as skipped.
+- **Kinds the samples do not show:** own goal, missed penalty, red card, second yellow, extra-time or shoot-out events, a VAR-confirmed goal, a card for a substitute or a player not on the pitch, and any event with more than one extra player. None of these is mapped.
+
+### Time and memory (largest game data sample, F, 134,727 bytes, 22 records)
+- Time: 1.64 ms fastest, 1.82 ms median, 1.99 ms slowest over 20 runs after a warm-up (Linux, this build host).
+- Memory: `tracemalloc` peak 623 KiB while parsing; 37 KiB kept by the result. The test asserts generous bounds only (under 5 s, under 32 MiB).
+
+### Real output of the checks (the line of FORMATTING RULES rule 4)
+```
+uv sync --locked                 Resolved 39 packages / Checked 37 packages  -> OK
+uv run ruff check .              All checks passed!
+uv run ruff format --check .     340 files already formatted
+uv run mypy .                    Success: no issues found in 322 source files
+uv run pytest                    4926 passed, 88 skipped, 39 errors in 72.90s
+uv run python -m fanfeed.tools.samples check   No rule violations. (exit 0)
+```
+- `ruff format .` was run after every code change.
+- 4868 passed before, 4926 now: 58 new tests, none skipped, none weakened or deleted.
+- The 39 errors are the known missing `HANDMADE_small.har` (left out of the zip by the zip rule; they pass on the owner's machine). Not new failures.
+- The 88 skips are in `tests/integration` (database and opt-in smoke tests).
+- `GET /health` on `PORT=18080`: HTTP 200, `"status":"ok"`.
+- SHA-256 of every file in `tests/fixtures/scores365/` (15 files, `_notes.md` included) before and after: identical.
+- Mutation checks on the parser (added time dropped, coach card kept, `order` used as the event id, home id read from the away side, assist read from the last extra player, unrecognised kind raising) each made at least one test fail, then the file was restored.
+
+### What was NOT verified
+Anything on the live site; every kind in "not show" above; that `extraPlayers[0]` is the assist on any match but the one finished sample (it matched its goals, not other games); the meaning of `notInPlay`; that `order` is stable between polls; a game not started (no sample: whether `events` is missing or empty); a malformed `extraPlayers` (the reader turns a wrong-typed key into None, so the parser sees "no assist"); timing on the real 512 MB host.
+
+### Open problems and questions
+1. The A06b event records have no raw-kind field, so a penalty goal looks like any goal and the raw type ids survive only in the warnings of skipped entries. Do you want an optional `raw_kind` text field on the three event records (a record extension like step 1's)? Not built.
+2. The VAR "Goal Disallowed" entry cannot become a record (no player, no status field). Do you want a voided or cancelled state on the event record in a later step?
+3. Whether the dedupe step may use `order` (or `order` plus kind and team) as a key needs a second poll of one live game; no sample has one.
+4. The empty answer (HTTP 204) is valid for match detail under A06b but is not handled here (A17c, as in A17a).
+
+### Questions that block step 3 (the lineup mapping)
+- `LineupRole` has only `starter` and `bench`. Which should "Missing" (status 3, injured or doubtful) players get, or should they be skipped and counted?
+- The coaches (status 4 "Management") are skipped by the reader as non-player markers. Confirm that `parse_lineups` keeps skipping and counting them.
+- What goes into `position`: the raw `position.name` (for example "Goalkeeper") as given, or the short `formation.shortName`?
+- Is a team with no `lineups` object (not published) an empty result or an error?
+
 ## Owner steps for next build
 One step, in cmd: extract `build_33.zip` over the project folder, run the full check, then push:
 ```
-uv sync --locked && uv run ruff check . && uv run ruff format --check . && uv run mypy . && uv run pytest && uv run python -m fanfeed.tools.samples check && git add -A && git commit -m "A17b step 1, 365Scores event mapping" && git push
+uv sync --locked && uv run ruff check . && uv run ruff format --check . && uv run mypy . && uv run pytest && uv run python -m fanfeed.tools.samples check && git add -A && git commit -m "A17b step 2, 365Scores parse_match_events" && git push
 ```
