@@ -87,6 +87,35 @@ def match_detail_sample_guard() -> Iterator[dict[str, str]]:
         pytest.fail(message + ", ".join(names))
 
 
+def hash_other_flashscore_samples(folder: Path) -> dict[str, str]:
+    """File name -> SHA-256 of every file that the two hashers above leave out (A10 step 1).
+
+    That is `live_list_*` and any other or later kind, so the three guards together cover the
+    whole Flashscore folder and no file is guarded twice. A missing folder gives an empty result.
+    """
+    if not folder.is_dir():
+        return {}
+    covered = hash_real_samples(folder).keys() | hash_match_detail_samples(folder).keys()
+    return {
+        path.name: hashlib.sha256(path.read_bytes()).hexdigest()
+        for path in sorted(folder.iterdir())
+        if path.is_file() and path.name not in covered
+    }
+
+
+@pytest.fixture(scope="session", autouse=True)
+def other_flashscore_sample_guard() -> Iterator[dict[str, str]]:
+    """Hash the remaining Flashscore samples before the session, check them after it (A10)."""
+    before = hash_other_flashscore_samples(FLASHSCORE_SAMPLES)
+    yield before
+    after = hash_other_flashscore_samples(FLASHSCORE_SAMPLES)
+    if after != before:
+        every_name = before.keys() | after.keys()
+        names = sorted(name for name in every_name if before.get(name) != after.get(name))
+        message = "a test changed the real samples in tests/fixtures/flashscore: "
+        pytest.fail(message + ", ".join(names))
+
+
 def hash_rubiscore_samples(folder: Path) -> dict[str, str]:
     """File name -> SHA-256 of EVERY file in the Rubiscore samples folder (A15).
 

@@ -370,13 +370,19 @@ async def test_real_sample_through_the_replay_fetcher(league_key: str) -> None:
 # ---------------------------------------------------------------------------------------------
 
 
+# `fixtures_*.html` files that are NOT a league fixtures page (A10 step 1): the all-football
+# "yesterday" page, labelled `fixtures` when it was saved. It is named one by one on purpose, so
+# that any other new page still has to be chosen or listed here.
+NOT_LEAGUE_PAGES = {"fixtures_finished_20261213-205659.html"}
+
+
 def test_the_chosen_samples_are_every_fixtures_page_of_both_leagues() -> None:
     # No chosen sample may be left out: both leagues are listed, and every `fixtures_*.html` page
     # that sits in the samples folder is one of the chosen files.
     if not SAMPLES.is_dir():
         pytest.skip("tests/fixtures/flashscore is absent")
     assert set(CHOSEN) == {PREMIER_LEAGUE_KEY, LA_LIGA_KEY}
-    present = {path.name for path in SAMPLES.glob("fixtures_*.html")}
+    present = {path.name for path in SAMPLES.glob("fixtures_*.html")} - NOT_LEAGUE_PAGES
     if not present:
         pytest.skip("no real fixtures page is present in tests/fixtures/flashscore")
     assert present == {name for name, _count in CHOSEN.values()}

@@ -11,6 +11,8 @@ from pathlib import Path
 
 import pytest
 
+from tests.unit.conftest import FLASHSCORE_SAMPLES, hash_other_flashscore_samples
+
 SampleHasher = Callable[[Path], dict[str, str]]
 SHA256_HEX_LENGTH = 64
 
@@ -50,3 +52,25 @@ def test_the_hash_changes_when_a_made_up_sample_changes(
 
 def test_a_missing_folder_gives_no_hashes(tmp_path: Path, sample_hasher: SampleHasher) -> None:
     assert sample_hasher(tmp_path / "does_not_exist") == {}
+
+
+def test_the_guards_together_cover_every_flashscore_file(
+    real_sample_guard: dict[str, str],
+    match_detail_sample_guard: dict[str, str],
+    other_flashscore_sample_guard: dict[str, str],
+) -> None:
+    if not real_sample_guard:
+        pytest.skip("no real samples in tests/fixtures/flashscore: nothing to protect")
+    on_disk = {path.name for path in FLASHSCORE_SAMPLES.iterdir() if path.is_file()}
+    guards = (real_sample_guard, match_detail_sample_guard, other_flashscore_sample_guard)
+    assert {name for guard in guards for name in guard} == on_disk
+    assert sum(len(guard) for guard in guards) == len(on_disk)
+
+
+def test_a_change_to_a_made_up_live_list_is_seen(tmp_path: Path) -> None:
+    sample = tmp_path / "live_list_made_up.txt"
+    sample.write_text("MADE UP one", encoding="utf-8")
+    before = hash_other_flashscore_samples(tmp_path)
+    assert set(before) == {sample.name}
+    sample.write_text("MADE UP two", encoding="utf-8")
+    assert hash_other_flashscore_samples(tmp_path) != before

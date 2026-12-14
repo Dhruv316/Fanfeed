@@ -4486,7 +4486,6 @@ None.
 | `match_detail_finished_20261211-103836-2.json` | none: play-by-play preview | |
 | `match_detail_finished_20261211-104008.json` | none: suggested games | |
 | `_notes.md` | none: notes | |
-| `.gitkeep` | none: not a sample | |
 
 The four read samples already had independent count checks in the reader tests. The new tests add the inventory guard (a new file in neither list fails), the joint run and the cross-reader checks. The joint run re-asserts counts from `json.loads` so that it cannot pass on empty results.
 
@@ -6385,22 +6384,144 @@ That any 365Scores URL, header or request choice works on the live site (the smo
 5. Which games and how often feed the fallback (A19): only games Flashscore failed on, or all live games? (A17c question 5, still unanswered.)
 6. The owner's smoke test result: which day and game were used, and did both leagues have fixtures?
 
-## Owner steps for next build
-One step, in cmd: extract `build_35.zip` over the project folder, run the full check, then the optional real-world test (three separate lines), then push.
+## What the Flashscore live samples show
 
-1. Run these in cmd, in the project folder (the full check, one line):
+Every Flashscore sample except `fixtures_na_*` league pages; there are no Flashscore polling files. Each row is "observed in samples" (by content). Capture times are in the file names (UTC). No file was renamed.
+
+| file | bytes | request | holds | match or date | useful for live status |
+|---|---|---|---|---|---|
+| `fixtures_finished_20261213-205659.html` | 156902 | `https://www.flashscore.in/football/finished/yesterday/` | all-football "yesterday" page (no feed text inside) | captured 2026-12-13 | no |
+| `fixtures_finished_20261213-205701.txt` | 517817 | `https://global.flashscore.ninja/26/x/feed/f_1_-1_5_en-india_1` | DAY FEED (all football, not league fixtures) | day set of 2026-12-12 18:00 to 12-13 19:45 UTC | yes |
+| `lineups_finished_20261207-105333.json` | 68182 | `https://26.ds.lsapp.eu/pq_graphql?_hash=dlie2&eventId=tUkaf7Sj&projectId=26` | lineups (also has `eventStage`) | Atl. Madrid v Betis `tUkaf7Sj`, 2026-12-06 | no (step 2 may look) |
+| `live_list_live_20261213-153822.html` | 160030 | not in `_notes.md`: UNVERIFIED | live page (no feed text inside) | captured 2026-12-13 | no |
+| `live_list_live_20261213-153824.txt` | 600120 | `.../x/feed/f_1_0_5_en-india_1` (task text; no `_notes.md` entry) | DAY FEED (all statuses, not only live) | same day set | yes |
+| `match_detail_finished_20261207-105303.html` | 228380 | `https://www.flashscore.in/match/football/atl-madrid-jaarqpLQ/betis-vJbTeCGP/?mid=tUkaf7Sj` | match page (holds `eventStageTranslations`, `eventStageStartTime`) | Atl. Madrid v Betis `tUkaf7Sj`, 2026-12-06 | yes: status names |
+| `match_detail_finished_20261207-105305.json` | 240 | `https://26.ds.lsapp.eu/pq_graphql?_hash=dco&eventId=tUkaf7Sj&projectId=26` | page display settings (NOT a status query) | Atl. Madrid v Betis `tUkaf7Sj`, 2026-12-06 | no |
+| `match_detail_finished_20261207-105306-2.json` | 16466 | `https://26.ds.lsapp.eu/pq_graphql?_hash=mmte&eventId=tUkaf7Sj&projectId=26` | match momentum: incidents | Atl. Madrid v Betis `tUkaf7Sj`, 2026-12-06 | no |
+| `match_detail_finished_20261207-105306-3.json` | 26379 | `https://26.ds.lsapp.eu/pq_graphql?_hash=mmts&eventId=tUkaf7Sj&providerId=7` | match momentum statistics | Atl. Madrid v Betis `tUkaf7Sj`, 2026-12-06 | no |
+| `match_detail_finished_20261207-105306.json` | 1964 | `https://26.ds.lsapp.eu/pq_graphql?_hash=dsos2&eventId=tUkaf7Sj&projectId=26` | incident / participant statistics | Atl. Madrid v Betis `tUkaf7Sj`, 2026-12-06 | no |
+| `match_detail_finished_20261207-105333.json` | 4861 | `https://26.ds.lsapp.eu/pq_graphql?_hash=dmpe2&eventId=tUkaf7Sj&projectId=26` | event data with `eventStage` and lineups or participants | Atl. Madrid v Betis `tUkaf7Sj`, 2026-12-06 | candidate, study in step 2 |
+| `match_detail_finished_20261207-105335-2.json` | 1117020 | `https://26.ds.lsapp.eu/pq_graphql?_hash=epmsd&eventId=tUkaf7Sj&providerId=7` | player statistics | Atl. Madrid v Betis `tUkaf7Sj`, 2026-12-06 | no |
+| `match_detail_finished_20261207-105335.json` | 72741 | `https://26.ds.lsapp.eu/pq_graphql?_hash=epmsse&eventId=tUkaf7Sj&projectId=26` | player statistics | Atl. Madrid v Betis `tUkaf7Sj`, 2026-12-06 | no |
+| `match_detail_finished_20261207-105337-2.json` | 38554 | `https://26.ds.lsapp.eu/pq_graphql?_hash=dts&eventId=tUkaf7Sj&providerId=101` | team statistics | Atl. Madrid v Betis `tUkaf7Sj`, 2026-12-06 | no |
+| `match_detail_finished_20261207-105337.json` | 12845 | `https://26.ds.lsapp.eu/pq_graphql?_hash=dtsse&eventId=tUkaf7Sj&projectId=26` | team statistics | Atl. Madrid v Betis `tUkaf7Sj`, 2026-12-06 | no |
+| `match_detail_finished_20261207-105339.json` | 240 | `https://26.ds.lsapp.eu/pq_graphql?_hash=dco&eventId=tUkaf7Sj&projectId=26` | page display settings (NOT a status query) | Atl. Madrid v Betis `tUkaf7Sj`, 2026-12-06 | no |
+| `match_detail_live_20261129-164504.json` | 51531 | `https://26.ds.lsapp.eu/pq_graphql?_hash=dlie2&eventId=Y1N6nuy1&projectId=26` | event data with `eventStage` and lineups or participants | Arsenal v Manchester City `Y1N6nuy1`, 2026-11-29 | candidate, study in step 2 |
+| `match_detail_live_20261129-164505-2.json` | 3379 | `https://26.ds.lsapp.eu/pq_graphql?_hash=dlieu&eventId=Y1N6nuy1&projectId=26&providerId=7` | lineup update | Arsenal v Manchester City `Y1N6nuy1`, 2026-11-29 | no |
+| `match_detail_live_20261129-164505-3.json` | 337 | `https://26.ds.lsapp.eu/pq_graphql?_hash=dmpeu&eventId=Y1N6nuy1&providerId=7` | missing players update | Arsenal v Manchester City `Y1N6nuy1`, 2026-11-29 | no |
+| `match_detail_live_20261129-164505.json` | 3563 | `https://26.ds.lsapp.eu/pq_graphql?_hash=dmpe2&eventId=Y1N6nuy1&projectId=26` | event data with `eventStage` and lineups or participants | Arsenal v Manchester City `Y1N6nuy1`, 2026-11-29 | candidate, study in step 2 |
+| `match_detail_live_20261129-164508.json` | 37320 | `https://26.ds.lsapp.eu/pq_graphql?_hash=epmsspe&eventId=Y1N6nuy1&projectId=26&playerId=ID32TGhp` | player statistics | Arsenal v Manchester City `Y1N6nuy1`, 2026-11-29 | no |
+| `match_detail_live_20261129-164509-2.json` | 113986 | `https://26.ds.lsapp.eu/pq_graphql?_hash=epmsu&eventId=Y1N6nuy1&providerId=7` | player statistics update | Arsenal v Manchester City `Y1N6nuy1`, 2026-11-29 | no |
+| `match_detail_live_20261129-164509.json` | 23653 | `https://26.ds.lsapp.eu/pq_graphql?_hash=epmsdp&eventId=Y1N6nuy1&playerId=ID32TGhp&providerId=7` | player statistics | Arsenal v Manchester City `Y1N6nuy1`, 2026-11-29 | no |
+| `match_detail_live_20261129-164515.txt` | 305 | `https://global.flashscore.ninja/26/x/feed/g_1_Y1N6nuy1` | manifest of hashes | Arsenal v Manchester City `Y1N6nuy1`, 2026-11-29 | no (step 2) |
+| `match_detail_live_20261129-164521.txt` | 540 | `https://global.flashscore.ninja/26/x/feed/df_lcpo_1_Y1N6nuy1` | commentary | Arsenal v Manchester City `Y1N6nuy1`, 2026-11-29 | minute evidence only |
+| `match_detail_live_20261129-164557.txt` | 606 | `https://global.flashscore.ninja/26/x/feed/df_lcpo_1_Y1N6nuy1` | commentary | Arsenal v Manchester City `Y1N6nuy1`, 2026-11-29 | minute evidence only |
+| `match_detail_live_20261213-153220.txt` | 4247 | not in `_notes.md`: UNVERIFIED | match summary feed (period scores, incidents) | Arsenal v Bournemouth `Op5wFtYI`, 2026-12-13 (by content) | evidence only |
+| `match_detail_live_20261213-153224.txt` | 4305 | not in `_notes.md`: UNVERIFIED | match summary feed (period scores, incidents) | Arsenal v Bournemouth `Op5wFtYI`, 2026-12-13 (by content) | evidence only |
+| `match_detail_live_20261213-153229.html` | 227661 | not in `_notes.md`: UNVERIFIED | match page (holds `eventStageTranslations`, `eventStageStartTime`) | Arsenal v Bournemouth `Op5wFtYI`, 2026-12-13 | yes: status names |
+| `match_detail_live_20261213-153230.txt` | 4462 | not in `_notes.md`: UNVERIFIED | match summary feed (period scores, incidents) | Arsenal v Bournemouth `Op5wFtYI`, 2026-12-13 (by content) | evidence only |
+| `match_detail_live_20261213-153231.txt` | 500 | not in `_notes.md`: UNVERIFIED | commentary (match clock `MK`) | Arsenal v Bournemouth `Op5wFtYI`, 2026-12-13 (by content) | minute evidence only |
+| `match_detail_live_20261213-153323-2.txt` | 649 | not in `_notes.md`: UNVERIFIED | commentary (match clock `MK`) | Arsenal v Bournemouth `Op5wFtYI`, 2026-12-13 (by content) | minute evidence only |
+| `match_detail_live_20261213-153323.txt` | 4462 | not in `_notes.md`: UNVERIFIED | match summary feed (period scores, incidents) | Arsenal v Bournemouth `Op5wFtYI`, 2026-12-13 (by content) | evidence only |
+| `match_detail_live_20261213-153409.txt` | 704 | not in `_notes.md`: UNVERIFIED | commentary (match clock `MK`) | Arsenal v Bournemouth `Op5wFtYI`, 2026-12-13 (by content) | minute evidence only |
+
+Corrections to earlier labels: the two 240-byte files (`dco`) are `getDetailConfig` display settings, not a status query. `fixtures_finished_*` is the all-football day feed, not a league fixtures sample, and does not hold 2026-12-12 results.
+
+`_notes.md`: the new zip's copy differs from the project's (two entries appended: `fixtures_finished_20261213-205701.txt` and `-205659.html`). It was NOT copied over: the task allows overwriting identical files only, and four earlier tests pin its hash. The new live samples have no entry in either copy.
+
+## Flashscore day feed: where the fields sit
+
+All "observed in samples". L = live-tab feed (15:38:24 UTC), F = "finished yesterday" feed (20:57:01 UTC).
+
+**Format.** `~` starts a record, `¬` ends a field, `÷` splits key and value. Order: `SA÷1`; then per tournament a header record starting `ZA÷` followed by its match records starting `AA÷`; then a `QA` block of `QB` id / `QC` time pairs (meaning UNVERIFIED), a closing `A1÷<hash>` record.
+
+**Tournament header.** `ZA` name ("ENGLAND: EPL", "SPAIN: LaLiga"), `ZEE` and `ZE` ids, `ZC` stage id, `ZY` country, `ZL` path. Our leagues: `ZE` = A07 `tournament_id` AND `ZC` = A07 `stage_id` (EPL `SY30SsKF`/`CfoA8Dmm`, LaLiga `QeI1Oeyi`/`dWdJXP6U`). Do not match on the name.
+
+**Counts** (parsed records, confirmed by counting `~ZA÷` and `~AA÷` in the raw text): each feed has 252 sections and 953 matches; EPL 5, LaLiga 4. No duplicate id, so no match is in two sections.
+
+**Match fields.** `AA` match id; `AE` home, `AF` away; `AD` kickoff as Unix seconds (UTC epoch; `ADE` equals it in all entries); `AB` class (1 not started, 2 in play, 3 ended or called off; `CR` equals it); `AC` detailed status; `AI=y` present exactly when `AB=2`; `AO` current stage start (Unix seconds); `AM` free text (postponement, neutral venue, first leg).
+
+**Id proof.** `Op5wFtYI` (Arsenal v Bournemouth, `AD` 1797170400) is the `AA` in `fixtures_na_20261129-091451.html` and in both day feeds. All 5 EPL ids and all 4 LaLiga ids of the day feeds occur in the A07 league pages. So the day feed id is the A07 source match id.
+
+**Status codes.** Names come from `eventStageTranslations` in the saved match pages; matching `AC` to `eventStageId` is supported by Arsenal (`AC=13`, page `eventStageId` 13, `eventStageStartTime` = `AO`).
+
+| AC | name in page | entries in L | entries in F |
+|---|---|---|---|
+| 1 | (blank; `AB=1`, not started) | 267 | 7 |
+| 12 | 1st Half | 91 | 0 |
+| 38 | Half Time | 7 | 0 |
+| 13 | 2nd Half | 56 | 5 |
+| 6 | Extra Time | 1 | 0 |
+| 46 | Break Time | 1 | 0 |
+| 3 | Finished | 497 | 897 |
+| 10 | After Extra Time | 3 | 10 |
+| 11 | After Penalties | 8 | 10 |
+| 4 | Postponed | 21 | 23 |
+| 37 | Abandoned | 1 | 1 |
+
+Named in the page but in no feed: 2 Live, 5 Cancelled, 7 Penalties (shootout running), 9 Walkover, 36 Interrupted, 42 Awaiting updates, 43 Delayed, 45 To finish, 54 Awarded.
+
+**Scores.** `AG` home, `AH` away: the current or final score, absent when not started or postponed. `AT`, `AU` equal them except in some `AC` 6, 10, 11 entries (they look like the score without extra time or shootout: UNVERIFIED). `BC`, `BD` are the SECOND-half goals: the Arsenal summary feed gives 1st half 1-1 and 2nd half 3-0, and the day feed gives `AG/AH` 4-1 with `BC/BD` 3-0; absent in 1st half and half time; in all 56 second-half matches of L, `BC/BD` changed by F exactly when `AG/AH` changed. No first-half key was found. Meaning in extra-time matches UNVERIFIED. `AS`/`AZ` look like a winner flag (`AS`: 1 home, 2 away, 0 draw in all 897 F entries with `AC=3` that have it); not a score.
+
+**Minute.** No minute field was found. `AO` is the start of the current stage (Arsenal: 1797174169 = 15:02:49 UTC, 62:49 after kickoff, equal to the page's `eventStageStartTime`). Test of `45:00 + (capture time - AO)` against the latest commentary clock:
+
+| commentary file (15:MM:SS) | computed clock | latest `MK` |
+|---|---|---|
+| 32:31 | 74:42 | 74:35 |
+| 33:23 (`-2`) | 75:34 | 74:35 |
+| 34:09 | 76:20 | 76:06 |
+
+This SUPPORTS the rule for the second half. It does NOT establish: the first-half, extra-time or break offsets; how the site rounds to a shown minute; stoppage time display; behaviour after an interruption. **This part is STOPPED** pending the owner's observations (questions below). No formula may be coded from this yet.
+
+**Cross-check with external hints** (at capture 15:38:24):
+
+| match | hint | feed | computed minute (floor + 1, assumption) |
+|---|---|---|---|
+| Arsenal v Bournemouth | 4-1, about 79' | 4-1 | 81 |
+| Brighton v Everton | 2-1, about 78' | 2-1 | 79 |
+| Sunderland v Nottingham | 2-2, about 77' | 2-2 | 79 |
+
+Scores match; minutes differ by 1 to 2. Coventry v Aston Villa is `AC=1` in L, as expected. The hinted 2026-12-12 finals (Fulham, Ipswich, Liverpool) CANNOT be checked: neither feed holds them. F holds the same 953 ids as L. A likely reason is that 20:57 UTC is already 2026-12-14 in India, so "yesterday" was the 13th (UNVERIFIED).
+
+**Snapshot or delta.** Both are full lists in one format: F holds every id of L, including unchanged ones. No empty or delta answer and no update request for the day feed is in the samples; whether one exists is UNVERIFIED. The `A1` hash differs between the two. `f_1_0` (live tab) is NOT live-only: 267 not started, 156 in play, 530 ended or called off.
+
+**Odd.** Window starts 2026-12-12 18:00 UTC (78 entries dated the 12th). Postponed entries have `AB=3`, so `AB=3` does not mean played. F, taken after midnight India time, still has 5 matches in play and 7 not started.
+
+## A10 step 1: sample classification and day feed study
+
+**Changed:** this file; `tests/unit/conftest.py` (guard `other_flashscore_sample_guard` for files the two older Flashscore guards leave out); `tests/unit/test_real_samples_unchanged.py` (two tests); `tests/unit/test_flashscore_fixtures_reader.py` (the all-football "yesterday" page is listed by name as not a league page; other new pages still fail the test); 13 sample files added. No code under `src/`.
+
+**Checks** (Linux; details of counts in the report): `uv sync --locked`, `ruff check`, `ruff format --check`, `mypy`, `pytest`, `samples check`: all passed. `/health` answered 200.
+
+**Samples:** `tests/fixtures/` had 270 files before and 283 after; no existing file changed. `HANDMADE_small.har` was among the added files; it is left out of the delivered zip by the no-`*.har` rule.
+
+SHA-256 of the new Flashscore files:
+```
+083c6868a922094517e8d0c24da0117b7b29071002845b971940f749746b5bf3  fixtures_finished_20261213-205659.html
+ae964a0f32b593d2e155a20b7f9371363bf2af2124822ace6dba88ce0d7dbfb7  fixtures_finished_20261213-205701.txt
+0e65ef7dd91a115e774c06e8cdb430ee7d121413df018c6a23d24d363805dd2a  live_list_live_20261213-153822.html
+9dd77c704ab913eaa224402cbebec1163631c9a6141b38f12121d35fee916140  live_list_live_20261213-153824.txt
+031ff6b8863e8f2695f74e470d2790f7b5aef637e0ac2b3c5c073cb9cf5e028a  match_detail_live_20261213-153220.txt
+0786ffad36ac5ff8fe8832ef63318da8e53c3566c28f7c22a203579f73e197b9  match_detail_live_20261213-153224.txt
+1fe471cf3d2dcd22c2adc22f32e6040618cb0edfbe172d09aa97acd7db85bb3c  match_detail_live_20261213-153229.html
+d156b535fb9ce57800fbbeb00e0020c7815387a66199c69b91dfa9f807d24ebf  match_detail_live_20261213-153230.txt
+0f42968f53a047897062c7030b2e2368ed1716a71b363367c2bce6d672194dd9  match_detail_live_20261213-153231.txt
+fd2e5c24b5b828ef66ff2be2ec62ce192f172ff768283d1b3a820c71dbfcd7a1  match_detail_live_20261213-153323-2.txt
+585a685a312aa94217303f9772f2f86bc61ee70d486ea789335ff70aaab9eaee  match_detail_live_20261213-153323.txt
+f8123bc21f90442010d89c34d6c6e45cf48526b77c9c8da7a4b55328d1f2b9c6  match_detail_live_20261213-153409.txt
+```
+
+**NOT verified:** anything live; Windows run; request URLs and headers of the new live samples; the minute rule beyond the second half; unobserved statuses; `AT/AU`, `BC/BD` after extra time; `QB/QC`; integration tests that need a database (skipped).
+
+**Decisions and assumptions:** classification by content; capture time taken from the file name; `_notes.md` kept unchanged.
+
+**Open problems:** no `_notes.md` entries for `live_list_*` and `match_detail_*_20261213*`; `samples check` lists them (a report, not a rule violation).
+
+**Questions for step 2:** (1) Please add the `_notes.md` entries (URL, method, headers) for the 2026-12-13 live samples. (2) For the minute: save the live day feed while matches are in first half, second half, stoppage time and, if possible, extra time, and note for each the minute on screen and the exact clock time. (3) If you need the 2026-12-12 check, save a day feed that holds that day. (4) Does the live tab make any repeat request for the day feed while open? Save a HAR of a few minutes.
+
+## Owner steps for next build
+One step, in cmd: extract `build_36.zip` over the project folder, run the full check, then push.
 ```
 uv sync --locked && uv run ruff check . && uv run ruff format --check . && uv run mypy . && uv run pytest && uv run python -m fanfeed.tools.samples check
-```
-If only the format check fails, run `uv run ruff format .` and then the same line again. If anything else fails, send the output back.
-
-Then the optional real-world test, at most four real requests to 365Scores (at least 6 seconds, the source rate limit). Each line on its own:
-```
-set FANFEED_SMOKE_SCORES365=1
-uv run pytest tests\integration -k scores365 -s -v
-set FANFEED_SMOKE_SCORES365=
-```
-Paste back the printed output (it shows only counts and three items per list). If a league shows "no fixtures", that day may simply hold no game of it: you can try another day with `set FANFEED_SMOKE_SCORES365_DAY=2026-12-20` (and empty it afterwards). Then push:
-```
-git add -A && git commit -m "A17d step 4, 365Scores smoke test and docs" && git push
+git add -A && git commit -m "A10 step 1, Flashscore day feed study" && git push
 ```
