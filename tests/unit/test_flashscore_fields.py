@@ -625,12 +625,12 @@ def test_the_status_and_kickoff_modules_do_not_reach_the_field_mapping() -> None
 def test_nothing_else_in_src_reads_these_raw_fields_or_keys() -> None:
     attributes = {"aa", "ae", "af", "px", "py"}
     keys = {"AA", "AE", "AF", "PX", "PY"}
-    by_attribute: set[str] = set()
+    by_attribute: set[tuple[str, str]] = set()
     by_key: set[str] = set()
     for path in _module_files():
         for node in ast.walk(_syntax(path)):
             if isinstance(node, ast.Attribute) and node.attr in attributes:
-                by_attribute.add(_relative(path))
+                by_attribute.add((_relative(path), node.attr))
             if isinstance(node, ast.Constant) and node.value in keys:
                 by_key.add(_relative(path))
     # The reader holds the keys (`values["AA"]`); only the mapping reads the fields. The raw
@@ -641,7 +641,9 @@ def test_nothing_else_in_src_reads_these_raw_fields_or_keys() -> None:
         "fanfeed/sources/flashscore/day_feed_reader.py",
         "fanfeed/sources/flashscore/fixtures_reader.py",
     }
-    assert by_attribute == set()
+    # A10a step 2: the day feed live state parser reads the match id of the day feed reader's
+    # entry (`entry.aa`). Only that one file and that one attribute are allowed.
+    assert by_attribute == {("fanfeed/sources/flashscore/live_state_parser.py", "aa")}
 
 
 def test_the_mapping_function_is_defined_in_one_place_only() -> None:
