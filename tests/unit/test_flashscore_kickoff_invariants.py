@@ -403,7 +403,12 @@ def test_nothing_else_reads_the_raw_kickoff_field() -> None:
             if isinstance(node, ast.Attribute) and node.attr in ("ad", "ade"):
                 reading_ad_attribute.add(_relative(path))
     # The reader keeps the raw text as `ad` and `ade`; no other module uses the key or the field.
-    assert reading_ad_key == {"fanfeed/sources/flashscore/fixtures_reader.py"}
+    # A10 step 3 added the day feed reader, which reads the same two keys of ITS feed as raw text
+    # (no conversion); it is the only other module allowed to hold them.
+    assert reading_ad_key == {
+        "fanfeed/sources/flashscore/day_feed_reader.py",
+        "fanfeed/sources/flashscore/fixtures_reader.py",
+    }
     # `kickoff_to_utc` takes the raw text, so the one module that assembles records (A07a part 4)
     # passes `entry.ad` to it. It is the only reader of the attribute, and it converts nothing.
     assert reading_ad_attribute == {"fanfeed/sources/flashscore/fixtures_parser.py"}

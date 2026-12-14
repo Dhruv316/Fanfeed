@@ -5,7 +5,7 @@ The project has two parts, built one after the other:
 - **Part A: data source and pipeline.** Setup, first deployment, database, scrapers, matching, validation, scheduling, fallback.
 - **Part B: API infrastructure.** REST API, access rules, Realtime, load testing, app contract, hand-off.
 
-Part A is A01 to A20 plus the inserted steps A02a, A05a, A06a, A06b, A07a to A07c, A08a, A08b, A09a, A13a, A13b, A13c, A14a, A14b, A15a, A15b, A17a, A17b, A17c and A17d. Part B is B01 to B20 plus B06a. The count is a plan, not a cap. Inserted steps use letter suffixes and existing IDs never change.
+Part A is A01 to A20 plus the inserted steps A02a, A05a, A06a, A06b, A07a to A07c, A08a, A08b, A09a, A10a, A10b, A13a, A13b, A13c, A14a, A14b, A15a, A15b, A17a, A17b, A17c and A17d. Part B is B01 to B20 plus B06a. The count is a plan, not a cap. Inserted steps use letter suffixes and existing IDs never change.
 
 Why two parts and not "all parts growing together": the builder does one kind of work at a time, which keeps quality high. The owner decided this and it replaced the earlier vertical-slice idea.
 
@@ -18,7 +18,7 @@ Rules for the planned prompts:
 
 P0 is the owner saving real samples (06_SAMPLE_COLLECTION_GUIDE.md). It runs in parallel with A01 to A06. The helper tool built in A05 makes P0 small for the owner.
 
-## Part A: Data source and pipeline (A01 to A20 plus A02a, A05a, A06a, A06b, A07a, A07b, A07c, A08a, A08b, A09a, A13a, A13b, A13c, A14a, A14b, A15a, A15b, A17a, A17b, A17c, A17d)
+## Part A: Data source and pipeline (A01 to A20 plus A02a, A05a, A06a, A06b, A07a, A07b, A07c, A08a, A08b, A09a, A10a, A10b, A13a, A13b, A13c, A14a, A14b, A15a, A15b, A17a, A17b, A17c, A17d)
 | ID | Step | Needs | Done when |
 |---|---|---|---|
 | A01 | Project skeleton and tooling: pyproject, lockfile, ruff, mypy, pytest, folder structure, settings loader, logging | none | Install, lint, typecheck and tests pass, with real output |
@@ -40,8 +40,10 @@ P0 is the owner saving real samples (06_SAMPLE_COLLECTION_GUIDE.md). It runs in 
 | A08b | Fixtures save: idempotent write to `matches`, first real load | A08a | Real fixtures of both leagues land in the database and repeat runs create no duplicates |
 | A09 | Scheduler part 1: settings, watch windows from database state, due-job planning, read-only plan command | A08b | Tests pass for window rules, jitter, no catch-up bursts and a simulated restart |
 | A09a | Scheduler part 2: runner loop, no overlapping polls, fixtures refresh job, restart-safe startup, clean shutdown | A09 | Tests pass for overlap prevention, a job failure not stopping the loop, startup from database state and shutdown |
-| A10 | Flashscore live adapter: score, status, minute | A06, A06b, P0 (live samples in every state) | Offline tests pass for not started, live, half time, finished, postponed |
-| A11 | Live normalize and validate: status and score rules, flags, confirm by second poll, change detection | A10 | Edge-case tests pass (score down, status backwards, impossible minute, empty result) |
+| A10 | Flashscore live status part 1: sample study, request configuration, raw day-feed reader | A06, A06b, P0 (live samples in every state) | Offline tests pass on the real day feed samples: the raw match entries equal an independent count and hand-checked matches match the sample |
+| A10a | Flashscore live status part 2: raw entries to live state records (status table, scores, minute, UTC times) | A10 | Offline tests pass on the real samples with hand-checked records for each seen state |
+| A10b | Flashscore live status part 3: parser hardening, contract kit, adapter, registry, smoke test | A10a | Error and truncation tests and the contract kit pass and the smoke test returns live state |
+| A11 | Live normalize and validate: status and score rules, flags, confirm by second poll, change detection | A10b | Edge-case tests pass (score down, status backwards, impossible minute, empty result) |
 | A12 | Live save pipeline: write-only-on-change, idempotent, wired to the scheduler. THIRD DEPLOYMENT | A09a, A11 | A real or replayed match updates the database correctly. Resource use recorded |
 | A13 | Flashscore match detail part 1: sample study, request configuration, raw incident reader | A06, A06b, P0 (match detail samples) | Offline tests pass on the real samples: the raw incident entries equal an independent count and hand-checked incidents match the sample |
 | A13b | Flashscore match detail part 2: raw incidents to event records (goal, assist, card, substitution; minute with added time; team side; players) | A13 | Offline tests pass on the real samples with hand-checked events and the goal counts match the score |
@@ -94,7 +96,7 @@ Starts when A20 is done.
 | Prompt | Needs these real samples (P0) |
 |---|---|
 | A07, A08 | Flashscore fixtures list for both leagues |
-| A10, A11, A12 | Flashscore live data in every match state |
+| A10, A10a, A10b, A11, A12 | Flashscore live data in every match state. COVERED by the real day feeds of 2026-12-13 (A10 step 3, all as raw `AC` codes): not started (`AC` 1), live in the first half (12) and the second half (13), finished (3); and, only in leagues other than ours, half time (38), extra time (6), break time (46), after extra time (10), after penalties (11), postponed (4), abandoned (37). NOT covered by any sample: penalty shoot-out running (7), interrupted (36), delayed (43), cancelled (5), walkover (9), awarded (54), awaiting updates (42), to finish (45), live (2). Needed by A10a (to test each status row on a real record) and A10b (error cases); the minute rule is open for every state except the second half (A10a). A half time, extra time, penalties or postponed match of Premier League or La Liga is not in any sample |
 | A13, A14 | Flashscore match detail, ideally with a correction; also a finished match with a red card, an own goal and a missed penalty (their incident names are not in any sample) |
 | A13a, A14a | Flashscore lineup samples |
 | A15, A15a, A16 | Rubiscore match data (the JSON of `/api/match/{id}`): live, at full time (a substitute with a rating), and before kickoff. The polling files `match_detail_poll_*` must be in the project |

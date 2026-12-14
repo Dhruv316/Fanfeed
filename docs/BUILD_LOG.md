@@ -6654,9 +6654,177 @@ f8123bc21f90442010d89c34d6c6e45cf48526b77c9c8da7a4b55328d1f2b9c6  tests/fixtures
 
 **Questions for step 3:** (1) Please add the `_notes.md` entries (URL, method, headers) of `live_list_live_20261213-153824.txt` and `fixtures_finished_20261213-205701.txt`, and of the 2026-12-13 summary and commentary files: how should that be done given that four tests pin the file's hash (replace the pinned hash with the new file's, as a separate owner-approved change)? (2) In the day feed request headers in your browser: is `x-fsign` present, and is the value the same in a new browser session or on another day? (3) The questions of step 1 about the minute remain open and block the minute rule only, not the reader.
 
+## A10 step 3: raw day-feed reader
+
+**What changed.**
+- `src/fanfeed/sources/flashscore/text_feed.py` (new): the format helpers, reusable by later readers: `decode_feed_text` (bytes to text, typed error if not UTF-8), `iter_records` (records one at a time with `str.find`, no regex, no list of all records), `field_pairs` (all `KEY÷value` fields of a record in order, repeats kept). The separators are imported from the A07 reader, not copied.
+- `src/fanfeed/sources/flashscore/day_feed_reader.py` (new): `read_raw_day_feed(raw) -> RawDayFeed` (pure) and `select_matches_for_league(matches, league)` (pure; uses the A07 `FlashscoreLeague.tournament_id` and `stage_id`).
+- `tests/unit/test_flashscore_day_feed_reader.py` (new, 47 tests).
+- `tests/unit/test_flashscore_fields.py` and `tests/unit/test_flashscore_kickoff_invariants.py`: ONE allow-list entry each (see Decisions). No assertion was removed or loosened beyond that.
+- `docs/07_ROADMAP_AND_BUILD_PLAN.md` and this file. No other foundation file, no CLAUDE.md, no sample, no `pyproject.toml`, no dependency.
+
+**Docs edits (docs/07).** A10 row rewritten to "Flashscore live status part 1: sample study, request configuration, raw day-feed reader" (its "done when" now names the day feed tests). Rows A10a and A10b added after it as specified. A10a and A10b added to the Part A list of inserted steps (both places: the Method paragraph and the Part A heading). A11 now needs A10b. The "Sample needs" row for A10, A10a, A10b, A11, A12 now says which states real samples cover (not started, first half, second half, finished for our leagues; half time, extra time, break time, after extra time, after penalties, postponed, abandoned only in other leagues) and which no sample shows (penalty shoot-out running, interrupted, delayed, cancelled, walkover, awarded, awaiting updates, to finish, live), and which build needs them (A10a, A10b).
+
+**The reader.** Input: an A06b `RawResponse`. Output `RawDayFeed(matches, tournaments, skipped_markers)`, all tuples, all frozen dataclasses with slots.
+- A record starting `ZA÷` opens a section (`RawDayFeedTournament`), `AA÷` is a match (`RawDayFeedMatch`) in the latest section, any other non-empty record is a skipped marker; empty records are nothing. Result for both samples: 953 matches, 252 sections, 3 skipped markers (`SA÷1` first, `QA÷...`, `A1÷...` last).
+- Matches of one section share ONE section object (no copies).
+- Raises `SourceFormatError` (through `changed_format`) only if the body is not UTF-8 text or there is no section and no match at all. The body is never in the message, and the decode error is not chained to ours.
+- Raw fields and where each sits (all "observed in samples", in the match record as `KEY÷value`; None = key absent; all text):
+
+| attribute | key | what the study says | present in L / F (of 953) |
+|---|---|---|---|
+| `aa` | AA | match id, first field | 953 / 953 |
+| `ae`, `af` | AE, AF | home, away name (home/away reading SUPPORTED, not proven) | 953 / 953 |
+| `ad`, `ade` | AD, ADE | kickoff Unix seconds, not converted | 953 / 953 |
+| `ab`, `cr`, `ac` | AB, CR, AC | status class, same class, detailed status code | 953 / 953 |
+| `ai` | AI | `y` when `AB` is 2 | 156 / 5 |
+| `ao` | AO | start of the current stage, Unix seconds | 611 / 753 |
+| `am` | AM | free text | 22 / 23 |
+| `ag`, `ah` | AG, AH | home, away score | 665 / 923 |
+| `at`, `au` | AT, AU | like AG, AH except some extra time or penalty entries | 665 / 923 |
+| `bc`, `bd` | BC, BD | second-half goals | 557 / 896 |
+| `as_values`, `az_values` | AS, AZ | EVERY value, in order (see odd) | 1 or 2 values in 509 / 917 (`AS`) |
+
+Section fields (header record, 252 of 252 in both feeds): `za` (`ZA` name, never matched on), `zee`, `ze`, `zc`, `zy`, `zl`. `position` is the index in source order for matches and sections.
+- What was NOT added: no minute field (none exists in the feed), no first-half score key (none found), no time conversion, no status text. Nothing is invented.
+
+**Odd things found in the feeds (new, observed in samples).**
+1. `AS` and `AZ` appear up to TWICE in one match record (once per team group; counts L: 117 records with two `AS`, 124 with two `AZ`; F: 225 and 240). The step 1 study treated them as one winner flag. In the samples: a home win has `AS÷1` once in the home group, an away win has `AS÷2` once in the away group, a draw has `AS÷0` in both. That is a reading, UNVERIFIED. The reader keeps all values so that A10a can decide.
+2. The order of the fields in a record is NOT fixed: in `hKo3V1Ia` (Crystal Palace v Manchester Utd, finished feed) the away group (`AF`, `AH`, `AU`, `BD`) comes BEFORE the home group (`AE`, `AG`, `AT`, `BC`). So "first group is home" would be wrong; the reader goes by the key (`AE` home, `AF` away: SUPPORTED by the Arsenal 4 Bournemouth 1 hint, which has `AG÷4` next to `AE÷Arsenal`).
+3. The two day feeds are one line with no line break and no backtick. `Nottingham` is written without "Forest".
+4. Liverpool v Leeds and Fulham v Brentford (2026-12-12) are in NEITHER feed (the only Liverpool, Fulham, Brentford and Ipswich entries are women's teams, "... W"), as step 1 already found. They could not be hand-checked. Instead six other matches were hand-checked (below). A test pins their absence.
+
+**Hand-checked matches** (read from the raw text with a separate script that uses `split("~")`, not from the reader's output; record number = index in that split; the tests carry the same comments). L = `live_list_live_20261213-153824.txt`, F = `fixtures_finished_20261213-205701.txt`.
+
+| match | file, record, position | raw values read |
+|---|---|---|
+| Arsenal v Bournemouth `Op5wFtYI` | L rec 187, pos 134 | AB 2, AC 13, AI y, AD 1797170400, AO 1797174169, AG 4, AH 1, BC 3, BD 0 |
+| Brighton v Everton `lOdPxpQP` | L rec 188, pos 135 | AB 2, AC 13, AO 1797174273, AG 2, AH 1, BC 1, BD 1 |
+| Sunderland v Nottingham `jHSjtJWH` | L rec 189, pos 136 | AB 2, AC 13, AO 1797174296, AG 2, AH 2, BC 1, BD 1 |
+| Coventry v Aston Villa `pfreXNmm` (not started) | L rec 190, pos 137 | AB 1, AC 1, AD 1797179400, no AO, no AG/AH, no AI |
+| Dep. A Coruna v Ath Bilbao `SOQJJNe2` (La Liga) | L rec 855, pos 664 | AB 2, AC 12, AI y, AO 1797175031, AG 0, AH 1, no BC/BD |
+| CR Belouizdad v Red Arrows `juRdztr4` (first) | L and F rec 2, pos 0 | AB 3, AC 3, AG 4, AH 0, BC 2, BD 0, AS 1, AZ 1 |
+| Green Buffaloes v Mutondo Stars `noXOS5yK` (last) | L and F rec 1205, pos 952 | AB 3, AC 3, AG 2, AH 1, BC 1, BD 1 |
+| Arsenal v Bournemouth (finished) | F rec 187 | AC 3, AO 1797177180, 4-1, no AI |
+| Sunderland v Nottingham (finished) | F rec 189 | 2-2, `AS÷0` and `AZ÷0` twice |
+| Coventry v Aston Villa (finished) | F rec 190 | 0-6, BC 0, BD 4 |
+| Crystal Palace v Manchester Utd | F rec 191, pos 138 | 2-1, key order odd (AF before AE) |
+| Betis v Racing Santander (La Liga) | F rec 853, pos 662 | 1-1, AS and AZ twice |
+
+Section checks: EPL section = record 186 (section 51): `ZA÷ENGLAND: EPL`, `ZE÷SY30SsKF`, `ZC÷CfoA8Dmm`, `ZEE÷dYlOSQOD`; La Liga = record 852 (section 189): `ZE÷QeI1Oeyi`, `ZC÷dWdJXP6U`. League selection: EPL 5 and La Liga 4 in each feed, equal to an independent count by cutting the raw text at `~ZA÷`. Id cross-check: `Op5wFtYI` is `AA÷Op5wFtYI¬AD÷1797170400` in `fixtures_na_20261129-091451.html` (A07 reader: Arsenal v Bournemouth) and in the live day feed: the same id, names and kickoff (test).
+
+**Memory and time** (Linux, Python 3.13, `tracemalloc` and `time.perf_counter`, reader only, body already in memory):
+
+| sample | bytes | time (best of 5) | peak memory | kept after reading |
+|---|---|---|---|---|
+| `live_list_live_20261213-153824.txt` | 600120 | 15.9 ms | 1.80 MB | 0.61 MB |
+| `fixtures_finished_20261213-205701.txt` | 517817 | 15.7 ms | 1.55 MB | 0.61 MB |
+
+Both are far under the 512 MB host. The tests assert only 100 MB and 10 s. A real host is slower and the numbers there are NOT measured.
+
+**Checks** (Linux, Python 3.13, run in this session after the last code change; the docs were edited after and a second run is in the report):
+```
+== uv sync --locked
+Resolved 39 packages in 1ms
+Checked 37 packages in 0.32ms
+== ruff check
+All checks passed!
+== ruff format --check
+370 files already formatted
+== mypy
+Success: no issues found in 352 source files
+== pytest
+5494 passed, 91 skipped, 39 errors in 92.00s (0:01:31)
+== samples check
+  polled samples (apart, not in the checklist):
+    none
+  secret-like text in _notes.md  (RULE VIOLATION):
+    none
+
+No rule violations. Missing items are only a report, not an error.
+```
+The 39 pytest ERRORS are the known `HANDMADE_small.har` ones (the file is left out of the zip by the no-`*.har` rule; `tests/fixtures/tool_tests/HANDMADE_small.har` is missing, `FileNotFoundError` at setup in `test_samples_save`, `test_samples_inspect`, `test_samples_poll`, `test_samples_request_and_check`). They are not new. 2 failures appeared while building and were fixed (see Decisions). `/health` answered 200 (service started with `python -m fanfeed`, port 8000).
+
+**Samples unchanged.** SHA-256 of every file in `tests/fixtures/flashscore/` (39 files) taken before and after the work: identical (`diff` empty). The list before the work:
+```
+18e8744b8ddc1c952db7fa940523f3c09aaae2ffbf405b901726090751e9a992  _notes.md
+083c6868a922094517e8d0c24da0117b7b29071002845b971940f749746b5bf3  fixtures_finished_20261213-205659.html
+ae964a0f32b593d2e155a20b7f9371363bf2af2124822ace6dba88ce0d7dbfb7  fixtures_finished_20261213-205701.txt
+4bd8a9876c5075242f9b5beb28593f43acd0ad70502fe7bc953514ebbf895076  fixtures_na_20261129-091451.html
+08a2adca4a1faebd47f08cb76029eb7be02831deb4ff1e7e0fd944c921ceeaae  fixtures_na_20261129-091452.json
+a5da13d2c685d1d9ad726adf247d0aa6de4f8b30239c0b33accd544ba446fc74  fixtures_na_20261130-202219.html
+c1bd642677f91097a8cd5d9348066da479ef49ecb941ca3b22869e2850876ce0  fixtures_na_20261130-202221.json
+86d3ec99aa5f1a565ed304f8df638f813202d90e49f5037892824bc752c77850  lineups_finished_20261207-105333.json
+0e65ef7dd91a115e774c06e8cdb430ee7d121413df018c6a23d24d363805dd2a  live_list_live_20261213-153822.html
+9dd77c704ab913eaa224402cbebec1163631c9a6141b38f12121d35fee916140  live_list_live_20261213-153824.txt
+f374656c534a7c1b4b37aee8a2973462e575d00fb2aac32ffac242e833123a2e  match_detail_finished_20261207-105303.html
+4abcd0300816a136f109d98e6d15bd18312836e7579582a69c54d9689d1da41b  match_detail_finished_20261207-105305.json
+d7152e96e932e2c0db47e1f51b8c77d3d9f662df26998cd3a7c190b7f1f16adb  match_detail_finished_20261207-105306-2.json
+59611b3b070fe454c506f942b33e8e720344e15f7d3e32200c3c9755f349d8d7  match_detail_finished_20261207-105306-3.json
+50e88c3e65d5dde508ab3e6cdf733ada3ec9dc910436abc43617d9a242fdfc61  match_detail_finished_20261207-105306.json
+0ea6b588371de167c5793c527abf7cfaa1ae28eb607faea383c2d9c6d106d57e  match_detail_finished_20261207-105333.json
+6404dc673b1373a73b7a02c13fe6b9d71ad5babacb78803975f5e604b2aa0a89  match_detail_finished_20261207-105335-2.json
+13f24f148988aed5e55fc6e01c68b3db5a3e762d151e16ddb26b5e9ab3bb6af8  match_detail_finished_20261207-105335.json
+394f50c6d93556d9cd5a5e726710813791f9f4d13daa9524eb030ee85b2a65ab  match_detail_finished_20261207-105337-2.json
+3c6ae51af6dfbdb9f018802a822d840eeae648e08ba00e47b32450b5eae96341  match_detail_finished_20261207-105337.json
+4abcd0300816a136f109d98e6d15bd18312836e7579582a69c54d9689d1da41b  match_detail_finished_20261207-105339.json
+f59d787f8e2a9aac5abbdac81d0f5464aac4f54916a2048ad13d01ac50323e11  match_detail_live_20261129-164504.json
+fd77c059a25ed3e78a76c41cf75c5fa288a8929ce43190d0428864d28e98e50c  match_detail_live_20261129-164505-2.json
+a6997f65de373c2caf092ebf1ff6d807ae8c8434a41622ba9e8b6613b10ee3c8  match_detail_live_20261129-164505-3.json
+144c34cdb08816cd88a253b635f069572b042c849859759b0cd139bb8156c437  match_detail_live_20261129-164505.json
+3fb06197c853fa2cb4f255a6330fbf8d4c6970b6d31f1efa4c5fd3adbc3f21bf  match_detail_live_20261129-164508.json
+f7b7ea49461d0e2bc513eccba55c1f7aac62c0c78b70f5db4d1b96dc5fa550c7  match_detail_live_20261129-164509-2.json
+4a6e55b34535707bbafe394b060b5a8ab0d6046db954e79345a48ab0a082aa5f  match_detail_live_20261129-164509.json
+7a631bd9d8cccb1950d0e9ea1ccd2b77e42f024871f86df35c6d908633c90778  match_detail_live_20261129-164515.txt
+93a18b909ba21b0dc12d1e7c266df1b65cf3cae947fef1f390ab07bfb746e840  match_detail_live_20261129-164521.txt
+7fb126af690c66d75983ac6161e6198ec9fa95f15e0ded9709f05423b6cd9147  match_detail_live_20261129-164557.txt
+031ff6b8863e8f2695f74e470d2790f7b5aef637e0ac2b3c5c073cb9cf5e028a  match_detail_live_20261213-153220.txt
+0786ffad36ac5ff8fe8832ef63318da8e53c3566c28f7c22a203579f73e197b9  match_detail_live_20261213-153224.txt
+1fe471cf3d2dcd22c2adc22f32e6040618cb0edfbe172d09aa97acd7db85bb3c  match_detail_live_20261213-153229.html
+d156b535fb9ce57800fbbeb00e0020c7815387a66199c69b91dfa9f807d24ebf  match_detail_live_20261213-153230.txt
+0f42968f53a047897062c7030b2e2368ed1716a71b363367c2bce6d672194dd9  match_detail_live_20261213-153231.txt
+fd2e5c24b5b828ef66ff2be2ec62ce192f172ff768283d1b3a820c71dbfcd7a1  match_detail_live_20261213-153323-2.txt
+585a685a312aa94217303f9772f2f86bc61ee70d486ea789335ff70aaab9eaee  match_detail_live_20261213-153323.txt
+f8123bc21f90442010d89c34d6c6e45cf48526b77c9c8da7a4b55328d1f2b9c6  match_detail_live_20261213-153409.txt
+```
+The list after is byte-for-byte the same text.
+
+**NOT verified:** anything live; the day feed request itself (headers, whether the site answers it plainly: step 2 items stay open); Windows run; the meaning of `AS`/`AZ`, `AT`/`AU`, `BC`/`BD` after extra time, `QA`/`QB`/`QC`; that `AE` is home and `AF` away for every league (supported by 4 external-hint scores only); memory and time on the 512 MB host; any state no sample shows; Premier League or La Liga entries in half time, extra time, penalties or postponed (none in any sample).
+
+**Decisions and assumptions.**
+- The two older guard tests (`test_nothing_else_in_src_reads_these_raw_fields_or_keys` in `test_flashscore_fields.py`, `test_nothing_else_reads_the_raw_kickoff_field` in `test_flashscore_kickoff_invariants.py`) failed because the new reader holds the key names `AA`, `AE`, `AF`, `AD`, `ADE` of ITS feed. I added `day_feed_reader.py` as the one other allowed holder, with a comment, and changed nothing else: every other module is still refused. This is a deliberate change to two earlier tests, so the owner should confirm it. The other way would be to hide the key names in the reader, which I did not do.
+- Fields kept = those the step 1 study names (plus `AM`, `AI`, `AT`, `AU`). Fields the study did not name (`FH`, `FK`, `CX`, `PX`, `WM`, team ids, `AX`, `RW`, ...) are not read.
+- A match before any section gets `tournament=None` (not seen in the samples; handled without error because broken entries are A10b).
+- A record that is neither `AA÷` nor `ZA÷` is a skipped marker, so the section headers are NOT counted as skipped (3 skipped per feed, not 255).
+- A key that repeats keeps the first value, except `AS` and `AZ` (all values kept). No other repeat exists in the samples.
+- The league helper compares `ZE` and `ZC` with the A07 `tournament_id` and `stage_id`, never the name.
+
+**Open problems.** `_notes.md` still has no entries for the 2026-12-13 samples (pinned by tests). The minute rule is still open (step 1).
+
+## A10 summary
+
+**What A10 built (steps 1 to 3).** Step 1: classified every Flashscore sample, studied the day feed (format, keys, status codes, counts, id proof, minute test). Step 2: day feed request configuration (`live_status_config.py`: URL builder for offsets 0 and -1, six headers, the version-bound values in one place). Step 3: the pure raw day-feed reader, the shared text format helpers, the league selection helper, 47 offline tests on both real feeds and hand-made input, and the roadmap rows A10a and A10b. No adapter, no mapping, no registry entry yet (A10a, A10b).
+
+**What the samples showed (five lines).**
+1. Feed format: one-line text, records split by `~`, fields by `¬`, `KEY÷value`; per tournament one `ZA` header then its `AA` matches; 252 sections and 953 matches in each of the two day feeds (EPL 5, La Liga 4).
+2. Status values seen: class `AB` 1, 2, 3; detail `AC` 1, 12, 38, 13, 6, 46, 3, 10, 11, 4, 37. For EPL and La Liga only 1, 12, 13 and 3 occur. No sample shows (all unseen): 2 Live, 5 Cancelled, 7 Penalties (shoot-out running), 9 Walkover, 36 Interrupted, 42 Awaiting updates, 43 Delayed, 45 To finish, 54 Awarded; and no half time, extra time or postponed match of our two leagues.
+3. Minute: there is NO minute field. `AO` (start of the current stage) plus a rule gives it; `45:00 + (now - AO)` is supported for the second half only (74:42 against a clock of 74:35); first half, extra time, break and stoppage display are STOPPED, awaiting the owner's observations.
+4. Match id: the day feed `AA` equals the A07 fixtures source match id (`Op5wFtYI` in both; all 5 EPL and 4 La Liga ids of the feeds occur in the A07 league pages).
+5. Request recommendation (step 1, "Live poll request recommendation"): option A, the day feed, ONE request per interval (live tab form, 600,120 bytes decoded; the finished form is 517,817): 240 requests and 144.0 MB per hour at 15 s, 180 requests and 108.0 MB per hour at 20 s (assumptions: 15 or 20 s interval; sizes uncompressed, the wire size was never observed). Per-match requests (`dmpe2` 3,563 bytes status class only; `dlie2` 51,531 bytes) were not built because no sample carries status, score and minute together. The interval and the poll window are decided at A12.
+
+**Everything still UNVERIFIED.** Live behavior of the day feed request and its headers (`x-fsign`, `x-signature`); the meaning of the `5`, `en-india` and last `1` URL segments; other day offsets and sports; compressed size; whether the feed is a snapshot or has an update request; the minute rule outside the second half and its rounding; the meaning of `AS`/`AZ` (found to repeat), `AT`/`AU`, `BC`/`BD` in extra time, `QB`/`QC`; every status in the unseen list; half time, extra time, penalties, postponed matches of our leagues; home/away reading of `AE`/`AF`; the 512 MB host numbers; Windows run.
+
+**Open questions for A10a.**
+1. Minute: the owner's observations (step 1 question 2) for first half, stoppage time, half time and extra time; until then A10a can return the minute only as "unknown" outside the second half, or the owner accepts a rule. How is the shown minute rounded (the hint cross-check gave a difference of 1 to 2 minutes)?
+2. `AS`/`AZ`: may A10a ignore them (the score is in `AG`/`AH`), or is a winner flag needed?
+3. Status table: which internal state for each seen `AC` (and for the unseen ones: fail safe to "unknown"?). Does `AB=3` with `AC=4` (postponed) map to a postponed state, not finished?
+4. After extra time or penalties (`AC` 10, 11): is the score `AG`/`AH` or `AT`/`AU`? No sample of our leagues shows it.
+5. Home and away: confirm `AE` home and `AF` away for another match with a known result.
+6. Please add the `_notes.md` entries for the 2026-12-13 samples (URL, method, headers), and say how the four hash-pinning tests should be updated.
+
 ## Owner steps for next build
 One step, in cmd: extract `build_36.zip` over the project folder, run the full check, then push.
 ```
 uv sync --locked && uv run ruff check . && uv run ruff format --check . && uv run mypy . && uv run pytest && uv run python -m fanfeed.tools.samples check
-git add -A && git commit -m "A10 step 2, Flashscore day feed request configuration" && git push
+git add -A && git commit -m "A10 step 3, Flashscore raw day-feed reader" && git push
 ```

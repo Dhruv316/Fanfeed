@@ -635,7 +635,12 @@ def test_nothing_else_in_src_reads_these_raw_fields_or_keys() -> None:
                 by_key.add(_relative(path))
     # The reader holds the keys (`values["AA"]`); only the mapping reads the fields. The raw
     # attribute names are written in `fields.py` as strings for `getattr`, not as attributes.
-    assert by_key == {"fanfeed/sources/flashscore/fixtures_reader.py"}
+    # A10 step 3 added the day feed reader, a second reader of its OWN feed (a different record
+    # layout), which holds the same key names; it is the only other module allowed to.
+    assert by_key == {
+        "fanfeed/sources/flashscore/day_feed_reader.py",
+        "fanfeed/sources/flashscore/fixtures_reader.py",
+    }
     assert by_attribute == set()
 
 
