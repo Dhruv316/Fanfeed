@@ -6822,9 +6822,129 @@ The list after is byte-for-byte the same text.
 5. Home and away: confirm `AE` home and `AF` away for another match with a known result.
 6. Please add the `_notes.md` entries for the 2026-12-13 samples (URL, method, headers), and say how the four hash-pinning tests should be updated.
 
+## A10a step 1: status table, scores, minute, kickoff
+
+**Changed (build 37).** New: `src/fanfeed/sources/flashscore/live_status_mapping.py`, `live_scores.py`, `live_kickoff.py`; `tests/unit/day_feed_raw_helpers.py` (plain-text sample reader for the tests, no use of the A10 reader), `test_flashscore_live_status_mapping.py` (45 tests), `test_flashscore_live_scores.py` (43), `test_flashscore_live_kickoff.py` (31). This file. No other file, no earlier test touched, no `pyproject.toml`, no dependency, no sample added or changed, no change to A02 to A10 behavior. No code reads or builds a record (that is step 2).
+
+**THE MINUTE PART IS STOPPED (no code, no test).** The A10 sections of this file say that the way the minute is obtained could NOT be established: there is no minute field; `AO` plus a rule is only SUPPORTED for the second half (`45:00 + (capture time - AO)`, 74:42 against a commentary clock of 74:35; the external hints differ by 1 to 2 minutes); first half, half time, extra time, break and stoppage display are open; "No formula may be coded from this yet"; the owner's observations asked for in A10 step 1 are not in this task. So nothing was coded or guessed; no `Minute` result type was made. Question for the owner in the report.
+
+What the samples show per state (observed in samples: live tab feed `L`, captured 2026-12-13 15:38:24 UTC = 1797176304; "since AO" = capture time minus `AO`, computed by me with a plain script; no screen minute exists for any of these):
+
+| state | `AC` | entries in L | `AO` present | minutes since `AO` (min to max) | what this does NOT show |
+|---|---|---|---|---|---|
+| first half | 12 | 91 | 91 of 91 | 4.1 to 49.9 | the minute shown on screen; whether the first-half minute is `since AO`, or `since AO + 0`; stoppage display (49.9 shows a half runs past 45 minutes of clock, nothing says how that is shown) |
+| half time | 38 | 7 | 7 of 7 | 6.8 to 20.3 | any minute at all (not even whether the site shows "HT" instead) |
+| second half | 13 | 56 | 56 of 56 | 3.6 to 61.9 | rounding; stoppage display; why 61.9 minutes after the start of a second half is still `AC=13` (a delayed update? UNVERIFIED) |
+| extra time | 6 | 1 | 1 of 1 | 33.9 | the offsets of extra time (no sample says how long a period lasts or where it starts) |
+| break time | 46 | 1 | 1 of 1 | 6.5 | everything |
+| not started | 1 | 267 | 9 of 267 | n/a | `AO` exists for 9 of them: meaning UNVERIFIED |
+| finished | 3 | 497 | 419 of 497 | n/a | after full time there is no running minute in the feed (no field) |
+
+Not observed at all: any minute value (field) of any state, in or after stoppage time, after an interruption. The A06b record rule stays: `minute` is None when the source gives none; a minute is never invented.
+
+**Status table** (`LIVE_STATUS_TABLE`, key = detailed status code `AC` as text; typed immutable rows `LiveStatusRow(code, name, status)`; lookup `map_live_status(raw_code)`, result = the A07 `MappedStatus(status, raw_status)`, raw code kept next to the mapped status). Counts: every `AC` value of the two feeds found with a regular expression over the raw text (`¬AC÷<value>`), NOT with the reader; both feeds sum to 953 and equal the A10 table. Names come from the saved match pages (UNVERIFIED for every row except the Arsenal match, see A10); meanings for us are inferred from names and class `AB`: UNVERIFIED.
+
+| `AC` | name (match page) | maps to | L | F | sample evidence (match id in L) |
+|---|---|---|---|---|---|
+| 1 | (blank) | NOT_STARTED, taken from the A07 `FIXTURE_STATUS_TABLE` (same code, same meaning: reuse, no second table) | 267 | 7 | `pfreXNmm` Coventry v Aston Villa, `AB` 1, no score |
+| 12 | 1st Half | LIVE | 91 | 0 | `SOQJJNe2` Dep. A Coruna v Ath Bilbao, `AB` 2 |
+| 38 | Half Time | HALF_TIME | 7 | 0 | `fwJAMbbq` Sabah FC v Safa Baku, `AB` 2 (not our leagues) |
+| 13 | 2nd Half | LIVE | 56 | 5 | `Op5wFtYI` Arsenal v Bournemouth, `AB` 2 |
+| 6 | Extra Time | LIVE | 1 | 0 | `GMpEEoJj`, `AB` 2 (not our leagues); in F the same id is `AC` 10 |
+| 3 | Finished | FINISHED | 497 | 897 | `juRdztr4` CR Belouizdad v Red Arrows, `AB` 3 |
+| 10 | After Extra Time | FINISHED | 3 | 10 | `4p2DefR6`, `AB` 3 (not our leagues) |
+| 11 | After Penalties | FINISHED | 8 | 10 | `zwUtdXmo`, `AB` 3 (not our leagues) |
+| 4 | Postponed | POSTPONED | 21 | 23 | `W0ZYZAwh` Jablonec v Bohemians, `AB` 3, no score |
+| 37 | Abandoned | ABANDONED | 1 | 1 | `tKzK1KJ0` Odishi 1919 v Gonio, `AB` 3, score 0-0 |
+| 46 | Break Time | NOT MAPPED (seen, `SEEN_BUT_UNMAPPED_LIVE_CODES`) | 1 | 0 | `zy9l3Cw8`, `AB` 2; in F the same id is `AC` 11. No `MatchStatus` member fits and a guess is refused |
+
+Extra Time (6) is mapped to LIVE from its name and class 2 (one entry): a weak row, UNVERIFIED. `AB=3` is NOT "played": postponed (4) and abandoned (37) also have class 3; the key is `AC`. Check made by the tests over all 1,906 entries: class 1 maps only to NOT_STARTED, class 2 only to LIVE, HALF_TIME or unmapped, class 3 only to FINISHED, POSTPONED or ABANDONED.
+
+**States no sample shows.** (a) No feed holds a value of: 2 Live, 5 Cancelled, 7 Penalties (shoot-out running), 9 Walkover, 36 Interrupted, 42 Awaiting updates, 43 Delayed, 45 To finish, 54 Awarded (`UNOBSERVED_LIVE_CODES`; they get no row, so `MatchStatus.CANCELLED` has none either; a test checks they occur in neither feed). (b) Of the states the task lists: interrupted and cancelled are in no sample; half time, extra time, penalties (after), postponed and abandoned exist only in OTHER leagues; for our two leagues (EPL 5, La Liga 4 per feed) only 1, 12, 13 and 3 occur.
+
+**Unknown status in the record.** `LiveStateRecord.status` is a required `MatchStatus` and the enum has no "unknown" member, so the record CANNOT say "unknown" (same finding as A07a and A17a). `map_live_status` returns `status=None` and keeps the raw code (not kept when it is None, empty or spaces, because `raw_status` cannot be empty). It never raises and never guesses. What step 2 does with `None` (skip the entry with a counted reason, or ask for a new enum member) is for the owner: see the questions.
+
+**Scores** (`goals_from_raw_scores(raw_home, raw_away, position) -> Goals(home, away)`). Input = `AG` (home), `AH` (away) as the reader gives them. Evidence (observed in samples, plain-text count over both feeds): the values seen are 0 to 14, all plain digits, no sign, space or leading zero; `AG` and `AH` are always together: absent in 267 + 21 (L) and 7 + 23 (F) entries (the not started and the postponed ones), present in all others. Rules: both None gives `Goals(None, None)` (no invented 0: the record keeps an absent score absent); finished keeps its final score; one None and one text, text that is not `0` or digits without a leading zero (sign, space, point, comma, other digits, empty), a value that is not text, a digit string too long to convert: raises `SourceFormatError` through `changed_format`, naming the side and the position, never the value; a negative number has its own wording. The strict "no leading zero" form is an ASSUMPTION (no sample shows one). A finished match has no minute (nothing to return; the minute part is stopped).
+
+Period and extra-time scores in the samples (observed in samples; only the totals the record asks for are read): `BC`/`BD` are second-half goals (Arsenal: `AG/AH` 4-1, `BC/BD` 3-0; first half 1-1 per the summary feed); `AT`/`AU` equal `AG`/`AH` in every entry except the entries with `AC` 6, 10 or 11, where they differ in ALL of them (12 of 12 in L, 20 of 20 in F; counted by a plain script). Examples: `4EJ3kWOp` (`AC` 11) `AG/AH` 1-1, `AT/AU` 0-1; `zy9l3Cw8` is `AC` 46 with `AG/AH` 0-1, `AT/AU` 0-1 in L and `AC` 11 with `AG/AH` 0-2, `AT/AU` 0-1 in F. What `AG/AH` and `AT/AU` mean after extra time or penalties (total with or without extra time or the shoot-out) is UNVERIFIED: the samples do not agree with one simple reading. This build passes `AG/AH` through as the day feed's current or final score (the A10 reading) and does NOT decide it for `AC` 10 and 11: question 3 below.
+
+**Kickoff** (`day_feed_kickoff_to_utc(raw_kickoff, position)`). The day feed `AD` is Unix seconds, exactly 10 digits, UTC (observed in samples: all 953 values of both feeds; the same match has the same value in the fixtures feed and in both day feeds, and the A10 study ties `Op5wFtYI` across files). This is the same conversion as the A07 `kickoff_to_utc`, so it is IMPORTED (a test checks it is the same object and gives equal results), not copied. The wrapper only changes the error: it raises `SourceFormatError` through `changed_format`, names the position and the short reason word (`missing`, `empty`, `wrong_type`, `negative`, `not_10_digits`, `out_of_range`), and does not chain the A07 error (whose message shows the value). Hand-worked real values (`date -u -d @...`): 1797170400 = 2026-12-13 14:00:00 (Arsenal v Bournemouth), 1797179400 = 16:30:00 (Coventry v Aston Villa, as the A10 study says), 1797174900 = 15:15:00 (Dep. A Coruna), 1797102000 = 2026-12-12 19:00:00 (CR Belouizdad); all 953 values of both feeds convert, window 2026-12-12 18:00 to 2026-12-13 19:45 UTC as A10 documented. Made-up: midnight, the UK clock changes (2026-10-25, 2027-03-28) and the US ones (2027-03-14, 2027-11-07): the source is UTC, so nothing moves. **The A06b `LiveStateRecord` has NO kickoff field** (fields: source, fetched_at, match_id, status, raw_status, minute, added_time, home_score, away_score), so the record is NOT extended and this function exists only for the cross-check of step 3. (`FixtureRecord` has `kickoff`; a live record with room for it would be an owner decision.)
+
+**Tests.** 119 new, all offline (a test patches `socket.socket` to fail). Real values are copied from the samples and each is looked up again in the sample by plain string methods; made-up values are labeled; every distinct `AC` value of the two feeds must be in the table or in the unmapped list (a new value fails the test); the two day feeds are hash-checked in each file.
+
+**Samples unchanged.** SHA-256 of every file in `tests/fixtures/flashscore/` (40 files, including `_notes.md` and `.gitkeep`) before and after: identical (`diff` empty). The list (before = after):
+```
+e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855  .gitkeep
+18e8744b8ddc1c952db7fa940523f3c09aaae2ffbf405b901726090751e9a992  _notes.md
+083c6868a922094517e8d0c24da0117b7b29071002845b971940f749746b5bf3  fixtures_finished_20261213-205659.html
+ae964a0f32b593d2e155a20b7f9371363bf2af2124822ace6dba88ce0d7dbfb7  fixtures_finished_20261213-205701.txt
+4bd8a9876c5075242f9b5beb28593f43acd0ad70502fe7bc953514ebbf895076  fixtures_na_20261129-091451.html
+08a2adca4a1faebd47f08cb76029eb7be02831deb4ff1e7e0fd944c921ceeaae  fixtures_na_20261129-091452.json
+a5da13d2c685d1d9ad726adf247d0aa6de4f8b30239c0b33accd544ba446fc74  fixtures_na_20261130-202219.html
+c1bd642677f91097a8cd5d9348066da479ef49ecb941ca3b22869e2850876ce0  fixtures_na_20261130-202221.json
+86d3ec99aa5f1a565ed304f8df638f813202d90e49f5037892824bc752c77850  lineups_finished_20261207-105333.json
+0e65ef7dd91a115e774c06e8cdb430ee7d121413df018c6a23d24d363805dd2a  live_list_live_20261213-153822.html
+9dd77c704ab913eaa224402cbebec1163631c9a6141b38f12121d35fee916140  live_list_live_20261213-153824.txt
+f374656c534a7c1b4b37aee8a2973462e575d00fb2aac32ffac242e833123a2e  match_detail_finished_20261207-105303.html
+4abcd0300816a136f109d98e6d15bd18312836e7579582a69c54d9689d1da41b  match_detail_finished_20261207-105305.json
+d7152e96e932e2c0db47e1f51b8c77d3d9f662df26998cd3a7c190b7f1f16adb  match_detail_finished_20261207-105306-2.json
+59611b3b070fe454c506f942b33e8e720344e15f7d3e32200c3c9755f349d8d7  match_detail_finished_20261207-105306-3.json
+50e88c3e65d5dde508ab3e6cdf733ada3ec9dc910436abc43617d9a242fdfc61  match_detail_finished_20261207-105306.json
+0ea6b588371de167c5793c527abf7cfaa1ae28eb607faea383c2d9c6d106d57e  match_detail_finished_20261207-105333.json
+6404dc673b1373a73b7a02c13fe6b9d71ad5babacb78803975f5e604b2aa0a89  match_detail_finished_20261207-105335-2.json
+13f24f148988aed5e55fc6e01c68b3db5a3e762d151e16ddb26b5e9ab3bb6af8  match_detail_finished_20261207-105335.json
+394f50c6d93556d9cd5a5e726710813791f9f4d13daa9524eb030ee85b2a65ab  match_detail_finished_20261207-105337-2.json
+3c6ae51af6dfbdb9f018802a822d840eeae648e08ba00e47b32450b5eae96341  match_detail_finished_20261207-105337.json
+4abcd0300816a136f109d98e6d15bd18312836e7579582a69c54d9689d1da41b  match_detail_finished_20261207-105339.json
+f59d787f8e2a9aac5abbdac81d0f5464aac4f54916a2048ad13d01ac50323e11  match_detail_live_20261129-164504.json
+fd77c059a25ed3e78a76c41cf75c5fa288a8929ce43190d0428864d28e98e50c  match_detail_live_20261129-164505-2.json
+a6997f65de373c2caf092ebf1ff6d807ae8c8434a41622ba9e8b6613b10ee3c8  match_detail_live_20261129-164505-3.json
+144c34cdb08816cd88a253b635f069572b042c849859759b0cd139bb8156c437  match_detail_live_20261129-164505.json
+3fb06197c853fa2cb4f255a6330fbf8d4c6970b6d31f1efa4c5fd3adbc3f21bf  match_detail_live_20261129-164508.json
+f7b7ea49461d0e2bc513eccba55c1f7aac62c0c78b70f5db4d1b96dc5fa550c7  match_detail_live_20261129-164509-2.json
+4a6e55b34535707bbafe394b060b5a8ab0d6046db954e79345a48ab0a082aa5f  match_detail_live_20261129-164509.json
+7a631bd9d8cccb1950d0e9ea1ccd2b77e42f024871f86df35c6d908633c90778  match_detail_live_20261129-164515.txt
+93a18b909ba21b0dc12d1e7c266df1b65cf3cae947fef1f390ab07bfb746e840  match_detail_live_20261129-164521.txt
+7fb126af690c66d75983ac6161e6198ec9fa95f15e0ded9709f05423b6cd9147  match_detail_live_20261129-164557.txt
+031ff6b8863e8f2695f74e470d2790f7b5aef637e0ac2b3c5c073cb9cf5e028a  match_detail_live_20261213-153220.txt
+0786ffad36ac5ff8fe8832ef63318da8e53c3566c28f7c22a203579f73e197b9  match_detail_live_20261213-153224.txt
+1fe471cf3d2dcd22c2adc22f32e6040618cb0edfbe172d09aa97acd7db85bb3c  match_detail_live_20261213-153229.html
+d156b535fb9ce57800fbbeb00e0020c7815387a66199c69b91dfa9f807d24ebf  match_detail_live_20261213-153230.txt
+0f42968f53a047897062c7030b2e2368ed1716a71b363367c2bce6d672194dd9  match_detail_live_20261213-153231.txt
+fd2e5c24b5b828ef66ff2be2ec62ce192f172ff768283d1b3a820c71dbfcd7a1  match_detail_live_20261213-153323-2.txt
+585a685a312aa94217303f9772f2f86bc61ee70d486ea789335ff70aaab9eaee  match_detail_live_20261213-153323.txt
+f8123bc21f90442010d89c34d6c6e45cf48526b77c9c8da7a4b55328d1f2b9c6  match_detail_live_20261213-153409.txt
+```
+
+**Real output of checks** (Linux, Python 3.13 via uv, final run after the last code change; internet reached only PyPI, never the sites):
+```
+== uv sync --locked
+Resolved 39 packages in 1ms
+Checked 37 packages in 0.25ms
+== ruff check
+All checks passed!
+== ruff format --check
+377 files already formatted
+== mypy
+Success: no issues found in 359 source files
+== pytest
+5613 passed, 91 skipped, 39 errors
+== samples check
+No rule violations. Missing items are only a report, not an error.
+```
+The 39 pytest errors are the KNOWN `HANDMADE_small.har` errors only (`FileNotFoundError: tests/fixtures/tool_tests/HANDMADE_small.har`; the zip leaves `*.har` out). Not new: all 39 show that one message. The 91 skips are the same as in build 36 (integration tests without `TEST_DATABASE_URL`, two smoke tests without their switch, the 2 notes-based URL tests). The service started and `/health` answered 200.
+
+**NOT verified.** Anything live; the minute (all of it, see above); that the names of the codes belong to the codes (only Arsenal `AC` 13 is tied to a page); the meaning of `Extra Time` (6) as LIVE; `AG/AH` after extra time and penalties; `AO` on not started entries; whether `AE` is home for every league; Windows run; every state in "States no sample shows".
+
+**Decisions and assumptions.** Key = `AC`, not `AB`. Row `1` reuses the A07 status (import) and the A07 `MappedStatus` type. `46` is left unmapped on purpose. Unknown = `status=None` (no enum member invented). Scores: strict digit form, one-sided absence refused. Kickoff: A07 conversion reused, wrapper only for the error. No minute code. No raw `AB`/`AC` pair key (kept simple: `AC` alone is 1 to 1 with the observed names). The new modules hold no feed key name (`AA`, `AD`...), so the two earlier key guard tests needed no change.
+
+**Open problems.** Minute rule (see questions). `_notes.md` still has no entry for the 2026-12-13 samples. The 39 `.har` errors are the zip rule.
+
+**Questions for step 2 (`parse_live_states`).** (1) Minute: please send the observations asked for in A10 step 1 (day feed saved in first half, second half, stoppage time, extra time; the minute on screen and the exact clock time of each), or accept a rule: until then step 2 can build records with `minute=None` for every state, or only for the second half under the "supported" rule? (2) Unknown or unmapped status (including `46`): skip the entry with a counted warning, or add a `MatchStatus` member? (3) For `AC` 10 and 11, should the record score be `AG/AH` or `AT/AU`? (4) May records for `AC` 4 (postponed) be built with no score, as the feed gives none?
+
 ## Owner steps for next build
-One step, in cmd: extract `build_36.zip` over the project folder, run the full check, then push.
+One step, in cmd: extract `build_37.zip` over the project folder, run the full check, then push.
 ```
 uv sync --locked && uv run ruff check . && uv run ruff format --check . && uv run mypy . && uv run pytest && uv run python -m fanfeed.tools.samples check
-git add -A && git commit -m "A10 step 3, Flashscore raw day-feed reader" && git push
+git add -A && git commit -m "A10a step 1, Flashscore live status table, scores, kickoff" && git push
 ```
