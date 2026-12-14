@@ -6519,9 +6519,144 @@ f8123bc21f90442010d89c34d6c6e45cf48526b77c9c8da7a4b55328d1f2b9c6  match_detail_l
 
 **Questions for step 2:** (1) Please add the `_notes.md` entries (URL, method, headers) for the 2026-12-13 live samples. (2) For the minute: save the live day feed while matches are in first half, second half, stoppage time and, if possible, extra time, and note for each the minute on screen and the exact clock time. (3) If you need the 2026-12-12 check, save a day feed that holds that day. (4) Does the live tab make any repeat request for the day feed while open? Save a HAR of a few minutes.
 
+## Flashscore per-match requests: what they hold
+
+All "observed in samples". Sizes are file sizes in BYTES (`ls`, decoded body as saved; the wire size with gzip was never observed). Capture time and URL come from `_notes.md` where it has an entry; the 2026-12-13 per-match files have NO entry (UNVERIFIED URL, headers and method). Nothing is mapped or converted here.
+
+| sample | URL pattern and parameters (`_notes.md`) | bytes | what it holds | match | captured (UTC) |
+|---|---|---|---|---|---|
+| `match_detail_finished_20261207-105305.json` | `26.ds.lsapp.eu/pq_graphql?_hash=dco&eventId=<id>&projectId=26` | 240 | `getDetailConfig`: 6 page display flags (`topScorers`, `showForm`, ...) and `firstLegEventId` null. No status, score or minute. | `tUkaf7Sj` Atl. Madrid v Betis | 2026-12-07 10:53:05 |
+| `match_detail_finished_20261207-105339.json` | same URL (`_hash=dco`) | 240 | byte-identical content to the file above (same sha256 prefix `4abcd030`) | same | 2026-12-07 10:53:39 |
+| `match_detail_finished_20261207-105333.json` | `_hash=dmpe2&eventId=<id>&projectId=26` | 4861 | `findEventById`: `eventStage` = `{eventStageType: 3}` (status CLASS only, no stage id), `shouldUpdate: false`, participants with lineup, `tournamentStage`. No score, no minute. | `tUkaf7Sj` | 2026-12-07 10:53:33 |
+| `match_detail_live_20261129-164505.json` | `_hash=dmpe2&eventId=<id>&projectId=26` | 3563 | same shape: `eventStage` = `{eventStageType: 2}` (in play), `shouldUpdate: true`. No stage id, no score, no minute. | `Y1N6nuy1` Arsenal v Man City, live | 2026-11-29 16:45:05 |
+| `match_detail_live_20261129-164504.json` | `_hash=dlie2&eventId=<id>&projectId=26` | 51531 | same `findEventById` object plus lineups and incidents: `eventStage` = `{eventStage: 12, eventStageType: 2}` (12 = 1st Half by the step 1 table). Only minutes in it are incident minutes (`"12'"`). No score field. | `Y1N6nuy1`, live | 2026-11-29 16:45:04 |
+| `lineups_finished_20261207-105333.json` | `_hash=dlie2&eventId=<id>&projectId=26` | 68182 | same shape, finished: `eventStage` = `{eventStage: 3, eventStageType: 3}`, goal incidents, lineups | `tUkaf7Sj` | 2026-12-07 10:53:33 |
+| `match_detail_live_20261129-164515.txt` | `global.flashscore.ninja/26/x/feed/g_1_<id>` | 305 | MANIFEST: 8 hash fields (`CA CD CE CF CV CZ CL`, `A1`), no match data | `Y1N6nuy1` | 2026-11-29 16:45:15 |
+| `match_detail_live_20261129-164521.txt` | `.../feed/df_lcpo_1_<id>` | 540 | COMMENTARY: 3 comments, each with minute text `MB` ("15'"), clock `MK` ("14:21") and text. Request had `if-none-match`. | `Y1N6nuy1`, live | 2026-11-29 16:45:21 |
+| `match_detail_live_20261129-164557.txt` | `.../feed/df_lcpo_1_<id>` | 606 | COMMENTARY, same shape, newest `MK` 15:09 | `Y1N6nuy1`, live | 2026-11-29 16:45:57 |
+| `match_detail_live_20261213-153231.txt`, `-153323-2.txt`, `-153409.txt` | no entry: UNVERIFIED | 500, 649, 704 | COMMENTARY, newest `MK` 74:35, 74:35, 76:06 | `Op5wFtYI` Arsenal v Bournemouth (by content) | 15:32:31, 15:33:23, 15:34:09 (names) |
+| `match_detail_live_20261213-153220.txt`, `-153224.txt`, `-153230.txt`, `-153323.txt` | no entry: UNVERIFIED | 4247, 4305, 4462, 4462 | MATCH SUMMARY feed: period rows `AC÷1st Half¬IG÷1¬IH÷1` and `AC÷2nd Half¬IG÷3¬IH÷0` (period scores), 11 incident rows with `IB` minutes, TV rows. No status code, no running minute. | `Op5wFtYI` | 15:32:20 to 15:33:23 (names) |
+
+How counted: sizes from `ls -l`; the 8 manifest fields, the 3 comments and the period rows by a plain text scan on `¬` and `~` (a count, not a reader); "byte-identical" by sha256.
+
+**Cross-check of the two 240-byte files.** Both are `getDetailConfig` (`dco`). Neither carries the status, score or minute of a match. Their content is the same for the same match, so they hold nothing that changes during play. The minute is NOT in them, as a field or otherwise.
+
+**Does any sample carry status, score and minute of one match, for a LIVE match?** No. For a live match (Arsenal v Man City, 2026-11-29) the requests carry: status stage `eventStage: 12` in `dlie2` (51531 bytes), the status class only in `dmpe2` (3563 bytes), commentary clocks `MK` that lag the real minute (step 1: latest `MK` 74:35 when the computed clock was 74:42 and 75:34), and period scores in the summary feed (all four summary files are 2026-12-13, URL UNVERIFIED). A live SCORE appears in no per-match sample (the summary feed's period rows would have to be added up, and its URL is not in the notes). The minute is not a field in any per-match sample: it must be derived (step 1: second half only is supported). So: score and minute "not observed in samples" in a live per-match request.
+
+## Live poll request recommendation
+
+Numbers marked (obs) are "observed in samples" (sizes in bytes as saved). Marked (assumption): 10 matches in progress, a busy matchday of 6 hours of live play, the A09 interval of 15 or 20 seconds (docs/04). One request per interval for A; 10 requests per interval for B. 1 MB = 1,000,000 bytes. Sizes are decoded bodies: the compressed size on the wire was not observed.
+
+| option | size per request (obs) | interval | requests/hour (assumption x 3600/interval) | data/hour | requests/6 h | data/6 h |
+|---|---|---|---|---|---|---|
+| A day feed, live tab form | 600,120 | 15 s | 240 | 144.0 MB | 1,440 | 864.2 MB |
+| A day feed, live tab form | 600,120 | 20 s | 180 | 108.0 MB | 1,080 | 648.1 MB |
+| B1 per match `dmpe2` (status class only) | 3,563 | 15 s | 2,400 | 8.6 MB | 14,400 | 51.3 MB |
+| B1 per match `dmpe2` | 3,563 | 20 s | 1,800 | 6.4 MB | 10,800 | 38.5 MB |
+| B2 per match `dlie2` (stage id, lineups, incidents) | 51,531 | 15 s | 2,400 | 123.7 MB | 14,400 | 742.0 MB |
+| B2 per match `dlie2` | 51,531 | 20 s | 1,800 | 92.8 MB | 10,800 | 556.5 MB |
+
+The finished form of the day feed is 517,817 bytes (obs): 124.3 MB per hour at 15 s, 93.2 MB at 20 s. It is not a poll target.
+
+**Cheaper update mechanism for the day feed:** not observed in samples. Both day feeds are full lists in the same format (step 1); no delta, no update id, no empty answer. The `A1÷<hash>` closing record differs between the two day feeds, and in the commentary feed (`df_lcpo`) the second request's `if-none-match` header `"f-e0c9ac05d33d7f451d2acfb7a86680a4"` equals `f-` plus the md5 of the first answer's saved body (md5 computed by me; observed in samples). So a conditional request (ETag) exists for the COMMENTARY feed. Whether the day feed supports it is not observed in samples: its request headers are not in `_notes.md`, and no repeat request of it was saved.
+
+**Option B is not provable.** No sample proves a per-match request that carries status, score AND minute for a live match (see above). `dmpe2` is cheap but holds only the status class (`eventStageType` 2 in the live sample, 3 in the finished one), so half time or second half cannot be told from it. `dlie2` holds the stage id but is 51,531 bytes (8.6% of the day feed) times 10 matches, which is about as big per hour as the day feed itself, and still has no score or minute. Missing sample, exactly: a per-match request (any kind) saved DURING a live match that holds the current score, and a source for the running minute; with its `_notes.md` entry. A per-match poll also needs the day feed (or the A07 fixtures) to know which matches are live.
+
+**Recommendation: option A, the day feed, one request per interval.** Reasons: it is the only request proven to hold status stage (`AC`), score (`AG`/`AH`) and the stage start time (`AO`, the basis of the minute rule) for all matches (step 1); one request gives 240 or 180 requests per hour instead of 2,400 or 1,800; B1/B2 prove less. Its cost is volume: 108 to 144 MB per hour uncompressed (obs x assumption), 0.65 to 0.86 GB per 6-hour day. UNVERIFIED: the compressed size, and whether the host of the app or the site accepts 15 s polling of a 600 KB answer for hours (D12: never bypass blocks; back off on 403/429).
+
+**What the owner must decide at A12:** (1) the interval (15 s or 20 s, or longer when nothing is in play); (2) whether to poll the day feed all day or only from the first kickoff of the day to the last expected end (A07 kickoff times) to cut idle volume; (3) whether to accept about 100 MB per hour of traffic on the free host, or to ask for the missing per-match sample first; (4) how to react to a block (back off, 365Scores fallback). No code for these decisions here.
+
+## A10 step 2: request configuration
+
+**Changed:** this file; new `src/fanfeed/sources/flashscore/live_status_config.py`; new `tests/unit/test_flashscore_live_status_config.py`. No other file. No new dependency. No change to earlier behavior. No sample added or changed.
+
+**What was built:** one immutable `FlashscoreDayFeedConfig`, the object `FLASHSCORE_DAY_FEED_CONFIG`, and pure functions `build_day_feed_url(sport, day_offset)`, `build_live_tab_day_feed_url()`, `build_finished_tab_day_feed_url()`. Typed errors `InvalidSportError` and `InvalidDayOffsetError`. No I/O. NO per-match request: no sample proves one that carries status, score and minute (study above); `build_incidents_url` of A13 already exists for the status stage in `dlie2` and was not touched. No adapter, reader or registry entry. The A07 league identifiers are not needed: the day feed URL has no league parameter (it is all football); matching to leagues is by `ZE`/`ZC` in the reader (step 3).
+
+**URL form:** `https://global.flashscore.ninja/26/x/feed/f_<sport>_<day offset>_5_en-india_1`
+
+| value | configured | where from | status |
+|---|---|---|---|
+| host `global.flashscore.ninja` | constant | all `/x/feed/` URLs in `_notes.md`; the finished day feed URL in step 1 | observed in samples (for the day feed: the live URL's host is not recorded, UNVERIFIED) |
+| `26` project id | `FEED_PROJECT_ID` | same URLs; also `projectId=26` | observed; version-bound; meaning UNVERIFIED |
+| `x` | `FEED_VERSION_SEGMENT` | same | observed; version-bound; meaning UNVERIFIED |
+| `f_` and the field order | pattern | step 1 URLs | observed |
+| sport `1` | `SPORT_IDS` football | both URLs; both answers all football | observed; "1 = football" only SUPPORTED |
+| day offset `0` / `-1` | `LIVE_TAB_DAY_OFFSET`, `FINISHED_TAB_DAY_OFFSET` | the two URLs differ ONLY here | observed; two values of one parameter; "today"/"yesterday" meaning SUPPORTED by the page name only; other offsets UNVERIFIED and refused |
+| `5` | `FEED_TIMEZONE_LIKE_SEGMENT` | same in both URLs | observed; what it changes UNVERIFIED (no sample has another value) |
+| `en-india` | `FEED_LOCALE_SEGMENT` | same in both | observed; what it changes UNVERIFIED |
+| last `1` | `FEED_LAST_SEGMENT` | same in both | observed; meaning UNVERIFIED |
+
+The live tab form and the finished tab form are two values of the same parameter: the two URLs differ in that segment only. Stability of EVERY parameter is UNVERIFIED (each has a code comment).
+
+**Headers:** the day feed samples have no `_notes.md` entry, so their headers are NOT known. Six headers (`accept`, `cache-control`, `origin`, `pragma`, `priority`, `referer`) are copied from the three text feed requests of the same host on 2026-11-29 (same value in all three), after A06's cleaning; whether the day feed needs them is UNVERIFIED. Not copied: `x-fsign` (`SW9D1eZo`, same in all three feed requests) and `x-signature` (32 hex characters, one request): they look like a token or session value; `if-none-match` (a cache value); `accept-language` (owner's browser setting). No cookie, set-cookie or authorization anywhere.
+
+**When version-bound values go stale:** the values live in ONE place (the block "THE ONE PLACE" at the top of `live_status_config.py`: project id, version segment, timezone-like, locale, last segment). The adapter (A10b) must answer a stale value with a typed changed-format or empty-result error (a 404, an empty body, or a body without `SA÷1`, never guessed data); the fix is changing one value. Whether the site answers a stale value with 404, an empty body or a different format is UNVERIFIED.
+
+**Tests:** 37 in the new file (35 run, 2 skip). The two skips are the notes-based URL tests: `_notes.md` has no entry for either day feed sample, so they skip with a reason, and the same equality is checked against the step 1 table of this file (finished form in full; live form after the host, because the table records only `.../x/feed/f_1_0_5_en-india_1`). They will run on their own once the notes entries exist. Nothing touches the network.
+
+**Real output of checks** (Linux, final run; the host cannot reach flashscore.in, no internet to the site):
+- `uv sync --locked`: passed (37 packages checked).
+- `ruff check .`: All checks passed.
+- `ruff format --check .`: 367 files already formatted.
+- `mypy .`: Success, no issues in 349 source files.
+- `pytest`: 5447 passed, 91 skipped, 39 errors. The 39 errors are the known `HANDMADE_small.har` errors only (`FileNotFoundError: tests/fixtures/tool_tests/HANDMADE_small.har`, in `test_samples_save` 22, `test_samples_inspect` 8, `test_samples_request_and_check` 8, `test_samples_poll` 1): the zip leaves `*.har` out by the owner's rule. The 91 skips: integration tests without `TEST_DATABASE_URL`, two smoke tests without their switch, and the 2 notes-based URL tests of this step.
+- `samples check`: "No rule violations".
+- Service: started, `/health` answered 200.
+- Sample checksums: SHA-256 of every file in `tests/fixtures/flashscore/` (including `_notes.md`) computed before and after; the two lists are identical (`diff` empty). The list (before = after):
+```
+e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855  tests/fixtures/flashscore/.gitkeep
+18e8744b8ddc1c952db7fa940523f3c09aaae2ffbf405b901726090751e9a992  tests/fixtures/flashscore/_notes.md
+083c6868a922094517e8d0c24da0117b7b29071002845b971940f749746b5bf3  tests/fixtures/flashscore/fixtures_finished_20261213-205659.html
+ae964a0f32b593d2e155a20b7f9371363bf2af2124822ace6dba88ce0d7dbfb7  tests/fixtures/flashscore/fixtures_finished_20261213-205701.txt
+4bd8a9876c5075242f9b5beb28593f43acd0ad70502fe7bc953514ebbf895076  tests/fixtures/flashscore/fixtures_na_20261129-091451.html
+08a2adca4a1faebd47f08cb76029eb7be02831deb4ff1e7e0fd944c921ceeaae  tests/fixtures/flashscore/fixtures_na_20261129-091452.json
+a5da13d2c685d1d9ad726adf247d0aa6de4f8b30239c0b33accd544ba446fc74  tests/fixtures/flashscore/fixtures_na_20261130-202219.html
+c1bd642677f91097a8cd5d9348066da479ef49ecb941ca3b22869e2850876ce0  tests/fixtures/flashscore/fixtures_na_20261130-202221.json
+86d3ec99aa5f1a565ed304f8df638f813202d90e49f5037892824bc752c77850  tests/fixtures/flashscore/lineups_finished_20261207-105333.json
+0e65ef7dd91a115e774c06e8cdb430ee7d121413df018c6a23d24d363805dd2a  tests/fixtures/flashscore/live_list_live_20261213-153822.html
+9dd77c704ab913eaa224402cbebec1163631c9a6141b38f12121d35fee916140  tests/fixtures/flashscore/live_list_live_20261213-153824.txt
+f374656c534a7c1b4b37aee8a2973462e575d00fb2aac32ffac242e833123a2e  tests/fixtures/flashscore/match_detail_finished_20261207-105303.html
+4abcd0300816a136f109d98e6d15bd18312836e7579582a69c54d9689d1da41b  tests/fixtures/flashscore/match_detail_finished_20261207-105305.json
+d7152e96e932e2c0db47e1f51b8c77d3d9f662df26998cd3a7c190b7f1f16adb  tests/fixtures/flashscore/match_detail_finished_20261207-105306-2.json
+59611b3b070fe454c506f942b33e8e720344e15f7d3e32200c3c9755f349d8d7  tests/fixtures/flashscore/match_detail_finished_20261207-105306-3.json
+50e88c3e65d5dde508ab3e6cdf733ada3ec9dc910436abc43617d9a242fdfc61  tests/fixtures/flashscore/match_detail_finished_20261207-105306.json
+0ea6b588371de167c5793c527abf7cfaa1ae28eb607faea383c2d9c6d106d57e  tests/fixtures/flashscore/match_detail_finished_20261207-105333.json
+6404dc673b1373a73b7a02c13fe6b9d71ad5babacb78803975f5e604b2aa0a89  tests/fixtures/flashscore/match_detail_finished_20261207-105335-2.json
+13f24f148988aed5e55fc6e01c68b3db5a3e762d151e16ddb26b5e9ab3bb6af8  tests/fixtures/flashscore/match_detail_finished_20261207-105335.json
+394f50c6d93556d9cd5a5e726710813791f9f4d13daa9524eb030ee85b2a65ab  tests/fixtures/flashscore/match_detail_finished_20261207-105337-2.json
+3c6ae51af6dfbdb9f018802a822d840eeae648e08ba00e47b32450b5eae96341  tests/fixtures/flashscore/match_detail_finished_20261207-105337.json
+4abcd0300816a136f109d98e6d15bd18312836e7579582a69c54d9689d1da41b  tests/fixtures/flashscore/match_detail_finished_20261207-105339.json
+f59d787f8e2a9aac5abbdac81d0f5464aac4f54916a2048ad13d01ac50323e11  tests/fixtures/flashscore/match_detail_live_20261129-164504.json
+fd77c059a25ed3e78a76c41cf75c5fa288a8929ce43190d0428864d28e98e50c  tests/fixtures/flashscore/match_detail_live_20261129-164505-2.json
+a6997f65de373c2caf092ebf1ff6d807ae8c8434a41622ba9e8b6613b10ee3c8  tests/fixtures/flashscore/match_detail_live_20261129-164505-3.json
+144c34cdb08816cd88a253b635f069572b042c849859759b0cd139bb8156c437  tests/fixtures/flashscore/match_detail_live_20261129-164505.json
+3fb06197c853fa2cb4f255a6330fbf8d4c6970b6d31f1efa4c5fd3adbc3f21bf  tests/fixtures/flashscore/match_detail_live_20261129-164508.json
+f7b7ea49461d0e2bc513eccba55c1f7aac62c0c78b70f5db4d1b96dc5fa550c7  tests/fixtures/flashscore/match_detail_live_20261129-164509-2.json
+4a6e55b34535707bbafe394b060b5a8ab0d6046db954e79345a48ab0a082aa5f  tests/fixtures/flashscore/match_detail_live_20261129-164509.json
+7a631bd9d8cccb1950d0e9ea1ccd2b77e42f024871f86df35c6d908633c90778  tests/fixtures/flashscore/match_detail_live_20261129-164515.txt
+93a18b909ba21b0dc12d1e7c266df1b65cf3cae947fef1f390ab07bfb746e840  tests/fixtures/flashscore/match_detail_live_20261129-164521.txt
+7fb126af690c66d75983ac6161e6198ec9fa95f15e0ded9709f05423b6cd9147  tests/fixtures/flashscore/match_detail_live_20261129-164557.txt
+031ff6b8863e8f2695f74e470d2790f7b5aef637e0ac2b3c5c073cb9cf5e028a  tests/fixtures/flashscore/match_detail_live_20261213-153220.txt
+0786ffad36ac5ff8fe8832ef63318da8e53c3566c28f7c22a203579f73e197b9  tests/fixtures/flashscore/match_detail_live_20261213-153224.txt
+1fe471cf3d2dcd22c2adc22f32e6040618cb0edfbe172d09aa97acd7db85bb3c  tests/fixtures/flashscore/match_detail_live_20261213-153229.html
+d156b535fb9ce57800fbbeb00e0020c7815387a66199c69b91dfa9f807d24ebf  tests/fixtures/flashscore/match_detail_live_20261213-153230.txt
+0f42968f53a047897062c7030b2e2368ed1716a71b363367c2bce6d672194dd9  tests/fixtures/flashscore/match_detail_live_20261213-153231.txt
+fd2e5c24b5b828ef66ff2be2ec62ce192f172ff768283d1b3a820c71dbfcd7a1  tests/fixtures/flashscore/match_detail_live_20261213-153323-2.txt
+585a685a312aa94217303f9772f2f86bc61ee70d486ea789335ff70aaab9eaee  tests/fixtures/flashscore/match_detail_live_20261213-153323.txt
+f8123bc21f90442010d89c34d6c6e45cf48526b77c9c8da7a4b55328d1f2b9c6  tests/fixtures/flashscore/match_detail_live_20261213-153409.txt
+```
+
+**NOT verified:** anything live; the live URL's host; the headers the site needs for the day feed; the meaning of the `5`, `en-india` and last `1` segments; other day offsets and sports; the compressed size of the answer; Windows run; the stale-value behavior of the site.
+
+**Decisions and assumptions:** no per-match request built (no live sample with score and minute; `dmpe2` is status class only, `dlie2` already configured in A13); only offsets 0 and -1 allowed because only they are observed; `x-fsign` NOT copied because a constant and a session value cannot be told apart from the samples; byte sizes taken from the saved files; 10 matches and 6 hours are assumptions.
+
+**Open problems:** `_notes.md` has no entries for the 2026-12-13 samples (it is pinned by four tests and may not be edited here); the two notes-based URL tests therefore skip.
+
+**Questions for step 3:** (1) Please add the `_notes.md` entries (URL, method, headers) of `live_list_live_20261213-153824.txt` and `fixtures_finished_20261213-205701.txt`, and of the 2026-12-13 summary and commentary files: how should that be done given that four tests pin the file's hash (replace the pinned hash with the new file's, as a separate owner-approved change)? (2) In the day feed request headers in your browser: is `x-fsign` present, and is the value the same in a new browser session or on another day? (3) The questions of step 1 about the minute remain open and block the minute rule only, not the reader.
+
 ## Owner steps for next build
 One step, in cmd: extract `build_36.zip` over the project folder, run the full check, then push.
 ```
 uv sync --locked && uv run ruff check . && uv run ruff format --check . && uv run mypy . && uv run pytest && uv run python -m fanfeed.tools.samples check
-git add -A && git commit -m "A10 step 1, Flashscore day feed study" && git push
+git add -A && git commit -m "A10 step 2, Flashscore day feed request configuration" && git push
 ```
