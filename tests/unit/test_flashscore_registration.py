@@ -31,7 +31,11 @@ PAGE = SAMPLES / "fixtures_na_20261129-091451.html"
 # MADE UP: near the 2026/27 kickoffs, so the parser raises no far-kickoff warning.
 FETCHED_AT = datetime(2026, 12, 1, 8, 0, 0, tzinfo=UTC)
 # A13c step 2: the fixtures adapter and the events adapter.
-FLASHSCORE_CAPABILITIES = {Capability.FIXTURES, Capability.MATCH_DETAIL}
+FLASHSCORE_CAPABILITIES = {
+    Capability.FIXTURES,
+    Capability.LIVE_STATE,
+    Capability.MATCH_DETAIL,
+}
 
 
 class ForbiddenInner:
@@ -118,10 +122,12 @@ def test_the_fixtures_adapter_is_registered_for_the_fixtures_capability_only() -
     fixtures = registry.adapter(Source.FLASHSCORE, Capability.FIXTURES)
     # A13c step 2: match detail belongs to the events adapter, never to the fixtures adapter.
     assert registry.adapter(Source.FLASHSCORE, Capability.MATCH_DETAIL) is not fixtures
-    for capability in (Capability.LIVE_STATE, Capability.LINEUPS):
-        assert not registry.has(Source.FLASHSCORE, capability), capability
-        # A17d step 3: only 365Scores provides live state and lineups.
-        assert registry.sources_with(capability) == (Source.SCORES365,), capability
+    # A10b step 2: live state belongs to the live state adapter, never to the fixtures adapter.
+    assert registry.adapter(Source.FLASHSCORE, Capability.LIVE_STATE) is not fixtures
+    assert registry.sources_with(Capability.LIVE_STATE) == (Source.FLASHSCORE, Source.SCORES365)
+    # A17d step 3: only 365Scores provides lineups.
+    assert not registry.has(Source.FLASHSCORE, Capability.LINEUPS)
+    assert registry.sources_with(Capability.LINEUPS) == (Source.SCORES365,)
     # A15b step 2: ratings belong to the Rubiscore adapter only, never to Flashscore.
     assert not registry.has(Source.FLASHSCORE, Capability.RATINGS)
     assert registry.sources_with(Capability.RATINGS) == (Source.RUBISCORE,)
@@ -141,6 +147,7 @@ def test_no_other_source_and_no_other_entry_is_registered() -> None:
     entries = [(s, c) for s in Source for c in Capability if registry.has(s, c)]
     assert entries == [
         (Source.FLASHSCORE, Capability.FIXTURES),
+        (Source.FLASHSCORE, Capability.LIVE_STATE),
         (Source.FLASHSCORE, Capability.MATCH_DETAIL),
         (Source.RUBISCORE, Capability.RATINGS),
         (Source.SCORES365, Capability.FIXTURES),

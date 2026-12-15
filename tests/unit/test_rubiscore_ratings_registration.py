@@ -112,8 +112,10 @@ def test_the_flashscore_adapters_are_still_registered_and_unchanged() -> None:
     assert isinstance(events, MatchDetailProvider)
     assert not isinstance(fixtures, RubiscoreRatingsAdapter)
     assert not isinstance(events, RubiscoreRatingsAdapter)
+    # A10b step 2: the Flashscore live state adapter (live state only) is the third entry.
     assert registry.capabilities(Source.FLASHSCORE) == {
         Capability.FIXTURES,
+        Capability.LIVE_STATE,
         Capability.MATCH_DETAIL,
     }
     # A17d step 3: 365Scores is the second source of both.
@@ -135,6 +137,7 @@ def test_nothing_else_is_registered() -> None:
     }
     assert _entries(registry) == [
         (Source.FLASHSCORE, Capability.FIXTURES),
+        (Source.FLASHSCORE, Capability.LIVE_STATE),
         (Source.FLASHSCORE, Capability.MATCH_DETAIL),
         (Source.RUBISCORE, Capability.RATINGS),
         (Source.SCORES365, Capability.FIXTURES),
@@ -162,7 +165,7 @@ def test_registering_the_defaults_again_raises_the_registry_error_and_changes_no
     assert registry.fixtures(Source.FLASHSCORE) is fixtures
     assert registry.match_detail(Source.FLASHSCORE) is events
     assert registry.ratings(Source.RUBISCORE) is ratings
-    assert len(_entries(registry)) == 7
+    assert len(_entries(registry)) == 8
 
 
 def test_a_second_ratings_adapter_is_the_duplicate_error_for_ratings() -> None:

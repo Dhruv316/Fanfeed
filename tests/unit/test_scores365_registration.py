@@ -63,7 +63,7 @@ FOUR: Final = frozenset(capability for capability, _, _ in PROVIDED)
 # Flashscore has no live state or lineups adapter yet, so 365Scores is the only source of both.
 SOURCES_WITH: Final = {
     Capability.FIXTURES: (Source.FLASHSCORE, Source.SCORES365),
-    Capability.LIVE_STATE: (Source.SCORES365,),
+    Capability.LIVE_STATE: (Source.FLASHSCORE, Source.SCORES365),
     Capability.MATCH_DETAIL: (Source.FLASHSCORE, Source.SCORES365),
     Capability.LINEUPS: (Source.SCORES365,),
     Capability.RATINGS: (Source.RUBISCORE,),
@@ -251,8 +251,10 @@ def test_the_flashscore_and_rubiscore_registrations_are_still_present_and_unchan
     assert type(registry.fixtures(Source.FLASHSCORE)) is FlashscoreFixturesAdapter
     assert type(registry.match_detail(Source.FLASHSCORE)) is FlashscoreEventsAdapter
     assert type(registry.ratings(Source.RUBISCORE)) is RubiscoreRatingsAdapter
+    # A10b step 2: the Flashscore live state adapter (live state only) is the third entry.
     assert registry.capabilities(Source.FLASHSCORE) == {
         Capability.FIXTURES,
+        Capability.LIVE_STATE,
         Capability.MATCH_DETAIL,
     }
     assert registry.capabilities(Source.RUBISCORE) == {Capability.RATINGS}
@@ -277,11 +279,10 @@ def test_the_capability_query_lists_the_sources_that_provide_it(capability: Capa
 
 def test_the_capability_query_lists_flashscore_and_365scores_for_the_shared_capabilities() -> None:
     registry = built_registry()
-    for capability in (Capability.FIXTURES, Capability.MATCH_DETAIL):
+    for capability in (Capability.FIXTURES, Capability.LIVE_STATE, Capability.MATCH_DETAIL):
         assert registry.sources_with(capability) == (Source.FLASHSCORE, Source.SCORES365)
-    for capability in (Capability.LIVE_STATE, Capability.LINEUPS):
-        assert Source.FLASHSCORE not in registry.sources_with(capability)
-        assert Source.SCORES365 in registry.sources_with(capability)
+    assert Source.FLASHSCORE not in registry.sources_with(Capability.LINEUPS)
+    assert Source.SCORES365 in registry.sources_with(Capability.LINEUPS)
 
 
 # ---- each registered adapter works end to end with a ReplayFetcher ------------------------------

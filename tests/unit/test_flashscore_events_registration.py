@@ -83,8 +83,10 @@ def test_the_events_adapter_is_registered_for_match_detail_only() -> None:
             Source.FLASHSCORE, capability
         ):
             assert registry.adapter(Source.FLASHSCORE, capability) is not adapter
+    # A10b step 2: the Flashscore live state adapter (live state only) is the third entry.
     assert registry.capabilities(Source.FLASHSCORE) == {
         Capability.FIXTURES,
+        Capability.LIVE_STATE,
         Capability.MATCH_DETAIL,
     }
 
@@ -119,6 +121,7 @@ def test_nothing_else_is_registered() -> None:
     entries = [(s, c) for s in Source for c in Capability if registry.has(s, c)]
     assert entries == [
         (Source.FLASHSCORE, Capability.FIXTURES),
+        (Source.FLASHSCORE, Capability.LIVE_STATE),
         (Source.FLASHSCORE, Capability.MATCH_DETAIL),
         (Source.RUBISCORE, Capability.RATINGS),
         (Source.SCORES365, Capability.FIXTURES),

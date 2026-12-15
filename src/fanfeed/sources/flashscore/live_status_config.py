@@ -109,6 +109,8 @@ class FlashscoreDayFeedConfig:
     allowed_day_offsets: tuple[int, ...]
     url_pattern: str
     headers: tuple[tuple[str, str], ...]
+    # A10b step 2: the content types the day feed parser accepts (UNVERIFIED, see the constant).
+    accepted_content_types: tuple[str, ...] = DAY_FEED_ACCEPTED_CONTENT_TYPES
 
     def __post_init__(self) -> None:
         if not self.base_url.startswith("https://") or self.base_url.endswith("/"):
@@ -137,6 +139,11 @@ class FlashscoreDayFeedConfig:
         for placeholder in placeholders:
             if placeholder not in self.url_pattern:
                 raise ValueError(f"url_pattern must contain {placeholder}")
+        if not self.accepted_content_types or any(
+            not kind or kind != kind.strip().lower() or kind.count("/") != 1 or ";" in kind
+            for kind in self.accepted_content_types
+        ):
+            raise ValueError("accepted_content_types must be lower case media types such as a/b")
         if clean_request_headers(dict(self.headers)) != dict(self.headers):
             raise ValueError("headers must already be clean (see request_headers.py)")
 
@@ -156,6 +163,7 @@ FLASHSCORE_DAY_FEED_CONFIG = FlashscoreDayFeedConfig(
     allowed_day_offsets=OBSERVED_DAY_OFFSETS,
     url_pattern=DAY_FEED_URL_PATTERN,
     headers=DAY_FEED_REQUEST_HEADERS,
+    accepted_content_types=DAY_FEED_ACCEPTED_CONTENT_TYPES,
 )
 
 

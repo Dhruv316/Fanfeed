@@ -152,12 +152,15 @@ def parse_live_states(
     raw: RawResponse,
     league_keys: Sequence[str] = DEFAULT_LEAGUE_KEYS,
     config: FlashscoreFixturesConfig = FLASHSCORE_FIXTURES_CONFIG,
+    accepted_content_types: Sequence[str] | None = None,
 ) -> ParseResult[LiveStateRecord]:
     """Parse a Flashscore day feed into live state records of the asked leagues. Pure.
 
     Raises `UnknownLeagueError` for a league key that is not configured and `ValueError` for an
-    empty list of keys (both wiring mistakes). Raises `SourceFormatError` (or a subclass: see
-    the module text) and never returns a partial result.
+    empty list of keys (both wiring mistakes). `accepted_content_types` is None for the configured
+    default (`DAY_FEED_ACCEPTED_CONTENT_TYPES`); the adapter passes its configuration's value.
+    Raises `SourceFormatError` (or a subclass: see the module text) and never returns a partial
+    result.
     """
     if not league_keys:
         raise ValueError("at least one league key is needed")
@@ -166,7 +169,7 @@ def parse_live_states(
         return empty_result(raw)
     if is_empty_answer(raw):
         raise changed_format(raw.source, "the body is empty where a day feed was expected")
-    check_day_feed(raw)
+    check_day_feed(raw, accepted_content_types)
     feed = read_raw_day_feed(raw)
     wanted = {
         match.position

@@ -6,7 +6,8 @@ rely on that. This module adds the one place that says WHICH adapters are regist
 - `register_default_adapters(registry)` registers each adapter with the fetcher the registry
   already holds for its source (one `ResilientFetcher` per source, made by the existing factory).
   Today that is the Flashscore fixtures adapter (fixtures capability only), the Flashscore
-  events adapter (match detail capability only), both on the same Flashscore fetcher, and the
+  events adapter (match detail capability only) and, since A10b step 2, the Flashscore live state
+  adapter (live state capability only), all on the same Flashscore fetcher, and the
   Rubiscore ratings adapter (ratings capability only, A15b step 2) on the Rubiscore fetcher.
   Since A17d step 3 it also registers the four 365Scores adapters (fixtures, live state, match
   detail and lineups, each for its own capability only) on the 365Scores fetcher. 365Scores has
@@ -17,7 +18,7 @@ Rules:
 - Registering twice on the same registry is the registry's own `DuplicateAdapterError`.
   Building twice gives two separate registries, each with the adapter once.
 - No network access, no clock, no environment variable, no secret: building only creates objects.
-- Flashscore has no live state and no lineups adapter yet, so they get none here.
+- Flashscore has no lineups adapter yet, so it gets none here.
 """
 
 import random
@@ -31,6 +32,7 @@ from fanfeed.sources.fetch.protocol import Fetcher
 from fanfeed.sources.fetch.resilient import _utc_now
 from fanfeed.sources.flashscore.adapter import FlashscoreFixturesAdapter
 from fanfeed.sources.flashscore.events_adapter import FlashscoreEventsAdapter
+from fanfeed.sources.flashscore.live_state_adapter import FlashscoreLiveStateAdapter
 from fanfeed.sources.parsing import Capability
 from fanfeed.sources.registry import AdapterRegistry
 from fanfeed.sources.rubiscore.ratings_adapter import RubiscoreRatingsAdapter
@@ -44,8 +46,8 @@ if TYPE_CHECKING:
 
 
 def register_default_adapters(registry: AdapterRegistry) -> None:
-    """Register the Flashscore fixtures and events adapters, the Rubiscore ratings adapter and
-    the four 365Scores adapters, each for its own capability only.
+    """Register the Flashscore fixtures, events and live state adapters, the Rubiscore ratings
+    adapter and the four 365Scores adapters, each for its own capability only.
 
     The registry must have been built with fetchers (`from_settings`): each adapter gets the
     registry's own `ResilientFetcher` for its source, so no second fetcher is created.
@@ -54,6 +56,8 @@ def register_default_adapters(registry: AdapterRegistry) -> None:
     registry.register(adapter, [Capability.FIXTURES])
     events = FlashscoreEventsAdapter(registry.fetcher(Source.FLASHSCORE))
     registry.register(events, [Capability.MATCH_DETAIL])
+    live_state = FlashscoreLiveStateAdapter(registry.fetcher(Source.FLASHSCORE))
+    registry.register(live_state, [Capability.LIVE_STATE])
     ratings = RubiscoreRatingsAdapter(registry.fetcher(Source.RUBISCORE))
     registry.register(ratings, [Capability.RATINGS])
     scores365_fetcher = registry.fetcher(Source.SCORES365)

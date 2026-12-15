@@ -13,6 +13,7 @@ The rules and their evidence are in docs/BUILD_LOG.md, "A10b step 1".
 `entry_warnings` flags a readable but odd match. It never changes a record.
 """
 
+from collections.abc import Sequence
 from datetime import datetime, timedelta
 from typing import Final
 
@@ -48,12 +49,12 @@ _MARKER_STARTS: Final = ("SA÷", "QA÷", LAST_RECORD_START)
 _GLUED: Final = ("¬" + MATCH_FIRST_FIELD, "¬" + TOURNAMENT_FIRST_FIELD)
 
 
-def _check_content_type(raw: RawResponse) -> None:
+def _check_content_type(raw: RawResponse, accepted: Sequence[str]) -> None:
     value = next((v for name, v in raw.headers.items() if name.lower() == "content-type"), None)
     if value is None:
         return
     media = value.split(";", 1)[0].strip().lower()
-    if media and media not in DAY_FEED_ACCEPTED_CONTENT_TYPES:
+    if media and media not in accepted:
         raise changed_format(raw.source, "the content type is not plain text")
 
 
@@ -75,9 +76,18 @@ def _record_problem(record: str, matches: int, sections: int) -> str | None:
     return f"unknown record after {matches} matches: a match id or section name may be lost"
 
 
-def check_day_feed(raw: RawResponse) -> None:
-    """Raise `SourceFormatError` unless the answer is a complete, intact day feed."""
-    _check_content_type(raw)
+def check_day_feed(raw: RawResponse, accepted_content_types: Sequence[str] | None = None) -> None:
+    """Raise `SourceFormatError` unless the answer is a complete, intact day feed.
+
+    `accepted_content_types` is None for the configured default (`DAY_FEED_ACCEPTED_CONTENT_TYPES`,
+    read at call time).
+    """
+    accepted = (
+        DAY_FEED_ACCEPTED_CONTENT_TYPES
+        if accepted_content_types is None
+        else accepted_content_types
+    )
+    _check_content_type(raw, accepted)
     text = decode_feed_text(raw.source, raw.body, "the day feed")
     if not text.startswith(FIRST_RECORD):
         raise changed_format(raw.source, "the answer does not start as a football day feed")

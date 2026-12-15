@@ -7295,8 +7295,67 @@ e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855  .gitkeep
 
 **What A11 needs:** a decision between (a) a minute rule for Flashscore from those observations, (b) taking the minute from another source (365Scores gives a game clock in its live state parser), or (c) records with no minute for Flashscore live matches. Until then, no consumer may assume a Flashscore live record has a minute.
 
+## A10b step 2: live state adapter and registry entry (build 38)
+
+**Changed.**
+- New `src/fanfeed/sources/flashscore/live_state_adapter.py`: `FlashscoreLiveStateAdapter`.
+- `default_adapters.py`: `register_default_adapters` registers it for live state only, on the one Flashscore `ResilientFetcher` the registry already holds (no second fetcher). Nothing else registered there changed.
+- A10 configuration (needed by this step): `FlashscoreDayFeedConfig` got ONE new field, `accepted_content_types`, with the default `DAY_FEED_ACCEPTED_CONTENT_TYPES` (added in step 1). Every existing field and call is unchanged.
+- Step 1 code (needed by this step): `check_day_feed` and `parse_live_states` got an optional last argument `accepted_content_types` (None means the configured default, read at call time). With no argument they behave as in step 1.
+- New tests: `test_flashscore_live_state_adapter.py` (41: 40 run, 1 skips) and `test_flashscore_live_state_registration.py` (10).
+- Earlier tests with EXPECTED registry contents edited (Flashscore now has live state): `test_flashscore_registration.py` (3 tests), `test_flashscore_events_registration.py` (2), `test_rubiscore_ratings_registration.py` (3), `test_scores365_registration.py` (3, including the live state row of the capability table). Each still checks what it checked; only the list of entries grew. Nothing deleted or weakened.
+- Edited: this file. No dependency, ruff setting, sample, other doc or `CLAUDE.md` changed.
+
+**The adapter.** `fetch_live_state(day_offset=0, league_keys=(premier-league, la-liga))`. One request per call, stateless, no I/O of its own. The defaults make it fit the A06b `LiveStateProvider` protocol (`fetch_live_state()` with no arguments). One request returns all matches of both leagues. An unknown league key (`UnknownLeagueError`), an empty list (`ValueError`) and a day offset other than 0 or -1 (`InvalidDayOffsetError`) raise before any fetch. Fetch and parse errors pass through unchanged. No per-match request was built: no live sample proves one that carries status, score and minute (A10, "Option B"); it stays a later option, needing a per-match request saved during a live match.
+
+**The request, and where each part comes from.**
+| Part | Value | Source |
+|---|---|---|
+| URL | `https://global.flashscore.ninja/26/x/feed/f_1_0_5_en-india_1` (offset 0) or `..._f_1_-1_...` (offset -1) | A10 step 2 table: host from the other text feeds in `_notes.md`; the segments from the two day feed URLs of the A10 study. `_notes.md` has NO entry for the day feed samples. |
+| Headers | `accept`, `cache-control`, `origin`, `pragma`, `priority`, `referer` | copied in A10 step 2 from the three text feed requests of 2026-11-29 in `_notes.md`; whether the day feed needs them is UNVERIFIED |
+| Cookie, authorization | never sent | cleaned by A06; a test checks it |
+| Expectation | `text` | the sample kind is a text feed |
+| Content type | `text/plain` accepted, none accepted, anything else refused | see below |
+
+The URL test against `_notes.md` SKIPS (no entry for the live tab sample). The study-based test runs instead: it compares the built URL with the A10 step 1 table row for the live tab sample (`.../x/feed/f_1_0_5_en-india_1`, after the host) and names any differing parameter. Result: no parameter differs. The host of the live URL is UNVERIFIED.
+
+**Content type.** No sample or note records the content type of the day feed. `_notes.md` records `text/plain` for the other text feeds of the same host. So the value is `DAY_FEED_ACCEPTED_CONTENT_TYPES = ("text/plain",)` in `live_status_config.py`, UNVERIFIED. The adapter takes it from its configuration object and hands it to the parser (`fetch_and_parse` has no content type argument, so the parser makes the check). A test builds a copy of the configuration with another value and sees the adapter follow it. A one-line fix if the real value differs; step 3's smoke test prints the real one.
+
+**What the capability query answers** (`AdapterRegistry.sources_with`, in `Source` order, unchanged code):
+| Capability | Sources |
+|---|---|
+| Fixtures | Flashscore, 365Scores |
+| Live state | Flashscore, 365Scores |
+| Match detail | Flashscore, 365Scores |
+| Lineups | 365Scores |
+| Ratings | Rubiscore |
+
+**Primary and fallback: NOT expressed.** The registry has no notion of a primary or a fallback source, nor do `Settings` or `Source`; the order above is only the order of `Source`. Docs/04 names Flashscore primary and 365Scores fallback. Nothing was invented; see the question in the report (open since A17d step 3).
+
+**End to end (real samples, `ReplayFetcher` with the exact built URL as route).** Day offset 0 is served by `live_list_live_20261213-153824.txt`; offset -1 by `fixtures_finished_20261213-205701.txt`. Both give the same result as `parse_live_states` on the saved sample (9 records each). Live tab: Arsenal, Brighton and Sunderland live; Coventry v Aston Villa not started. Finished tab: all 9 finished (Coventry v Aston Villa 0-6). The task also names Liverpool v Leeds, Fulham v Brentford and Ipswich v Newcastle as finished in that feed: they are in NEITHER real feed (A10 study, A10a), so they are not asserted. One league key returns 5 (Premier League) or 4 (La Liga) records. The registered adapter, taken from the registry, returns the same result as the adapter built directly on the live tab sample.
+
+**The minute: OPEN QUESTION for A11 (not built).** A10 found no minute field in the day feed. `AO` is the start of the current stage; the second-half formula `45:00 + (capture time - AO)` matched the commentary clock within 7 to 14 seconds in three files, and was 1 to 2 minutes off against external hints; the first-half, extra-time and break offsets, rounding and stoppage display are not established. A10a builds no minute, so every record has `minute=None`, live ones included. A11 must decide: a Flashscore minute rule from owner observations, a minute from 365Scores, or no minute for Flashscore live matches. No consumer may assume a Flashscore live record has a minute.
+
+**Real output of checks** (Linux container; no live site was reached):
+```
+uv sync --locked               ok
+uv run ruff check .            All checks passed!
+uv run ruff format --check .   385 files already formatted
+uv run mypy .                  Success: no issues found in 367 source files
+uv run pytest                  5812 passed, 96 skipped, 39 errors
+samples check (run by itself)  No rule violations.
+/health (local start)          200
+```
+Before this step: 5762 passed, 95 skipped; 5762 + 50 = 5812 (50 new tests run), 96 = 95 + the notes-based URL test that skips. The 39 errors are the known missing `HANDMADE_small.har` (`test_samples_save` 22, `test_samples_inspect` 8, `test_samples_request_and_check` 8, `test_samples_poll` 1); they stop the single `&&` chain here, so `samples check` was run alone. SHA-256 of all 40 files in `tests/fixtures/flashscore/` (including `_notes.md`) is identical before (taken from `build_38.zip` of step 1) and after (`diff` empty).
+
+**NOT verified.** Anything live; the real URL host, headers and content type of the day feed; stale-value behavior of the site; the real `ResilientFetcher` with the real client (only the replay inner fetcher ran); Windows; the 39 HAR tests; database tests; time and memory on Render.
+
+**Decisions and assumptions.** The adapter takes two configuration objects (the day feed request configuration and the league configuration) with the project defaults. `league_keys` is passed to the parser as a list. The `text` expectation makes the fetch layer call an HTML page a suspected block (D12: no workaround). The accepted content types are part of `FlashscoreDayFeedConfig` so that a copy of the configuration can carry another value.
+
+**Open problems.** No primary or fallback role in the registry. The minute (above). `_notes.md` still has no entry for the day feed samples. Break Time (`46`) in one of our matches would fail the whole feed (A10a).
+
 ## Owner steps for next build
 One step, in cmd: extract `build_38.zip` over the project folder, run the full check, then push.
 ```
-uv sync --locked && uv run ruff check . && uv run ruff format --check . && uv run mypy . && uv run pytest && uv run python -m fanfeed.tools.samples check && git add -A && git commit -m "A10b step 1, parser hardening and contract kit" && git push
+uv sync --locked && uv run ruff check . && uv run ruff format --check . && uv run mypy . && uv run pytest && uv run python -m fanfeed.tools.samples check && git add -A && git commit -m "A10b step 2, live state adapter and registry entry" && git push
 ```
