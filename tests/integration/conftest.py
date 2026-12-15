@@ -32,6 +32,7 @@ SMOKE_TEST_FILES = frozenset(
         "test_fetch_smoke.py",
         "test_flashscore_smoke.py",
         "test_flashscore_detail_smoke.py",
+        "test_flashscore_live_smoke.py",
         "test_rubiscore_ratings_smoke.py",
         "test_scores365_smoke.py",
     }

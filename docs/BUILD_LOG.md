@@ -7354,8 +7354,340 @@ Before this step: 5762 passed, 95 skipped; 5762 + 50 = 5812 (50 new tests run), 
 
 **Open problems.** No primary or fallback role in the registry. The minute (above). `_notes.md` still has no entry for the day feed samples. Break Time (`46`) in one of our matches would fail the whole feed (A10a).
 
-## Owner steps for next build
-One step, in cmd: extract `build_38.zip` over the project folder, run the full check, then push.
+## A10b step 3: smoke test and docs (build 38)
+
+**Environment.** Code and ruff ran in the locked environment (`uv sync --locked`, Python 3.13.14). The sandbox reached the package hosts only (`uv sync` worked); a request to a general site got no answer. So there was NO internet in the sense of the live sites: no Flashscore request was made and the new smoke test was NOT run against the real site. It is the owner's to run.
+
+### What changed
+- New `tests/integration/test_flashscore_live_smoke.py`: the opt-in smoke test `test_flashscore_live_real_world_smoke`, skipped unless `FANFEED_SMOKE_FLASHSCORE_LIVE=1`. It holds the small recording wrapper `RecordingFetcher` (test file only, nothing under `src/`).
+- New `tests/unit/test_flashscore_live_smoke_guard.py` (46 tests, offline): the switch, the import and collection safety, the recording wrapper (made-up fake fetcher), and the whole smoke path on a REAL saved day feed served by a made-up fetcher.
+- `tests/integration/conftest.py`: the file name was added to `SMOKE_TEST_FILES` (the same entry every earlier smoke test has), so that the database skip does not hide the smoke test behind the wrong reason.
+- Docs: `docs/08_DECISIONS_LOG.md` (D49 to D52 added, nothing earlier changed), `docs/09_OPEN_ITEMS.md` (1 removed, 7 added), `docs/07_ROADMAP_AND_BUILD_PLAN.md` (A11 row, "Needs" column, one clause added), this file.
+- No parser, adapter, registry, configuration, dependency, ruff setting, sample, `_notes.md`, `CLAUDE.md` or other foundation file changed. No real bug was found, so no code under `src/` changed.
+
+### The smoke test
+- **Stack.** `build_registry` (the normal build path, `smoke_registry`): one real `CurlFetcher` per source, each inside a `ResilientFetcher`, with `flashscore_max_attempts=1` set on a COPY of the default settings. The Flashscore `CurlFetcher` is wrapped in `RecordingFetcher` BEFORE the registry is built, so the registry's own `ResilientFetcher` sits around the recorder. The adapter is taken from the registry (`adapter(FLASHSCORE, LIVE_STATE)`, checked to be `FlashscoreLiveStateAdapter`) and asked once with its defaults: today's day feed (offset 0), both leagues.
+- **Requests: EXACTLY ONE.** No loop, no retry (one attempt). A test checks that the file calls `fetch_live_state` once, never inside a loop; the test asserts the recorder saw exactly one call.
+- **Recording wrapper.** It returns the response object unchanged and keeps its body and its content type header (the only header it keeps). An error of the inner fetcher passes through and records nothing.
+- **Checks.** (1) no typed error; (2) every record is a Flashscore `LiveStateRecord` (and has no minute); (3) the A10 raw reader on the recorded body finds more than zero matches in total (any league; zero records for our leagues is NOT a failure); (4) records + skipped (+ dropped duplicate ids, see Decisions) equal the raw reader's match count; the per-league counts add up to the records.
+- **Prints, and only this.** The content type line (the real value and whether `DAY_FEED_ACCEPTED_CONTENT_TYPES` accepts it), the matches in total, the records per league, the records in total with the skipped count, the records per status, and the first three records (match id, status, score). No body, no header other than the content type, no address, no minute. A test checks that the output holds no feed separator characters and no word "minute".
+- **The content type line is printed even when the adapter fails** (a refused content type is exactly what the owner must see). A test covers it with a made-up `application/json` answer.
+- **What it looks like on the REAL saved feeds** (offline: a made-up fetcher serves the saved file with a made-up `text/plain` header; the real run prints the real header):
 ```
-uv sync --locked && uv run ruff check . && uv run ruff format --check . && uv run mypy . && uv run pytest && uv run python -m fanfeed.tools.samples check && git add -A && git commit -m "A10b step 2, live state adapter and registry entry" && git push
+live tab sample (live_list_live_20261213-153824.txt)
+content type: text/plain | accepted by DAY_FEED_ACCEPTED_CONTENT_TYPES (text/plain): yes
+matches in the feed in total: 953
+records premier-league: 5
+records la-liga: 4
+records in total: 9, 944 skipped
+records per status: finished 2, live 4, not_started 3
+  Op5wFtYI live 4-1
+  lOdPxpQP live 2-1
+  jHSjtJWH live 2-2
+finished tab sample (fixtures_finished_20261213-205701.txt)
+content type: text/plain | accepted by DAY_FEED_ACCEPTED_CONTENT_TYPES (text/plain): yes
+matches in the feed in total: 953
+records premier-league: 5
+records la-liga: 4
+records in total: 9, 944 skipped
+records per status: finished 9
+  Op5wFtYI finished 4-1
+  lOdPxpQP finished 2-1
+  jHSjtJWH finished 2-2
+```
+- **Without the variable** it is skipped with the reason `FANFEED_SMOKE_FLASHSCORE_LIVE is not set to 1 ...` (shown by `pytest -rs`). A child pytest run inside a test confirms "1 skipped" and nothing else, and that collecting it makes no network attempt even with the variable set to 1.
+
+### Real output of checks (Linux container; no live site was reached)
+```
+uv sync --locked               ok (Checked 37 packages)
+uv run ruff check .            All checks passed!
+uv run ruff format --check .   387 files already formatted
+uv run mypy .                  Success: no issues found in 369 source files
+uv run pytest                  5858 passed, 97 skipped, 39 errors
+samples check (run by itself)  No rule violations.
+/health (local start)          200
+```
+Before this step: 5812 passed, 96 skipped; 5812 + 46 = 5858 (46 new tests, all run), 97 = 96 + the new smoke test (skipped without its variable). The 39 errors are the known missing `tests/fixtures/tool_tests/HANDMADE_small.har` (`test_samples_save` 22, `test_samples_inspect` 8, `test_samples_request_and_check` 8, `test_samples_poll` 1): the zip rule leaves `*.har` out, and the file exists on the owner's machine. They are not new failures. They stop the single `&&` chain at `pytest`, so `samples check` was run alone. `ruff format .` was run after every code change.
+
+### Sample checksums (SHA-256 of all 40 files in `tests/fixtures/flashscore/`, `.gitkeep` and `_notes.md` included)
+Taken before any change (and equal to the same files in the build 38 zip that came in) and again after the whole step: the `diff` of the two lists is empty, so no sample differs. The list:
+```
+e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855  ./.gitkeep
+18e8744b8ddc1c952db7fa940523f3c09aaae2ffbf405b901726090751e9a992  ./_notes.md
+083c6868a922094517e8d0c24da0117b7b29071002845b971940f749746b5bf3  ./fixtures_finished_20261213-205659.html
+ae964a0f32b593d2e155a20b7f9371363bf2af2124822ace6dba88ce0d7dbfb7  ./fixtures_finished_20261213-205701.txt
+4bd8a9876c5075242f9b5beb28593f43acd0ad70502fe7bc953514ebbf895076  ./fixtures_na_20261129-091451.html
+08a2adca4a1faebd47f08cb76029eb7be02831deb4ff1e7e0fd944c921ceeaae  ./fixtures_na_20261129-091452.json
+a5da13d2c685d1d9ad726adf247d0aa6de4f8b30239c0b33accd544ba446fc74  ./fixtures_na_20261130-202219.html
+c1bd642677f91097a8cd5d9348066da479ef49ecb941ca3b22869e2850876ce0  ./fixtures_na_20261130-202221.json
+86d3ec99aa5f1a565ed304f8df638f813202d90e49f5037892824bc752c77850  ./lineups_finished_20261207-105333.json
+0e65ef7dd91a115e774c06e8cdb430ee7d121413df018c6a23d24d363805dd2a  ./live_list_live_20261213-153822.html
+9dd77c704ab913eaa224402cbebec1163631c9a6141b38f12121d35fee916140  ./live_list_live_20261213-153824.txt
+f374656c534a7c1b4b37aee8a2973462e575d00fb2aac32ffac242e833123a2e  ./match_detail_finished_20261207-105303.html
+4abcd0300816a136f109d98e6d15bd18312836e7579582a69c54d9689d1da41b  ./match_detail_finished_20261207-105305.json
+d7152e96e932e2c0db47e1f51b8c77d3d9f662df26998cd3a7c190b7f1f16adb  ./match_detail_finished_20261207-105306-2.json
+59611b3b070fe454c506f942b33e8e720344e15f7d3e32200c3c9755f349d8d7  ./match_detail_finished_20261207-105306-3.json
+50e88c3e65d5dde508ab3e6cdf733ada3ec9dc910436abc43617d9a242fdfc61  ./match_detail_finished_20261207-105306.json
+0ea6b588371de167c5793c527abf7cfaa1ae28eb607faea383c2d9c6d106d57e  ./match_detail_finished_20261207-105333.json
+6404dc673b1373a73b7a02c13fe6b9d71ad5babacb78803975f5e604b2aa0a89  ./match_detail_finished_20261207-105335-2.json
+13f24f148988aed5e55fc6e01c68b3db5a3e762d151e16ddb26b5e9ab3bb6af8  ./match_detail_finished_20261207-105335.json
+394f50c6d93556d9cd5a5e726710813791f9f4d13daa9524eb030ee85b2a65ab  ./match_detail_finished_20261207-105337-2.json
+3c6ae51af6dfbdb9f018802a822d840eeae648e08ba00e47b32450b5eae96341  ./match_detail_finished_20261207-105337.json
+4abcd0300816a136f109d98e6d15bd18312836e7579582a69c54d9689d1da41b  ./match_detail_finished_20261207-105339.json
+f59d787f8e2a9aac5abbdac81d0f5464aac4f54916a2048ad13d01ac50323e11  ./match_detail_live_20261129-164504.json
+fd77c059a25ed3e78a76c41cf75c5fa288a8929ce43190d0428864d28e98e50c  ./match_detail_live_20261129-164505-2.json
+a6997f65de373c2caf092ebf1ff6d807ae8c8434a41622ba9e8b6613b10ee3c8  ./match_detail_live_20261129-164505-3.json
+144c34cdb08816cd88a253b635f069572b042c849859759b0cd139bb8156c437  ./match_detail_live_20261129-164505.json
+3fb06197c853fa2cb4f255a6330fbf8d4c6970b6d31f1efa4c5fd3adbc3f21bf  ./match_detail_live_20261129-164508.json
+f7b7ea49461d0e2bc513eccba55c1f7aac62c0c78b70f5db4d1b96dc5fa550c7  ./match_detail_live_20261129-164509-2.json
+4a6e55b34535707bbafe394b060b5a8ab0d6046db954e79345a48ab0a082aa5f  ./match_detail_live_20261129-164509.json
+7a631bd9d8cccb1950d0e9ea1ccd2b77e42f024871f86df35c6d908633c90778  ./match_detail_live_20261129-164515.txt
+93a18b909ba21b0dc12d1e7c266df1b65cf3cae947fef1f390ab07bfb746e840  ./match_detail_live_20261129-164521.txt
+7fb126af690c66d75983ac6161e6198ec9fa95f15e0ded9709f05423b6cd9147  ./match_detail_live_20261129-164557.txt
+031ff6b8863e8f2695f74e470d2790f7b5aef637e0ac2b3c5c073cb9cf5e028a  ./match_detail_live_20261213-153220.txt
+0786ffad36ac5ff8fe8832ef63318da8e53c3566c28f7c22a203579f73e197b9  ./match_detail_live_20261213-153224.txt
+1fe471cf3d2dcd22c2adc22f32e6040618cb0edfbe172d09aa97acd7db85bb3c  ./match_detail_live_20261213-153229.html
+d156b535fb9ce57800fbbeb00e0020c7815387a66199c69b91dfa9f807d24ebf  ./match_detail_live_20261213-153230.txt
+0f42968f53a047897062c7030b2e2368ed1716a71b363367c2bce6d672194dd9  ./match_detail_live_20261213-153231.txt
+fd2e5c24b5b828ef66ff2be2ec62ce192f172ff768283d1b3a820c71dbfcd7a1  ./match_detail_live_20261213-153323-2.txt
+585a685a312aa94217303f9772f2f86bc61ee70d486ea789335ff70aaab9eaee  ./match_detail_live_20261213-153323.txt
+f8123bc21f90442010d89c34d6c6e45cf48526b77c9c8da7a4b55328d1f2b9c6  ./match_detail_live_20261213-153409.txt
+```
+
+### NOT verified
+- Anything live: the smoke test was NOT run (no access to the live site). It is the owner's to run.
+- The real content type, host, URL segments and headers of the day feed; whether the site answers the request at all; an empty day; the real volume (about 600 KB per request).
+- Windows; database tests (skipped); the 39 HAR tests in this environment; time and memory on Render.
+
+### Decisions and assumptions
+- **Records + skipped = raw count.** The parser drops a duplicate match id of ours with a warning and does NOT count it in `skipped`. The test therefore adds the dropped duplicates (counted from their warnings) to the sum, so that a real feed with a duplicate id does not fail a pure bookkeeping check. With no duplicate (both real feeds) it is exactly records + skipped = matches.
+- The raw reader gets the recorded body inside a `RawResponse` whose address is the text `recorded` (the reader never reads it), so that no address is written in the test file.
+- The recorder is wrapped around the real inner fetcher, not around the `ResilientFetcher`, so it counts what really reaches the network; with one attempt that is one request.
+- Decisions of the owner followed as given: option (c) for the primary and fallback roles (nothing built, open item for A19 with the three options); the minute is not built and is an open item for A11; `_notes.md` is not edited (open item).
+
+### Docs edits (each listed)
+- `docs/08_DECISIONS_LOG.md`: D49 (Flashscore is the primary source for live status; the minute is open for A11), D50 (the request form: the day feed, one request for all matches, with the size and volume numbers), D51 (the parser rules, one line each), D52 (version-bound values and accepted content types in one place; failure ends in a typed error). No earlier decision changed.
+- `docs/09_OPEN_ITEMS.md`. REMOVED one row: "How the fallback role is expressed (A17d step 3 question)". Why: it is replaced by the new item 2 below (same question, now with the owner's decision (c) and the three options, for A19), and its remark that "365Scores is the only registered source for live state" is no longer true since A10b step 2. Its other remark (the "assists empty" wording of the A19 row, D46) is kept in the new item. No other row was answered by this step. ADDED seven rows: (1) the live minute, for A11, with the three options; (2) how the primary and fallback roles are expressed, for A19, with the three options; (3) the day feed's real content type, host and headers are UNVERIFIED until the smoke test; (4) `_notes.md` has no entry for the two day feed samples; (5) the states no live sample shows; (6) a per-match request is a later option, unproven; (7) the external hint finals are not in the real feeds (observation only).
+- `docs/07_ROADMAP_AND_BUILD_PLAN.md`: rows A10, A10a and A10b still match what was built: no change needed. Row A11: the "Needs" column now says that A11 must first settle the live minute (open item 1). Nothing else in it changed. No other row changed.
+
+### Open problems
+- The live minute (open item 1; A11 must settle it first).
+- The primary and fallback roles are not expressed anywhere in code (open item 2; A19).
+- The real content type and request details of the day feed (open item 3; the smoke test is the first real answer).
+- Break Time (`46`) or any unknown status in one of our matches fails the whole feed (A10a rule).
+
+## A10b summary
+
+### What A10b built (steps 1 to 3)
+1. Step 1: the hardened `parse_live_states` with its checks module `live_state_checks.py`, the hardening tests, and the contract kit result.
+2. Step 2: the Flashscore live state adapter `FlashscoreLiveStateAdapter` (one request for the day feed), its registry entry for the live state capability, and the accepted content types as one configuration value.
+3. Step 3: the opt-in smoke test (one request) with its offline guard tests, the decisions D49 to D52, the open items, the roadmap check and this summary.
+No application of live state to matches, no linking to ours, no saving, no scheduling, no minute (A11, A12).
+
+### The parser rules, one line each
+1. HTTP 204: valid empty result. An empty body with another status: raises.
+2. A content type that is not accepted: raises. A missing header: accepted.
+3. Not a day feed (first record not `SA÷1`, a web page, JSON, an error object, another sport): `SourceFormatError`. Never a block verdict (D12).
+4. The closing record is missing (a cut feed): raises. No partial result.
+5. A record that is not a match, a header, `SA`, `QA` or `A1` (a lost `AA` or `ZA`), glued records, a header without `ZE` or `ZC`: raises.
+6. A complete feed with no match of ours: valid empty result. Neither section nor match: raises.
+7. `AA`, `AC`, and `AG` with `AH` for a started match are required: a loss raises and names the position.
+8. A duplicate match id of ours: first kept, later copy dropped with a warning, the copy still checked.
+9. An unknown status of a match of ours (including `46`): raises.
+10. A not-started match with a score: score left out, warning. A live, half-time or finished match without a score: raises.
+11. Sanity, warning only: score above 25, home equal to away, not started more than 3 hours after kickoff, kickoff more than 365 days from `fetched_at`, unreadable kickoff.
+12. No minute rule: no minute is built.
+
+### The truncation finding
+Both real day feeds end `...¬~~A1÷<32 characters>¬~`. The body must end `¬~` and the last record must start `A1÷`. All 16 cuts (1 byte, 10, 25, 50, 75, 90, 99%, length minus 1, of both feeds) and 2 cuts exactly between records raise. There is no count guard. A removal of whole records from the middle of a feed cannot be detected.
+
+### The bounds chosen, with their evidence
+- Score above 25 per side (warning): the real feeds hold 0 to 14; same bound as the other parsers.
+- Not started more than 3 hours after kickoff (warning): a match lasts about two hours (task rule, a builder choice).
+- Kickoff more than 365 days from `fetched_at` (warning): the same bound as the fixtures parser.
+- Minute bounds: not applicable, no minute is built.
+All are UNVERIFIED as what the site does; they are builder choices (D51).
+
+### The measurements (step 1; Linux container, not Render)
+One parse: live tab (600,120 bytes) 16.4 ms CPU, peak 1.72 MiB; finished tab 15.5 ms, 1.48 MiB (memory excludes the body itself). 100 parses of the live tab: 1.63 s. CPU arithmetic: 0.0163 s / 15 s = 0.11% of one CPU, which is 0.72% of a 0.15 CPU share; five times slower would be about 3.5%. The speed on Render is UNVERIFIED.
+
+### The contract kit result
+10 checks (5 rules, 2 day feeds), all passed. The "truncated JSON" sub-case of rule 3 does not apply to a text feed; the cut tests cover it.
+
+### The adapter and its request
+`FlashscoreLiveStateAdapter.fetch_live_state(day_offset=0, league_keys=both)`: ONE `GET` of the day feed, `https://global.flashscore.ninja/26/x/feed/f_1_0_5_en-india_1` (offset 0; offset -1 for the finished form), the six headers (accept, cache-control, origin, pragma, priority, referer; no cookie, no authorization), expecting text. One request returns the live state of all matches of both leagues. Everything comes from the A10 configuration; nothing was fetched live. The volume is D50: 600,120 bytes decoded, 240 or 180 requests and 144.0 or 108.0 MB per hour at 15 or 20 seconds (assumptions).
+
+### The registry result and the capability query answer
+`register_default_adapters` registers the adapter for live state only, on the one Flashscore `ResilientFetcher`. `sources_with`, in `Source` order: fixtures Flashscore and 365Scores; live state Flashscore and 365Scores; match detail Flashscore and 365Scores; lineups 365Scores; ratings Rubiscore. The registry has no notion of primary or fallback; the owner chose option (c) (A19 decides).
+
+### Everything still UNVERIFIED
+That any part of the day feed request works on the live site: the host, the URL segments (`26`, `x`, `5`, `en-india`, `1`), the six headers, a request without `x-fsign`, `x-signature` or any cookie; the content type (assumed `text/plain` from the other text feeds of the same host); other day offsets and sports; the compressed size and whether the site accepts polling of about 600 KB for hours; what an empty day looks like; the meaning of the status names (except one) and of every state no sample shows; the home and away reading of `AE` and `AF`; the minute (nothing built); the 512 MB host numbers; Windows; the 39 HAR tests in this environment. The smoke test (owner's to run) is the first real answer for the request.
+
+### Observation about the external hints (not a code problem)
+The three finals of 2026-12-12 given by the external hints (Liverpool v Leeds, Fulham v Brentford, Ipswich v Newcastle) are not present in the real feeds. The finished tab feed holds 9 other matches of our leagues (A10, A10a, A10b step 2 and the smoke test on the saved feed show the same).
+
+### Open questions for A11
+1. THE LIVE MINUTE (A11 must settle it first): (a) a Flashscore minute rule from new real observations (the owner saves the live day feed in the first half, second half, stoppage time and extra time with the minute on screen and the exact clock time), (b) a minute from 365Scores, or (c) no minute. Not decided, nothing built.
+2. The owner's smoke test result: the real content type line above all, and whether the request worked at all (a block, a refused content type, an empty answer).
+3. How A11 handles a status the table does not know (today it fails the whole feed): a rule is needed before live polling.
+4. Which states the owner can capture (half time, extra time, penalties, postponed, a first-half match of our leagues).
+5. Who sets the roles for the switch (A19): option (a), (b) or (c) of open item 2.
+
+## A11 step 1: settings, types and decision rules (build 39)
+
+**What changed.** New source: `src/fanfeed/config/live_update.py` (`LiveUpdateSettings`, `load_live_update_settings`), `src/fanfeed/validate/live_update_flags.py` (the ONE flag table), `live_status_order.py` (the ONE status table), `live_update_types.py` (`StoredLiveState`, `FieldChange`, `LiveDecision`, `LiveAction`, `PendingHold`, `HoldState`, `LiveUpdateCounts`, `LiveUpdateResult`), `live_update.py` (`decide_live_update`). New tests: `tests/unit/live_update_helpers.py`, `test_live_update_settings.py` (22 tests), `test_live_update_rules.py` (120), `test_live_update_real_samples.py` (6): 148 new tests, all run, none skipped. Edited: this file only. No earlier file, test, sample, `pyproject.toml`, dependency, docs/04, docs/07, docs/08 or CLAUDE.md changed. No change to A02 to A10b behavior. The pipeline is PURE: no network, no database, no clock read (only `now`), no scheduler.
+
+**The function** (signature is final; step 2 does not change it):
+`decide_live_update(stored, records, id_map, hold_state, confirming, now, settings) -> LiveUpdateResult`
+- `stored`: internal match id -> `StoredLiveState` (build one with `StoredLiveState.from_match(match)` from the A02 `Match`).
+- `records`: live state records of ONE source; the source match id of a record is its `match_id`.
+- `id_map`: source match id -> internal match id (the caller reads `source_mappings`).
+- `hold_state`: the `HoldState` the caller keeps in memory (empty at start; lost on restart, and that is safe: nothing is written for a held change, so a lost hold only means "hold and confirm again").
+- `confirming`: records of the other source. ACCEPTED, NOT USED in step 1.
+- Returns one `LiveDecision` per record in the order of the records, the new `HoldState`, and `LiveUpdateCounts` (applied, no_change, held, rejected, skipped, unmapped).
+- Raises `ValueError` (wiring mistakes): naive `now`; records of more than one source; the same source match id twice; two source ids mapped to one internal match.
+
+**Settings** (`FANFEED_<FIELD>`; ALL defaults are PROPOSALS, in `PROPOSAL_FIELDS`):
+
+| field | default | allowed | meaning |
+|---|---|---|---|
+| `hold_confirm_polls` | 2 | 2 to 10 | polls to confirm a hold: the poll that creates it plus one that agrees (step 2) |
+| `hold_expiry_seconds` | 300 | 30 to 3600 | a hold expires after this long without confirmation, measured with `now` (step 2) |
+| `max_score_jump` | 2 | 1 to 25 | largest increase for ONE team in one update; more is held |
+| `minute_regress_tolerance` | 2 | 0 to 130 | minutes the minute may go back in the same status |
+| `absent_polls_before_report` | 3 | 1 to 20 | polls in a row a stored live match may be missing before it is reported (step 2) |
+| `live_kickoff_max_age_hours` | 4 | 1 to 24 | a live or half-time status this long after the kickoff is flagged |
+
+Upper bounds are IMPORTED, not copied: `MAX_GOALS_PER_SIDE` = 25 (Flashscore `live_state_checks`) and `MAX_PLAUSIBLE_MINUTE` = 130 (Flashscore `events_checks`; the 365Scores live state parser has the same number). One more PROPOSAL that is a constant, not a setting: `KICKOFF_FUTURE_BOUND` = 1 hour (a live status more than an hour before the kickoff is flagged; the scheduler window opens 10 minutes before).
+
+**Flag table** (`LIVE_FLAG_RULES`; severity is the A08a `FlagSeverity`: ERROR = the record is not used, WARNING = information only). Messages are fixed sentences: no body text, no name, no id, no value.
+
+| code | severity | effect | meaning |
+|---|---|---|---|
+| `unmapped_match` | ERROR | skip | source match id has no internal match (or the internal match has no stored state); never created or guessed |
+| `status_backwards` | ERROR | hold | status moves backwards or out of a terminal state |
+| `status_unknown` | ERROR | hold | status not in the transition table; never written |
+| `score_jump` | ERROR | hold | a team's score rises by more than `max_score_jump`, or a score is above 25 |
+| `score_decrease` | ERROR | hold | a team's score goes down |
+| `score_before_start` | ERROR | hold | a score for a not-started match |
+| `minute_regress` | ERROR | hold | minute goes back by more than the tolerance in the same status (only when the record has a minute; added time counts) |
+| `minute_impossible` | ERROR | hold | minute (plus added time) above 130 |
+| `minute_unavailable` | WARNING | none | a LIVE record has no minute |
+| `kickoff_suspect` | WARNING | none | live or half-time status with a kickoff more than 4 hours ago, or more than 1 hour ahead |
+| `hold_pending` | WARNING | (hold) | the match already has a pending hold (temporary step 1 behavior) |
+
+**Status transition table** (`STATUS_FORWARD`, built on the A02 `MatchStatus`; a guard test checks every enum member is in it). Same status = no move. Listed = forward (accepted). Not listed = backwards (`status_backwards`, held). A status outside the table = `status_unknown`.
+
+| from \ forward to | |
+|---|---|
+| not_started | live, half_time, finished, postponed, cancelled, abandoned |
+| live | half_time, finished, postponed, cancelled, abandoned |
+| half_time | live, finished |
+| finished, postponed, cancelled, abandoned | TERMINAL: nothing (finished to live, postponed to not_started, live to not_started ... are all held) |
+
+All 49 cells (7 x 7) have one test each, written out independently of the table.
+
+**Rules that are not in the prompt's list but follow from it** (ASSUMPTIONS, please confirm):
+1. From not_started, half_time and finished are forward (a state may be skipped, for example if the service was down). The REAL live tab shows why: two of its nine matches are already `finished` while the fixtures load stores `not_started`.
+2. From half_time, postponed, cancelled and abandoned are NOT forward (the prompt says "from not_started or live"), so an abandoned match at half time is held once and accepted after confirmation in step 2.
+3. A field the record leaves empty means "no information", never a change: a score is never erased, and a record without a minute leaves the stored minute and added time alone. A record WITH a minute also states the added time, so a missing added time is then a real change.
+4. The first score of a match whose stored score is empty is accepted without a jump check (a service that joins mid-match sees 4-1, as the real live tab does for Arsenal v Bournemouth), but a score above 25 is still `score_jump`.
+5. The minute rules compare `minute + added_time`.
+6. A hold decision lists all flags (the suspicious ones first, then information flags); `PendingHold.flags` keeps the suspicious codes only, and `LiveFlag.creates_hold` tells them apart. Only suspicious flags create a hold.
+7. A finished match may still get a score change inside the same rules (a +1 is accepted, a decrease is held).
+8. `reject` exists in `LiveAction` for step 2; step 1 never returns it.
+
+**Transitions no real sample can show.** The real samples are two day-feed snapshots, not a time series, so NO transition over time has been observed. The real test uses the real records with a MADE UP starting state. Exercised that way: not_started to live, not_started to finished (skipping), not_started to not_started, live to finished, finished to finished. Our two leagues have only the statuses not_started, live and finished in the samples (A10a): half_time, postponed and abandoned occur only in other leagues, cancelled in no sample. So every other cell is made up or unobservable: every cell with half_time, postponed, cancelled or abandoned on either side, live to live and half_time to live as a REAL sequence, and every backward cell (finished to live, live to not_started, postponed to not_started, ...), which no feed has shown.
+
+**The minute decision (made by the owner; recorded here).** Checked in A10a step 2 and A10b: `parse_live_states` gives `minute=None` and `added_time=None` for EVERY record, live ones included (the real test asserts it for all 18 real records). So the minute rules apply only when a record or stored state carries a minute (tested on made-up records that do). A live record without a minute is accepted on status and score and gets `minute_unavailable` (information only, never a hold). **Open question for A12 and later:** which minute source is used: (a) a Flashscore rule from new owner observations, (b) the 365Scores game clock, or (c) none. Nothing in A11 depends on the answer.
+
+**Existing holds (TEMPORARY).** A match with a pending hold in the incoming `HoldState` returns that pending value unchanged with the decision `hold` and the flag `hold_pending`, and nothing is written. Confirming, clearing, restarting and expiring a hold, absence and empty feeds, the property test, the speed test and the docs/04, 07, 08 edits are STEP 2. `HoldState` already has all fields step 2 needs (`holds` with changes, flags, since, agreeing polls, source; `absences` per match id).
+
+**Real sample test result.** Live tab (REAL records, MADE UP internal ids `made-up-<source id>`, MADE UP stored states in the fixtures-load shape, real kickoff from `AD`, `now` = capture time): 9 matches of our leagues, 6 `apply` (4 live with their scores, 2 finished with their scores), 3 `no_change` (Coventry v Aston Villa `pfreXNmm` and two others, not started), 0 hold, 0 unmapped. Same feed again: 9 `no_change`. Finished tab against the stored result of the live tab: 7 `apply`, 2 `no_change`, 0 hold; again: 9 `no_change`. With one real id left out of the (made up) mapping: 1 unmapped, 1 skipped, 5 applied. The live tab holds FOUR live matches of our leagues (three Premier League in the second half and `SOQJJNe2`, La Liga, first half), not three as the prompt says.
+
+**Samples unchanged.** SHA-256 of all 40 files in `tests/fixtures/flashscore/` (including `_notes.md` and `.gitkeep`), taken from `build_38.zip` before and from the folder after: identical (`diff` empty). The tests also compare hashes before and after reading. List (before = after):
+```
+e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855  .gitkeep
+18e8744b8ddc1c952db7fa940523f3c09aaae2ffbf405b901726090751e9a992  _notes.md
+083c6868a922094517e8d0c24da0117b7b29071002845b971940f749746b5bf3  fixtures_finished_20261213-205659.html
+ae964a0f32b593d2e155a20b7f9371363bf2af2124822ace6dba88ce0d7dbfb7  fixtures_finished_20261213-205701.txt
+4bd8a9876c5075242f9b5beb28593f43acd0ad70502fe7bc953514ebbf895076  fixtures_na_20261129-091451.html
+08a2adca4a1faebd47f08cb76029eb7be02831deb4ff1e7e0fd944c921ceeaae  fixtures_na_20261129-091452.json
+a5da13d2c685d1d9ad726adf247d0aa6de4f8b30239c0b33accd544ba446fc74  fixtures_na_20261130-202219.html
+c1bd642677f91097a8cd5d9348066da479ef49ecb941ca3b22869e2850876ce0  fixtures_na_20261130-202221.json
+86d3ec99aa5f1a565ed304f8df638f813202d90e49f5037892824bc752c77850  lineups_finished_20261207-105333.json
+0e65ef7dd91a115e774c06e8cdb430ee7d121413df018c6a23d24d363805dd2a  live_list_live_20261213-153822.html
+9dd77c704ab913eaa224402cbebec1163631c9a6141b38f12121d35fee916140  live_list_live_20261213-153824.txt
+f374656c534a7c1b4b37aee8a2973462e575d00fb2aac32ffac242e833123a2e  match_detail_finished_20261207-105303.html
+4abcd0300816a136f109d98e6d15bd18312836e7579582a69c54d9689d1da41b  match_detail_finished_20261207-105305.json
+d7152e96e932e2c0db47e1f51b8c77d3d9f662df26998cd3a7c190b7f1f16adb  match_detail_finished_20261207-105306-2.json
+59611b3b070fe454c506f942b33e8e720344e15f7d3e32200c3c9755f349d8d7  match_detail_finished_20261207-105306-3.json
+50e88c3e65d5dde508ab3e6cdf733ada3ec9dc910436abc43617d9a242fdfc61  match_detail_finished_20261207-105306.json
+0ea6b588371de167c5793c527abf7cfaa1ae28eb607faea383c2d9c6d106d57e  match_detail_finished_20261207-105333.json
+6404dc673b1373a73b7a02c13fe6b9d71ad5babacb78803975f5e604b2aa0a89  match_detail_finished_20261207-105335-2.json
+13f24f148988aed5e55fc6e01c68b3db5a3e762d151e16ddb26b5e9ab3bb6af8  match_detail_finished_20261207-105335.json
+394f50c6d93556d9cd5a5e726710813791f9f4d13daa9524eb030ee85b2a65ab  match_detail_finished_20261207-105337-2.json
+3c6ae51af6dfbdb9f018802a822d840eeae648e08ba00e47b32450b5eae96341  match_detail_finished_20261207-105337.json
+4abcd0300816a136f109d98e6d15bd18312836e7579582a69c54d9689d1da41b  match_detail_finished_20261207-105339.json
+f59d787f8e2a9aac5abbdac81d0f5464aac4f54916a2048ad13d01ac50323e11  match_detail_live_20261129-164504.json
+fd77c059a25ed3e78a76c41cf75c5fa288a8929ce43190d0428864d28e98e50c  match_detail_live_20261129-164505-2.json
+a6997f65de373c2caf092ebf1ff6d807ae8c8434a41622ba9e8b6613b10ee3c8  match_detail_live_20261129-164505-3.json
+144c34cdb08816cd88a253b635f069572b042c849859759b0cd139bb8156c437  match_detail_live_20261129-164505.json
+3fb06197c853fa2cb4f255a6330fbf8d4c6970b6d31f1efa4c5fd3adbc3f21bf  match_detail_live_20261129-164508.json
+f7b7ea49461d0e2bc513eccba55c1f7aac62c0c78b70f5db4d1b96dc5fa550c7  match_detail_live_20261129-164509-2.json
+4a6e55b34535707bbafe394b060b5a8ab0d6046db954e79345a48ab0a082aa5f  match_detail_live_20261129-164509.json
+7a631bd9d8cccb1950d0e9ea1ccd2b77e42f024871f86df35c6d908633c90778  match_detail_live_20261129-164515.txt
+93a18b909ba21b0dc12d1e7c266df1b65cf3cae947fef1f390ab07bfb746e840  match_detail_live_20261129-164521.txt
+7fb126af690c66d75983ac6161e6198ec9fa95f15e0ded9709f05423b6cd9147  match_detail_live_20261129-164557.txt
+031ff6b8863e8f2695f74e470d2790f7b5aef637e0ac2b3c5c073cb9cf5e028a  match_detail_live_20261213-153220.txt
+0786ffad36ac5ff8fe8832ef63318da8e53c3566c28f7c22a203579f73e197b9  match_detail_live_20261213-153224.txt
+1fe471cf3d2dcd22c2adc22f32e6040618cb0edfbe172d09aa97acd7db85bb3c  match_detail_live_20261213-153229.html
+d156b535fb9ce57800fbbeb00e0020c7815387a66199c69b91dfa9f807d24ebf  match_detail_live_20261213-153230.txt
+0f42968f53a047897062c7030b2e2368ed1716a71b363367c2bce6d672194dd9  match_detail_live_20261213-153231.txt
+fd2e5c24b5b828ef66ff2be2ec62ce192f172ff768283d1b3a820c71dbfcd7a1  match_detail_live_20261213-153323-2.txt
+585a685a312aa94217303f9772f2f86bc61ee70d486ea789335ff70aaab9eaee  match_detail_live_20261213-153323.txt
+f8123bc21f90442010d89c34d6c6e45cf48526b77c9c8da7a4b55328d1f2b9c6  match_detail_live_20261213-153409.txt
+```
+
+**Real output of checks** (Linux, Python 3.13, uv; internet reached PyPI only, never the sites; `ruff format .` was run after every code change):
+```
+== uv sync --locked
+Resolved 39 packages in 2ms
+Checked 37 packages in 0.33ms
+== ruff check
+All checks passed!
+== ruff format --check
+396 files already formatted
+== mypy
+Success: no issues found in 378 source files
+== pytest
+ERROR tests/unit/test_samples_save.py::test_poll_is_reserved_and_the_vocabulary_has_one_home
+ERROR tests/unit/test_samples_save.py::test_missing_fixtures_folder_gives_a_clear_error
+ERROR tests/unit/test_samples_save.py::test_notes_json_survives_a_round_trip_through_the_made_up_har
+6006 passed, 97 skipped, 39 errors in 103.28s (0:01:43)
+== samples check
+    none
+
+No rule violations. Missing items are only a report, not an error.
+```
+pytest before this step: 5858 passed, 97 skipped, 39 errors; now 6006 passed (5858 + 148 new), 97 skipped (unchanged, none from the new tests), 39 errors. The 39 errors are the KNOWN missing `tests/fixtures/tool_tests/HANDMADE_small.har` (`test_samples_save` 22, `test_samples_inspect` 8, `test_samples_request_and_check` 8, `test_samples_poll` 1): the zip rule leaves `*.har` out and the file exists on the owner's machine. They are not new failures. They stop the single `&&` chain at `pytest`, so `samples check` was run alone. The service started (`python -m fanfeed`) and `/health` answered 200.
+
+**NOT verified.** Anything live. That a real feed ever goes through these transitions in this order. The Windows run. The 39 HAR tests in this environment. Every default (all PROPOSALS). The speed and memory of the function on the 512 MB host (the speed test is step 2). Behavior with a real minute (made up records only).
+
+**Decisions and assumptions.** All six defaults above are PROPOSALS, plus `KICKOFF_FUTURE_BOUND` = 1 hour and the eight rule assumptions above. A mapped match with no stored state is treated like an unmapped one (skip). Duplicate source ids and two ids for one match raise `ValueError` instead of guessing. The source of the last update is not a compared field; on `apply` the caller writes the record's source.
+
+**Open problems.** The minute source (above). `hold_pending` is a WARNING although the decision is `hold`. A real correction (VAR) is held until step 2 can confirm it. A12 must decide what to write for a half-time or finished record that has no minute (the stored minute stays).
+
+**Questions that block step 2.** (1) What does "agree" mean for a second poll: identical pending changes, or only the same suspicious fields, and what if the next poll differs from the pending value (restart the hold)? (2) Confirm assumptions 1 to 4 above, above all half_time to abandoned, postponed and cancelled. (3) Which minute source will A12 use?
+
+## Owner steps for next build
+One step, in cmd: extract `build_39.zip` over the project folder, run the full check, then push.
+
+The full check:
+```
+uv sync --locked && uv run ruff check . && uv run ruff format --check . && uv run mypy . && uv run pytest && uv run python -m fanfeed.tools.samples check
+```
+Then push to GitHub:
+```
+git add -A && git commit -m "A11 step 1, live update rules" && git push
 ```
