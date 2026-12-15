@@ -338,7 +338,8 @@ def _entry(match_id: str = "madeUp01", **fields: str | None) -> str:
 
 
 def _feed(*records: str) -> RawResponse:
-    return _response(("SA÷1¬~" + "~".join(records) + "~").encode())
+    # A10b: like every real feed, the made-up feed now closes with an end record.
+    return _response(("SA÷1¬~" + "~".join(records) + "~~A1÷madeup¬~").encode())
 
 
 def _fails(*records: str) -> SourceFormatError:

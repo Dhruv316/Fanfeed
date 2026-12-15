@@ -13,8 +13,16 @@ status, score and minute (docs/BUILD_LOG.md, "Flashscore per-match requests: wha
 """
 
 from dataclasses import dataclass
+from typing import Final
 
 from fanfeed.sources.fetch.request_headers import clean_request_headers
+
+# THE ONE PLACE for the content types that the day feed parser accepts (A10b). A response without
+# a `content-type` header is also accepted. UNVERIFIED: no sample or note records the content type
+# of the day feed. `text/plain` is what `_notes.md` records for the other text feeds of the same
+# host (`g_1_*` and `df_lcpo_1_*`). If the real value differs, change this one line; the smoke test
+# (A10b step 3) prints the real value.
+DAY_FEED_ACCEPTED_CONTENT_TYPES: Final[tuple[str, ...]] = ("text/plain",)
 
 # Observed in samples: the host of every `/x/feed/` text URL in _notes.md and in the step 1 study.
 FEED_BASE_URL = "https://global.flashscore.ninja"

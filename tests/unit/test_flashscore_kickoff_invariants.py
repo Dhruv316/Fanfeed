@@ -411,7 +411,14 @@ def test_nothing_else_reads_the_raw_kickoff_field() -> None:
     }
     # `kickoff_to_utc` takes the raw text, so the one module that assembles records (A07a part 4)
     # passes `entry.ad` to it. It is the only reader of the attribute, and it converts nothing.
-    assert reading_ad_attribute == {"fanfeed/sources/flashscore/fixtures_parser.py"}
+    # A10b step 1 (owner accepted): exactly one pair is added. `live_state_checks.py` may read the
+    # attribute `ad` (the raw kickoff text of a day feed entry) and only to pass it to
+    # `day_feed_kickoff_to_utc` for the two kickoff warnings. It converts nothing itself, and `ade`
+    # and the raw keys `AD`/`ADE` stay reserved to the two readers (the key guard above).
+    assert reading_ad_attribute == {
+        "fanfeed/sources/flashscore/fixtures_parser.py",
+        "fanfeed/sources/flashscore/live_state_checks.py",
+    }
 
 
 def test_other_time_parsing_in_src_is_only_for_sample_file_names_and_har_files() -> None:

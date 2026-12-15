@@ -12,7 +12,7 @@ Pure: no network, no clock, no file reads, no global state. Records keep the ord
 THE MINUTE IS NOT BUILT. The day feed has no minute field, and the rule that would derive one
 was not established (docs/BUILD_LOG.md, "A10a step 1"). So `minute` and `added_time` are None
 for EVERY record, live ones included, and the stage start time of an entry is not read.
-The kickoff is not read either: `LiveStateRecord` has no field for it.
+`LiveStateRecord` has no kickoff field: `AD` is read only for the sanity warnings (rule 5).
 
 WHICH MATCHES. Every match of the asked leagues, whatever its state. A match of any other
 section is SKIPPED and COUNTED in `ParseResult.skipped` before its status or score is looked at.
@@ -30,8 +30,23 @@ FAILURES. Never a silently dropped match and never a partial result. All are
 `SourceFormatError`s naming the entry position, never a value or the body. HTTP 204 gives a
 valid empty result (A06b: live state).
 
-NOT HERE (A10b): duplicate ids, truncation, a section header or match record that lost its
-identifying field, content-type checks and the contract kit run.
+HARDENING (A10b step 1, docs/BUILD_LOG.md). The mapping above is unchanged.
+1. ANSWER. HTTP 204 gives an empty result. An empty body with another status raises (A10a
+   behavior and the contract kit rule). Then `live_state_checks.check_day_feed`: content type,
+   first record, end marker (so a cut feed raises), lost or glued records, header ids. A web
+   page, JSON, an error object or another feed raises `SourceFormatError`. A parser never raises
+   `SourceBlockedError`: that verdict belongs to the fetch layer (D12).
+2. EMPTY DAY. A complete feed with no match of ours is a valid empty result, also a feed with
+   sections and no match at all. A feed with neither section nor match raises. UNVERIFIED: no
+   sample shows what an empty day looks like.
+3. REQUIRED FIELDS. `AA`, `AC`, and `AG` with `AH` for a started match. A loss raises, naming
+   the position.
+4. DUPLICATE ID among our matches: the first is kept, each later one is dropped with a warning.
+   A later copy is checked in full first, so a broken copy raises.
+5. SANITY, kept with a warning: a score above 25; home equal to away; a not-started match more
+   than 3 hours after its kickoff; a kickoff more than 365 days from `fetched_at`; an unreadable
+   kickoff. A not-started match with a score: score left out, warning. A started match without a
+   score raises. No minute rule applies, because no minute is built.
 """
 
 from collections.abc import Sequence
@@ -52,13 +67,22 @@ from fanfeed.sources.flashscore.day_feed_reader import (
     select_matches_for_league,
 )
 from fanfeed.sources.flashscore.live_scores import Goals, goals_from_raw_scores
+from fanfeed.sources.flashscore.live_state_checks import check_day_feed, entry_warnings
 from fanfeed.sources.flashscore.live_status_mapping import map_live_status
-from fanfeed.sources.parsing import ParseResult, build_result, empty_result
+from fanfeed.sources.parsing import (
+    ParseResult,
+    build_result,
+    changed_format,
+    empty_result,
+    is_empty_answer,
+)
 from fanfeed.sources.records import LiveStateRecord
 
 LiveStep = Literal["fields", "status", "scores"]
 
 DEFAULT_LEAGUE_KEYS: Final = (PREMIER_LEAGUE_KEY, LA_LIGA_KEY)
+# Characters of an id that a warning shows (as the other parsers).
+_SHOWN_CHARS: Final = 30
 
 # A match in one of these states has been played, at least in part, so it must have a score.
 _STATES_WITH_SCORE: Final = frozenset(
@@ -114,6 +138,16 @@ def _record(raw: RawResponse, entry: RawDayFeedMatch) -> LiveStateRecord:
     )
 
 
+def _duplicate_line(match_id: str, kept_at: int, position: int) -> str:
+    shown = repr(match_id)
+    if len(shown) > _SHOWN_CHARS:
+        shown = shown[: _SHOWN_CHARS - 3] + "..."
+    return (
+        f"duplicate match id {shown}: kept the entry at position {kept_at}, "
+        f"dropped the entry at position {position}"
+    )
+
+
 def parse_live_states(
     raw: RawResponse,
     league_keys: Sequence[str] = DEFAULT_LEAGUE_KEYS,
@@ -130,6 +164,9 @@ def parse_live_states(
     leagues = [config.league(key) for key in league_keys]
     if raw.status == 204:
         return empty_result(raw)
+    if is_empty_answer(raw):
+        raise changed_format(raw.source, "the body is empty where a day feed was expected")
+    check_day_feed(raw)
     feed = read_raw_day_feed(raw)
     wanted = {
         match.position
@@ -138,6 +175,7 @@ def parse_live_states(
     }
     records: list[LiveStateRecord] = []
     warnings: list[str] = []
+    first_position: dict[str, int] = {}
     for entry in feed.matches:
         if entry.position not in wanted:
             continue
@@ -147,6 +185,12 @@ def parse_live_states(
             warnings.append(
                 f"not-started match with a score: entry {entry.position}, score left out"
             )
+        warnings.extend(entry_warnings(entry, record))
+        kept_at = first_position.get(record.match_id)
+        if kept_at is not None:
+            warnings.append(_duplicate_line(record.match_id, kept_at, entry.position))
+            continue
+        first_position[record.match_id] = entry.position
         records.append(record)
     skipped = len(feed.matches) - len(wanted)
     return build_result(raw, records, skipped=skipped, warnings=warnings)

@@ -643,7 +643,15 @@ def test_nothing_else_in_src_reads_these_raw_fields_or_keys() -> None:
     }
     # A10a step 2: the day feed live state parser reads the match id of the day feed reader's
     # entry (`entry.aa`). Only that one file and that one attribute are allowed.
-    assert by_attribute == {("fanfeed/sources/flashscore/live_state_parser.py", "aa")}
+    # A10b step 1 (owner accepted): exactly two pairs are added. `live_state_checks.py` may read the
+    # attributes `ae` and `af` (the home and away team names of a raw day feed entry), and only
+    # for the "home equal to away" warning. Nothing else is allowed: not `px`, `py`, any other
+    # module, and the raw KEYS `AE`/`AF` stay reserved to the two readers (the key guard above).
+    assert by_attribute == {
+        ("fanfeed/sources/flashscore/live_state_parser.py", "aa"),
+        ("fanfeed/sources/flashscore/live_state_checks.py", "ae"),
+        ("fanfeed/sources/flashscore/live_state_checks.py", "af"),
+    }
 
 
 def test_the_mapping_function_is_defined_in_one_place_only() -> None:

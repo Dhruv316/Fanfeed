@@ -7063,9 +7063,240 @@ f8123bc21f90442010d89c34d6c6e45cf48526b77c9c8da7a4b55328d1f2b9c6  match_detail_l
 
 **Open problems.** (1) Minute rule. (2) For A10b: a section header that lost `ZE`/`ZC` makes our matches count as "skipped"; a match record that lost its leading `AA` is only a skipped marker to the reader; duplicates are not removed. (3) The finals of 2026-12-12 need a feed that holds that day. (4) `_notes.md` still has no entry for the 2026-12-13 samples.
 
-## Owner steps for next build
-One step, in cmd: extract `build_37.zip` over the project folder, run the full check, then push.
+## A10a step 3: cross-checks and summary
+
+**Changed.** New: `tests/unit/test_flashscore_live_state_crosschecks.py` (11 cases). Edited: `docs/07_ROADMAP_AND_BUILD_PLAN.md` (A10a row only: "UTC times" is now "UTC kickoff; minute NOT built") and this file (two new sections, owner steps). "Sample needs" table: no change needed. A10b row: no change needed. No `src/` change (no bug found), no dependency, no sample change.
+
+**Kickoff cross-check.** 9 matches (Premier League 5, La Liga 4), each against both day feeds (18 comparisons). Match ids equal, kickoff UTC equal to the A07 record, 0 disagreements. League pages captured 2026-11-29 and 11-30.
+
+**Invariants.** Our leagues and every other section (test-only configuration): records validate, UTC `fetched_at`, mapped status, no score for not started, score for live, half time and finished, scores not negative, ids non-empty and unique, `minute` and `added_time` None. One section of the live tab is expected to raise (Break Time, `46`). **"Every live match has a minute" does NOT hold and no minute bound exists: no minute is built, so there is no largest minute.**
+
+**Status coverage.** Every `AC` value is in the table or unmapped (`46`). In no sample: cancelled (5), penalties running (7), interrupted (36). Our two leagues show only 1, 3, 12, 13; half time, extra time, after penalties, postponed and abandoned occur only in other leagues.
+
+**Same-game agreement.** Both feeds hold the same 953 ids (captured 2026-12-13 15:38 and 20:57; the finished tab is not a 12-12 feed). Kickoffs all equal. Class 3 entries keep their status; live entries stay live or finish. Two scores went DOWN, neither in our leagues: `xGahHGCc` 1-0 -> 0-0 (both finished), `OIvFqSEr` 2-3 -> 1-4 (live, then finished). Cause UNVERIFIED (a correction is likely); A10b and A11 must expect it.
+
+**Time and memory** (Linux, Python 3.13.14, bodies in memory): both feeds 25.7 ms, traced peak 1.80 MB. Largest feed `live_list_live` 600,120 bytes. Test limits: 10 s and 64 MB. Not measured on the host.
+
+**Sample coverage**
+
+| sample | read | records | skipped | reason if not read |
+|---|---|---|---|---|
+| `fixtures_finished_20261213-205701.txt` | yes | 9 | 944 | |
+| `live_list_live_20261213-153824.txt` | yes | 9 | 944 | |
+| `.gitkeep` | no | | | empty placeholder |
+| `_notes.md` | no | | | notes |
+| `fixtures_finished_20261213-205659.html` | no | | | web page of a day feed capture, not a feed |
+| `fixtures_na_20261129-091451.html` | no | | | league page (A07 parser) |
+| `fixtures_na_20261129-091452.json` | no | | | league page paging data |
+| `fixtures_na_20261130-202219.html` | no | | | league page (A07 parser) |
+| `fixtures_na_20261130-202221.json` | no | | | league page paging data |
+| `lineups_finished_20261207-105333.json` | no | | | lineups |
+| `live_list_live_20261213-153822.html` | no | | | web page of the live tab, not a feed |
+| `match_detail_finished_20261207-105303.html` | no | | | match detail page |
+| `match_detail_finished_20261207-105305.json` | no | | | match detail data |
+| `match_detail_finished_20261207-105306-2.json` | no | | | match detail data |
+| `match_detail_finished_20261207-105306-3.json` | no | | | match detail data |
+| `match_detail_finished_20261207-105306.json` | no | | | match detail data |
+| `match_detail_finished_20261207-105333.json` | no | | | match detail data |
+| `match_detail_finished_20261207-105335-2.json` | no | | | match detail data |
+| `match_detail_finished_20261207-105335.json` | no | | | match detail data |
+| `match_detail_finished_20261207-105337-2.json` | no | | | match detail data |
+| `match_detail_finished_20261207-105337.json` | no | | | match detail data |
+| `match_detail_finished_20261207-105339.json` | no | | | match detail data |
+| `match_detail_live_20261129-164504.json` | no | | | match detail data |
+| `match_detail_live_20261129-164505-2.json` | no | | | match detail data |
+| `match_detail_live_20261129-164505-3.json` | no | | | match detail data |
+| `match_detail_live_20261129-164505.json` | no | | | match detail data |
+| `match_detail_live_20261129-164508.json` | no | | | match detail data |
+| `match_detail_live_20261129-164509-2.json` | no | | | match detail data |
+| `match_detail_live_20261129-164509.json` | no | | | match detail data |
+| `match_detail_live_20261129-164515.txt` | no | | | match detail, commentary or polling data |
+| `match_detail_live_20261129-164521.txt` | no | | | match detail, commentary or polling data |
+| `match_detail_live_20261129-164557.txt` | no | | | match detail, commentary or polling data |
+| `match_detail_live_20261213-153220.txt` | no | | | match detail, commentary or polling data |
+| `match_detail_live_20261213-153224.txt` | no | | | match detail, commentary or polling data |
+| `match_detail_live_20261213-153229.html` | no | | | match detail page |
+| `match_detail_live_20261213-153230.txt` | no | | | match detail, commentary or polling data |
+| `match_detail_live_20261213-153231.txt` | no | | | match detail, commentary or polling data |
+| `match_detail_live_20261213-153323-2.txt` | no | | | match detail, commentary or polling data |
+| `match_detail_live_20261213-153323.txt` | no | | | match detail, commentary or polling data |
+| `match_detail_live_20261213-153409.txt` | no | | | match detail, commentary or polling data |
+
+**Real output of checks**
 ```
-uv sync --locked && uv run ruff check . && uv run ruff format --check . && uv run mypy . && uv run pytest && uv run python -m fanfeed.tools.samples check
-git add -A && git commit -m "A10a step 2, Flashscore parse_live_states" && git push
+uv sync --locked            Resolved 39 / Checked 37 packages
+ruff check                  All checks passed!
+ruff format --check         380 files already formatted
+mypy                        Success: no issues found in 362 source files
+pytest                      5703 passed, 95 skipped, 39 errors (exit 1)
+samples check               No rule violations (run separately)
+GET /health                 200, status ok, database not_configured
+```
+The 39 errors are the known missing `HANDMADE_small.har`.
+
+**Samples unchanged.** SHA-256 lists of `tests/fixtures/flashscore/`, identical (`diff` empty).
+
+Before:
+```
+18e8744b8ddc1c952db7fa940523f3c09aaae2ffbf405b901726090751e9a992  _notes.md
+083c6868a922094517e8d0c24da0117b7b29071002845b971940f749746b5bf3  fixtures_finished_20261213-205659.html
+ae964a0f32b593d2e155a20b7f9371363bf2af2124822ace6dba88ce0d7dbfb7  fixtures_finished_20261213-205701.txt
+4bd8a9876c5075242f9b5beb28593f43acd0ad70502fe7bc953514ebbf895076  fixtures_na_20261129-091451.html
+08a2adca4a1faebd47f08cb76029eb7be02831deb4ff1e7e0fd944c921ceeaae  fixtures_na_20261129-091452.json
+a5da13d2c685d1d9ad726adf247d0aa6de4f8b30239c0b33accd544ba446fc74  fixtures_na_20261130-202219.html
+c1bd642677f91097a8cd5d9348066da479ef49ecb941ca3b22869e2850876ce0  fixtures_na_20261130-202221.json
+86d3ec99aa5f1a565ed304f8df638f813202d90e49f5037892824bc752c77850  lineups_finished_20261207-105333.json
+0e65ef7dd91a115e774c06e8cdb430ee7d121413df018c6a23d24d363805dd2a  live_list_live_20261213-153822.html
+9dd77c704ab913eaa224402cbebec1163631c9a6141b38f12121d35fee916140  live_list_live_20261213-153824.txt
+f374656c534a7c1b4b37aee8a2973462e575d00fb2aac32ffac242e833123a2e  match_detail_finished_20261207-105303.html
+4abcd0300816a136f109d98e6d15bd18312836e7579582a69c54d9689d1da41b  match_detail_finished_20261207-105305.json
+d7152e96e932e2c0db47e1f51b8c77d3d9f662df26998cd3a7c190b7f1f16adb  match_detail_finished_20261207-105306-2.json
+59611b3b070fe454c506f942b33e8e720344e15f7d3e32200c3c9755f349d8d7  match_detail_finished_20261207-105306-3.json
+50e88c3e65d5dde508ab3e6cdf733ada3ec9dc910436abc43617d9a242fdfc61  match_detail_finished_20261207-105306.json
+0ea6b588371de167c5793c527abf7cfaa1ae28eb607faea383c2d9c6d106d57e  match_detail_finished_20261207-105333.json
+6404dc673b1373a73b7a02c13fe6b9d71ad5babacb78803975f5e604b2aa0a89  match_detail_finished_20261207-105335-2.json
+13f24f148988aed5e55fc6e01c68b3db5a3e762d151e16ddb26b5e9ab3bb6af8  match_detail_finished_20261207-105335.json
+394f50c6d93556d9cd5a5e726710813791f9f4d13daa9524eb030ee85b2a65ab  match_detail_finished_20261207-105337-2.json
+3c6ae51af6dfbdb9f018802a822d840eeae648e08ba00e47b32450b5eae96341  match_detail_finished_20261207-105337.json
+4abcd0300816a136f109d98e6d15bd18312836e7579582a69c54d9689d1da41b  match_detail_finished_20261207-105339.json
+f59d787f8e2a9aac5abbdac81d0f5464aac4f54916a2048ad13d01ac50323e11  match_detail_live_20261129-164504.json
+fd77c059a25ed3e78a76c41cf75c5fa288a8929ce43190d0428864d28e98e50c  match_detail_live_20261129-164505-2.json
+a6997f65de373c2caf092ebf1ff6d807ae8c8434a41622ba9e8b6613b10ee3c8  match_detail_live_20261129-164505-3.json
+144c34cdb08816cd88a253b635f069572b042c849859759b0cd139bb8156c437  match_detail_live_20261129-164505.json
+3fb06197c853fa2cb4f255a6330fbf8d4c6970b6d31f1efa4c5fd3adbc3f21bf  match_detail_live_20261129-164508.json
+f7b7ea49461d0e2bc513eccba55c1f7aac62c0c78b70f5db4d1b96dc5fa550c7  match_detail_live_20261129-164509-2.json
+4a6e55b34535707bbafe394b060b5a8ab0d6046db954e79345a48ab0a082aa5f  match_detail_live_20261129-164509.json
+7a631bd9d8cccb1950d0e9ea1ccd2b77e42f024871f86df35c6d908633c90778  match_detail_live_20261129-164515.txt
+93a18b909ba21b0dc12d1e7c266df1b65cf3cae947fef1f390ab07bfb746e840  match_detail_live_20261129-164521.txt
+7fb126af690c66d75983ac6161e6198ec9fa95f15e0ded9709f05423b6cd9147  match_detail_live_20261129-164557.txt
+031ff6b8863e8f2695f74e470d2790f7b5aef637e0ac2b3c5c073cb9cf5e028a  match_detail_live_20261213-153220.txt
+0786ffad36ac5ff8fe8832ef63318da8e53c3566c28f7c22a203579f73e197b9  match_detail_live_20261213-153224.txt
+1fe471cf3d2dcd22c2adc22f32e6040618cb0edfbe172d09aa97acd7db85bb3c  match_detail_live_20261213-153229.html
+d156b535fb9ce57800fbbeb00e0020c7815387a66199c69b91dfa9f807d24ebf  match_detail_live_20261213-153230.txt
+0f42968f53a047897062c7030b2e2368ed1716a71b363367c2bce6d672194dd9  match_detail_live_20261213-153231.txt
+fd2e5c24b5b828ef66ff2be2ec62ce192f172ff768283d1b3a820c71dbfcd7a1  match_detail_live_20261213-153323-2.txt
+585a685a312aa94217303f9772f2f86bc61ee70d486ea789335ff70aaab9eaee  match_detail_live_20261213-153323.txt
+f8123bc21f90442010d89c34d6c6e45cf48526b77c9c8da7a4b55328d1f2b9c6  match_detail_live_20261213-153409.txt
+e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855  .gitkeep
+```
+After:
+```
+18e8744b8ddc1c952db7fa940523f3c09aaae2ffbf405b901726090751e9a992  _notes.md
+083c6868a922094517e8d0c24da0117b7b29071002845b971940f749746b5bf3  fixtures_finished_20261213-205659.html
+ae964a0f32b593d2e155a20b7f9371363bf2af2124822ace6dba88ce0d7dbfb7  fixtures_finished_20261213-205701.txt
+4bd8a9876c5075242f9b5beb28593f43acd0ad70502fe7bc953514ebbf895076  fixtures_na_20261129-091451.html
+08a2adca4a1faebd47f08cb76029eb7be02831deb4ff1e7e0fd944c921ceeaae  fixtures_na_20261129-091452.json
+a5da13d2c685d1d9ad726adf247d0aa6de4f8b30239c0b33accd544ba446fc74  fixtures_na_20261130-202219.html
+c1bd642677f91097a8cd5d9348066da479ef49ecb941ca3b22869e2850876ce0  fixtures_na_20261130-202221.json
+86d3ec99aa5f1a565ed304f8df638f813202d90e49f5037892824bc752c77850  lineups_finished_20261207-105333.json
+0e65ef7dd91a115e774c06e8cdb430ee7d121413df018c6a23d24d363805dd2a  live_list_live_20261213-153822.html
+9dd77c704ab913eaa224402cbebec1163631c9a6141b38f12121d35fee916140  live_list_live_20261213-153824.txt
+f374656c534a7c1b4b37aee8a2973462e575d00fb2aac32ffac242e833123a2e  match_detail_finished_20261207-105303.html
+4abcd0300816a136f109d98e6d15bd18312836e7579582a69c54d9689d1da41b  match_detail_finished_20261207-105305.json
+d7152e96e932e2c0db47e1f51b8c77d3d9f662df26998cd3a7c190b7f1f16adb  match_detail_finished_20261207-105306-2.json
+59611b3b070fe454c506f942b33e8e720344e15f7d3e32200c3c9755f349d8d7  match_detail_finished_20261207-105306-3.json
+50e88c3e65d5dde508ab3e6cdf733ada3ec9dc910436abc43617d9a242fdfc61  match_detail_finished_20261207-105306.json
+0ea6b588371de167c5793c527abf7cfaa1ae28eb607faea383c2d9c6d106d57e  match_detail_finished_20261207-105333.json
+6404dc673b1373a73b7a02c13fe6b9d71ad5babacb78803975f5e604b2aa0a89  match_detail_finished_20261207-105335-2.json
+13f24f148988aed5e55fc6e01c68b3db5a3e762d151e16ddb26b5e9ab3bb6af8  match_detail_finished_20261207-105335.json
+394f50c6d93556d9cd5a5e726710813791f9f4d13daa9524eb030ee85b2a65ab  match_detail_finished_20261207-105337-2.json
+3c6ae51af6dfbdb9f018802a822d840eeae648e08ba00e47b32450b5eae96341  match_detail_finished_20261207-105337.json
+4abcd0300816a136f109d98e6d15bd18312836e7579582a69c54d9689d1da41b  match_detail_finished_20261207-105339.json
+f59d787f8e2a9aac5abbdac81d0f5464aac4f54916a2048ad13d01ac50323e11  match_detail_live_20261129-164504.json
+fd77c059a25ed3e78a76c41cf75c5fa288a8929ce43190d0428864d28e98e50c  match_detail_live_20261129-164505-2.json
+a6997f65de373c2caf092ebf1ff6d807ae8c8434a41622ba9e8b6613b10ee3c8  match_detail_live_20261129-164505-3.json
+144c34cdb08816cd88a253b635f069572b042c849859759b0cd139bb8156c437  match_detail_live_20261129-164505.json
+3fb06197c853fa2cb4f255a6330fbf8d4c6970b6d31f1efa4c5fd3adbc3f21bf  match_detail_live_20261129-164508.json
+f7b7ea49461d0e2bc513eccba55c1f7aac62c0c78b70f5db4d1b96dc5fa550c7  match_detail_live_20261129-164509-2.json
+4a6e55b34535707bbafe394b060b5a8ab0d6046db954e79345a48ab0a082aa5f  match_detail_live_20261129-164509.json
+7a631bd9d8cccb1950d0e9ea1ccd2b77e42f024871f86df35c6d908633c90778  match_detail_live_20261129-164515.txt
+93a18b909ba21b0dc12d1e7c266df1b65cf3cae947fef1f390ab07bfb746e840  match_detail_live_20261129-164521.txt
+7fb126af690c66d75983ac6161e6198ec9fa95f15e0ded9709f05423b6cd9147  match_detail_live_20261129-164557.txt
+031ff6b8863e8f2695f74e470d2790f7b5aef637e0ac2b3c5c073cb9cf5e028a  match_detail_live_20261213-153220.txt
+0786ffad36ac5ff8fe8832ef63318da8e53c3566c28f7c22a203579f73e197b9  match_detail_live_20261213-153224.txt
+1fe471cf3d2dcd22c2adc22f32e6040618cb0edfbe172d09aa97acd7db85bb3c  match_detail_live_20261213-153229.html
+d156b535fb9ce57800fbbeb00e0020c7815387a66199c69b91dfa9f807d24ebf  match_detail_live_20261213-153230.txt
+0f42968f53a047897062c7030b2e2368ed1716a71b363367c2bce6d672194dd9  match_detail_live_20261213-153231.txt
+fd2e5c24b5b828ef66ff2be2ec62ce192f172ff768283d1b3a820c71dbfcd7a1  match_detail_live_20261213-153323-2.txt
+585a685a312aa94217303f9772f2f86bc61ee70d486ea789335ff70aaab9eaee  match_detail_live_20261213-153323.txt
+f8123bc21f90442010d89c34d6c6e45cf48526b77c9c8da7a4b55328d1f2b9c6  match_detail_live_20261213-153409.txt
+e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855  .gitkeep
+```
+
+**NOT verified.** Anything live, the Windows run, the minute, unseen states, scores after extra time or penalties.
+
+**Decisions and assumptions.** A new file in the sample folder fails the coverage test on purpose. Score decreases are listed by id in the test, not hidden. Other sections are parsed only through a test configuration.
+
+**Open problems.** Those of steps 1 and 2 (minute, duplicates, damaged headers) and the score decreases.
+
+## A10a summary
+
+- **Built.** Step 1: status table, scores, UTC kickoff. Step 2: `parse_live_states`. Step 3: cross-checks.
+- **Status table.** 1 not started; 12, 13, 6 live; 38 half time; 3, 10, 11 finished; 4 postponed; 37 abandoned; 46 unmapped.
+- **Minute.** Not obtained: the feed has no minute field and no rule is established. `minute=None` in every state.
+- **Kickoff.** `AD`, Unix seconds, UTC; equals the A07 kickoff for all 9 shared matches.
+- **External hints.** Arsenal 4-1, Brighton 2-1, Sunderland 2-2 scores agree; their minutes not checked; the three other hinted matches are in neither feed.
+- **Not started** has no score; **finished** keeps `AG/AH`; neither has a minute.
+- **Unknown status** in an asked league raises and fails the whole feed.
+- **States no sample shows.** 2, 5, 7, 9, 36, 42, 43, 45, 54.
+- **Largest minute seen.** None.
+- **UNVERIFIED.** Status names and meanings (except Arsenal `AC` 13), extra time as live, `AG/AH` after extra time or penalties, `AO`, home/away reading for every league, everything live.
+- **Questions for A10b.** Minute observations or rule; skip or raise on unknown status; `AG/AH` or `AT/AU` for `AC` 10 and 11; confirm the step 2 edit of the earlier guard test.
+
+## A10b step 1: parser hardening and contract kit (build 38)
+
+**Changed.** New `sources/flashscore/live_state_checks.py`; `live_state_parser.py` (calls the checks, duplicate rule, docstring); new `tests/unit/test_flashscore_live_state_hardening.py`; three earlier test files edited (below); this file. No new dependency. The A10a status, score and minute mapping is unchanged. No new result field: A06b `warnings` is enough.
+
+**Parser rules.** See the `parse_live_states` docstring. In short: 204 is empty; an empty 200 body, a content type other than `text/plain` (a missing one is accepted), a first record other than `SA÷1`, a missing end marker, a record that is not a match, header, `SA`, `QA` or `A1` (so a lost `AA` or `ZA` is caught), glued records, or a header without `ZE`/`ZC` raise `SourceFormatError`. A web page is a changed format here; "blocked" is the fetch layer's verdict (D12). Duplicate match id: first kept, warning. Unknown status: raises (A10a). A complete feed without our matches is empty, also sections with no match; no section and no match raises. No sample shows an empty day (UNVERIFIED).
+
+**Bounds (warnings, entry kept).**
+- Score above 25 per side: the real feeds hold 0 to 14; same bound as the other parsers.
+- Not-started more than 3 hours after kickoff: task rule; a match lasts about two hours.
+- Kickoff more than 365 days from `fetched_at`: same as the fixtures parser.
+- Home equal to away (ignoring case and outer spaces): warning.
+- Missing `AD`: not flagged (the record has no kickoff). Unreadable `AD`: warning.
+- **Minute bounds and minute rules: NOT APPLICABLE.** A10a builds no minute (the feed has no minute field), so a live match without a minute is normal and is NOT an error. The task text that says A10a raises for it does not match the code.
+- A finished match without a score raises (A10a). A not-started match with a score: score left out, warning (A10a).
+
+**Truncation.** Both real day feeds end `...¬~~A1÷<32 characters>¬~` (A10: the closing record). The body must end `¬~` and the last record must start `A1÷`. All 16 cuts (1 byte, 10, 25, 50, 75, 90, 99%, length minus 1, both feeds) and 2 cuts exactly between records raise. No count guard. A removal of whole records from the middle of a feed cannot be detected.
+
+**Made up, UNVERIFIED as what the site returns:** error object, `{}`, HTML page, other sport (`SA÷2`), a feed with no section, wrong content types.
+
+**Tests edited (owner accepted).**
+1. `test_flashscore_live_state_parser.py`: the made-up feed helper now appends an end record, as real feeds have. No assertion changed.
+2. `test_flashscore_fields.py`, guard of raw attribute reads: allows exactly `(live_state_checks.py, ae)` and `(live_state_checks.py, af)`, for the "home equal to away" warning, plus the earlier `(live_state_parser.py, aa)`. Nothing else: not `px`/`py`, no other module; the raw keys `AE`/`AF` stay reserved to the two readers.
+3. `test_flashscore_kickoff_invariants.py`, guard of the raw kickoff field: allows exactly `(live_state_checks.py, ad)` (besides the earlier `fixtures_parser.py`), only to pass it to `day_feed_kickoff_to_utc` for the two kickoff warnings. `ade` and the raw keys `AD`/`ADE` stay reserved to the two readers.
+
+**Content type (owner decision).** `_notes.md` and the samples hold NO content type for the day feed (no entry for `f_1_0_...` or `f_1_-1_...`). It records `text/plain` only for the other text feeds of the same host (`g_1_*`, `df_lcpo_1_*`). So the rule stays: `text/plain` accepted, a missing header accepted, anything else refused. The accepted types are ONE value, `DAY_FEED_ACCEPTED_CONTENT_TYPES` in `live_status_config.py` (UNVERIFIED); a wrong guess is a one-line fix. Step 3's smoke test prints the real content type (that one value only) for the owner to confirm. A test changes the value and checks that the parser follows it.
+
+**Measurements** (this Linux container, not Render). One parse: live tab (600120 bytes) 16.4 ms CPU, peak 1.72 MiB; finished tab 15.5 ms, 1.48 MiB (memory excludes the body itself). 100 parses of the live tab: 1.63 s. Arithmetic: 0.0163 s / 15 s = 0.11% of one CPU, which is 0.72% of a 0.15 CPU share. Even five times slower would be about 3.5%: acceptable. Render speed is UNVERIFIED.
+
+**Contract kit.** 10 checks (5 rules, 2 day feeds), all passed. The "truncated JSON" sub-case of rule 3 does not apply (text feed); the cut tests cover it.
+
+**Counts.** Cuts 18; missing required field 4, plus 5 other structural damage; duplicates 2; garbage 7; made-up site bodies 10; sanity 9.
+
+**Checks** (Linux): `uv sync --locked`, `ruff check`, `ruff format --check`, `mypy` (364 files) passed. `pytest`: 5762 passed, 95 skipped, 39 errors (the errors are the known missing `HANDMADE_small.har`). `samples check`: no rule violations (run on its own). `/health` 200. Sample checksums equal before and after (40 files).
+
+**NOT verified.** Anything live; the real content type of the day feed (if it is not `text/plain`, every parse will raise); an empty day; other sports; Windows; database tests (skipped); the `&&` chain past `pytest`.
+
+**Open problems.** The minute (next section); Break Time (`46`) in one of our matches would fail the whole feed.
+
+### OPEN QUESTION: the minute (decided: NOT built in A10b)
+
+`parse_live_states` still gives `minute=None` and `added_time=None` for every record, live ones included. Nothing about it changed in A10b.
+
+**What the A10 study established** (section "Flashscore day feed: where the fields sit"):
+- The day feed has no minute field.
+- `AO` is the start of the current stage (Unix seconds). For Arsenal v Bournemouth it equals the match page's `eventStageStartTime`.
+- For the second half only, `45:00 + (capture time - AO)` was tested against the latest commentary clock in three files: computed 74:42, 75:34, 76:20 against 74:35, 74:35, 76:06. This SUPPORTS the rule for the second half; it is not proof.
+- Against external hints (about 79', 78', 77') the computed minutes (floor + 1) were 81, 79, 79: 1 to 2 minutes off.
+
+**What it did NOT establish:** the first-half, extra-time and break offsets; how the site rounds to a shown minute; how stoppage time is shown; behaviour after an interruption. The study was STOPPED here pending the owner's observations (questions 2 and 4 of "A10 step 1": save the live day feed in first half, second half, stoppage time and extra time with the minute on screen and the exact clock time).
+
+**What A11 needs:** a decision between (a) a minute rule for Flashscore from those observations, (b) taking the minute from another source (365Scores gives a game clock in its live state parser), or (c) records with no minute for Flashscore live matches. Until then, no consumer may assume a Flashscore live record has a minute.
+
+## Owner steps for next build
+One step, in cmd: extract `build_38.zip` over the project folder, run the full check, then push.
+```
+uv sync --locked && uv run ruff check . && uv run ruff format --check . && uv run mypy . && uv run pytest && uv run python -m fanfeed.tools.samples check && git add -A && git commit -m "A10b step 1, parser hardening and contract kit" && git push
 ```
