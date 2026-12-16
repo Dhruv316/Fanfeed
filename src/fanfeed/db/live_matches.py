@@ -41,6 +41,15 @@ FROM public.matches
 WHERE id = ANY(%s)
 """
 
+# The same read, plus EVERY stored live or half-time match (A12 step 2). The live handler needs the
+# stored live matches that are NOT in the feed (absence tracking and the midnight rule). Still ONE
+# query; the fixed statuses are literals of this text, the ids are a bound parameter.
+_GET_LIVE_STATES_AND_ALL_LIVE: LiteralString = """
+SELECT id, kickoff, status, minute, added_time, home_score, away_score, source
+FROM public.matches
+WHERE id = ANY(%s) OR status IN ('live', 'half_time')
+"""
+
 # Every payload row says, per column, whether to set it (`set_*`) and the new value. A column that
 # is not set keeps `m.<column>`. The WHERE clause lets a row through only when a SET column differs.
 _UPDATE_LIVE_FIELDS: LiteralString = """
@@ -123,15 +132,20 @@ def _live_state(row: dict[str, Any]) -> StoredLiveState:
     )
 
 
-async def get_live_states(conn: Connection, match_ids: Sequence[str]) -> dict[str, StoredLiveState]:
+async def get_live_states(
+    conn: Connection, match_ids: Sequence[str], *, include_live: bool = False
+) -> dict[str, StoredLiveState]:
     """The stored live fields of each internal match id that exists (a read only).
 
     ONE query for the whole list (none for an empty list). Keyed by the internal match id.
+    With `include_live` the same single query also returns every stored `live` and `half_time`
+    match, whether it is in the list or not, and it runs even for an empty list.
     """
-    if not match_ids:
+    if not match_ids and not include_live:
         return {}
+    sql = _GET_LIVE_STATES_AND_ALL_LIVE if include_live else _GET_LIVE_STATES
     with translating_errors():
-        rows = await _fetch_rows(conn, _GET_LIVE_STATES, (list(match_ids),))
+        rows = await _fetch_rows(conn, sql, (list(match_ids),))
     return {state.match_id: state for state in (_live_state(row) for row in rows)}
 
 

@@ -5,7 +5,7 @@ The project has two parts, built one after the other:
 - **Part A: data source and pipeline.** Setup, first deployment, database, scrapers, matching, validation, scheduling, fallback.
 - **Part B: API infrastructure.** REST API, access rules, Realtime, load testing, app contract, hand-off.
 
-Part A is A01 to A20 plus the inserted steps A02a, A05a, A06a, A06b, A07a to A07c, A08a, A08b, A09a, A10a, A10b, A13a, A13b, A13c, A14a, A14b, A15a, A15b, A17a, A17b, A17c and A17d. Part B is B01 to B20 plus B06a. The count is a plan, not a cap. Inserted steps use letter suffixes and existing IDs never change.
+Part A is A01 to A20 plus the inserted steps A02a, A05a, A06a, A06b, A07a to A07c, A08a, A08b, A09a, A10a, A10b, A12a, A13a, A13b, A13c, A14a, A14b, A15a, A15b, A17a, A17b, A17c and A17d. Part B is B01 to B20 plus B06a. The count is a plan, not a cap. Inserted steps use letter suffixes and existing IDs never change.
 
 Why two parts and not "all parts growing together": the builder does one kind of work at a time, which keeps quality high. The owner decided this and it replaced the earlier vertical-slice idea.
 
@@ -18,7 +18,7 @@ Rules for the planned prompts:
 
 P0 is the owner saving real samples (06_SAMPLE_COLLECTION_GUIDE.md). It runs in parallel with A01 to A06. The helper tool built in A05 makes P0 small for the owner.
 
-## Part A: Data source and pipeline (A01 to A20 plus A02a, A05a, A06a, A06b, A07a, A07b, A07c, A08a, A08b, A09a, A10a, A10b, A13a, A13b, A13c, A14a, A14b, A15a, A15b, A17a, A17b, A17c, A17d)
+## Part A: Data source and pipeline (A01 to A20 plus A02a, A05a, A06a, A06b, A07a, A07b, A07c, A08a, A08b, A09a, A10a, A10b, A12a, A13a, A13b, A13c, A14a, A14b, A15a, A15b, A17a, A17b, A17c, A17d)
 | ID | Step | Needs | Done when |
 |---|---|---|---|
 | A01 | Project skeleton and tooling: pyproject, lockfile, ruff, mypy, pytest, folder structure, settings loader, logging | none | Install, lint, typecheck and tests pass, with real output |
@@ -44,12 +44,13 @@ P0 is the owner saving real samples (06_SAMPLE_COLLECTION_GUIDE.md). It runs in 
 | A10a | Flashscore live status part 2: raw entries to live state records (status table, scores, UTC kickoff; minute NOT built, no rule established) | A10 | Offline tests pass on the real samples with hand-checked records for each seen state |
 | A10b | Flashscore live status part 3: parser hardening, contract kit, adapter, registry, smoke test | A10a | Error and truncation tests and the contract kit pass and the smoke test returns live state |
 | A11 | Live normalize and validate: status and score rules, flags, hold then confirm by the next poll or the other source, absence and empty feed rules, change detection. PURE: no database, no scheduler. DONE in two steps (build 39). The live minute is NOT built [OWNER]: minute rules run only when a record carries a minute | A10b; the live minute was not settled (owner decision: none for now), see the A12 row | Edge-case tests pass (score down, status backwards, impossible minute, empty result), a property test and the real day feeds |
-| A12 | Live save pipeline: write-only-on-change, idempotent, wired to the scheduler. THIRD DEPLOYMENT. The live minute (docs/09 open item: a Flashscore rule from new observations, a minute from 365Scores, or none) must be settled before A12 uses a minute | A09a, A10b, A11 | A real or replayed match updates the database correctly. Resource use recorded |
+| A12 | Live save pipeline part 1: source-level live job, safe save step, live handler (no deployment) | A09a, A10b, A11 | Handler tests pass on the real LIVE-tab feed against a real PostgreSQL, a second run writes nothing, and the fixtures refresh cannot undo live data. The live minute is NOT stored: it stays an open item (docs/09) |
+| A12a | Live save pipeline part 2: scheduler wired into the service, health report, Render config, THIRD DEPLOYMENT, resource measurements | A12 | A replayed or real match updates the database on Render and resource use is recorded |
 | A13 | Flashscore match detail part 1: sample study, request configuration, raw incident reader | A06, A06b, P0 (match detail samples) | Offline tests pass on the real samples: the raw incident entries equal an independent count and hand-checked incidents match the sample |
 | A13b | Flashscore match detail part 2: raw incidents to event records (goal, assist, card, substitution; minute with added time; team side; players) | A13 | Offline tests pass on the real samples with hand-checked events and the goal counts match the score |
 | A13c | Flashscore match detail part 3: parser hardening, contract kit, adapter, registry, smoke test | A13b | Error and truncation tests and the contract kit pass and the smoke test returns events |
 | A13a | Flashscore lineups adapter: starting 11 and bench per team, with shirt number and position if present | A06, A06b, A13, P0 (lineup samples) | Offline tests pass on every saved lineup sample including the not-yet-published case |
-| A14 | Events pipeline: `match_events` (substitutions required), dedupe keys, voided goals and corrections | A12, A13c | Tests pass incl. a disallowed goal. Score and goal events stay consistent. Duplicates rejected |
+| A14 | Events pipeline: `match_events` (substitutions required), dedupe keys, voided goals and corrections | A12a, A13c | Tests pass incl. a disallowed goal. Score and goal events stay consistent. Duplicates rejected |
 | A14a | Lineups storage: migration for `match_lineups`, dedupe, handling lineup changes before kickoff | A13a, A14 | Real samples land in the database, repeat runs create no duplicates and a changed lineup updates correctly |
 | A14b | Lineup polling window in the scheduler, wired to the pipeline | A12, A14a | Tests pass for the window, no overlapping polls and a simulated restart |
 | A15 | Rubiscore ratings part 1: sample study, request configuration, raw ratings reader | A06, A06b, P0 (Rubiscore samples, live and full time) | Offline tests pass on the real samples: the raw rating entries equal an independent count and hand-checked players match the sample |

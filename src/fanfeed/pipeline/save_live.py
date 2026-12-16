@@ -52,8 +52,13 @@ class LiveStore(Protocol):
         """Source match id to internal match id (only mapped ids). One query. Reads only."""
         ...
 
-    async def read_live_states(self, match_ids: Sequence[str]) -> dict[str, StoredLiveState]:
-        """The stored live fields of the internal ids that exist. One query. Reads only."""
+    async def read_live_states(
+        self, match_ids: Sequence[str], *, include_live: bool = False
+    ) -> dict[str, StoredLiveState]:
+        """The stored live fields of the internal ids that exist. One query. Reads only.
+
+        With `include_live` the same query also returns every stored live or half-time match.
+        """
         ...
 
     async def apply_live_updates(self, updates: Sequence[LiveRowUpdate]) -> int:
@@ -91,17 +96,28 @@ def _check_aware(now: datetime) -> None:
 
 
 async def read_live_inputs(
-    store: LiveStore, source: Source, source_match_ids: Sequence[str]
+    store: LiveStore,
+    source: Source,
+    source_match_ids: Sequence[str],
+    *,
+    include_live: bool = False,
 ) -> LiveInputs:
     """Read the id map and the stored live fields of the mapped matches (2 queries at most).
 
     Reads only; call it inside the store's transaction when the read and the write must see the
     same data. Source ids without a mapping are simply absent from the map (A11 skips them).
+
+    `include_live` (A12 step 2, used by the live handler) makes the live read also return every
+    stored live or half-time match, so the rules can see a live match that the feed does not
+    list. It is the same ONE query, but it runs even when no source id is mapped.
     """
     unique_ids = sorted(set(source_match_ids))
     id_map = await store.read_id_map(source, unique_ids) if unique_ids else {}
     internal_ids = sorted(set(id_map.values()))
-    stored = await store.read_live_states(internal_ids) if internal_ids else {}
+    if internal_ids or include_live:
+        stored = await store.read_live_states(internal_ids, include_live=include_live)
+    else:
+        stored = {}
     return LiveInputs(id_map=id_map, stored=stored)
 
 

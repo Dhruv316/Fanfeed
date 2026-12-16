@@ -35,8 +35,10 @@ class DatabaseLiveStore:
         states = await get_match_states_by_mapping(self._conn, source, source_match_ids)
         return {source_id: state.id for source_id, state in states.items()}
 
-    async def read_live_states(self, match_ids: Sequence[str]) -> dict[str, StoredLiveState]:
-        return await get_live_states(self._conn, match_ids)
+    async def read_live_states(
+        self, match_ids: Sequence[str], *, include_live: bool = False
+    ) -> dict[str, StoredLiveState]:
+        return await get_live_states(self._conn, match_ids, include_live=include_live)
 
     async def apply_live_updates(self, updates: Sequence[LiveRowUpdate]) -> int:
         return await update_live_fields(self._conn, updates)

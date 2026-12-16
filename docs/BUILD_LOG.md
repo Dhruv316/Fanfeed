@@ -7892,6 +7892,109 @@ The 39 errors are the KNOWN missing `tests/fixtures/tool_tests/HANDMADE_small.ha
 - The race between the live step and the fixtures refresh is reported as a retryable error of the refresh (the whole league rolls back and is saved at the next refresh in 8 hours, or when the command is run again). It is safe; a rare retry inside the handler is a step 2 or A12a question.
 - The refresh makes one SQL statement per league; the guard adds only a CASE per column, no query.
 
+## A12 step 2: live handler, logging, end-to-end tests (build 40)
+
+**Environment (first line of the work).** Code could be run (Linux, Python 3.13, uv, ruff and mypy from the lockfile). A local PostgreSQL 16.15 WAS available (a throw-away cluster outside the project, port 54329, stopped after the work); Docker was not. Internet reached PyPI only; no request to Flashscore or any source was made.
+
+**What changed.**
+- NEW `src/fanfeed/scheduler/live_job.py`: the handler `LivePoll`, the factory `build_live_poll_handler(database, adapter, settings)`, `register_live_poll_handler(registry, handler)`, `DatabaseLiveStoreSource`, `error_kind`, the constants `MAX_REQUESTS_PER_RUN` 2, `QUERIES_PER_RUN` 3 and `QUERIES_PER_RUN_WITH_EXTRA_DAY` 5.
+- CHANGED (step 1 code, additive, default unchanged): `db/live_matches.py` `get_live_states(..., include_live=False)`, `db/live_store.py` and `pipeline/save_live.py` (`LiveStore.read_live_states` and `read_live_inputs` take `include_live`), `tests/fakes/live_store.py` (the fake follows). Why: step 1 read only the stored states of matches that are IN the feed, so a stored live match missing from the feed was invisible: A11 absence tracking and the midnight rule could never work. With `include_live` the SAME single query also returns every stored `live` and `half_time` match (`WHERE id = ANY(%s) OR status IN ('live','half_time')`).
+- NEW tests: `tests/unit/test_live_handler.py` (31), `test_live_handler_logging.py` (8), `test_live_handler_runner.py` (2), `test_live_handler_speed.py` (3, one skips without the real sample), `test_live_read_include_live.py` (4), `tests/integration/test_live_handler_integration.py` (7, skipped without TEST_DATABASE_URL).
+- Docs: `docs/04_ARCHITECTURE.md` (one bullet in "Polling design": one source-level live job; the refresh no longer changes status or scores of a started match; nothing else), `docs/07_ROADMAP_AND_BUILD_PLAN.md` (A12 row rewritten to "Live save pipeline part 1: source-level live job, safe save step, live handler (no deployment)" with the done-when you gave; NEW row A12a "Live save pipeline part 2: scheduler wired into the service, health report, Render config, THIRD DEPLOYMENT, resource measurements", needs A12; A12a added to both Part A lists of inserted steps; A14 now needs A12a, not A12; A14b still says A12: left as it was), `docs/08_DECISIONS_LOG.md` (D61 to D65, no earlier decision changed), this file. No CLAUDE.md, no other foundation file, no new dependency, no migration, no sample, no `pyproject.toml` or ruff setting. `python -m fanfeed`, render.yaml and Dockerfile are unchanged. The handler is NOT registered in `scheduler/run_command.py` or the service (that is A12a).
+
+**The handler's run steps.**
+1. Fetch the day feed of offset 0 through the adapter (the resilience layer under it retries; the handler never does).
+2. A typed `SourceError` (blocked, cool-down, timeout, changed format, empty result, any other) gives a FAILED result with one fixed line such as `live poll failed: blocked (SourceBlockedError)` (never the error text, which may hold a URL). Nothing is read or written; the `HoldState` stays.
+3. One pass in ONE database transaction (`Database.connection()`): read the id map (existing batch lookup, 1 query), read the stored live fields with `include_live` (1 query), decide with `decide_live_update` (confirming records: an empty list; the fallback is A19), save the `apply` decisions (1 statement, only real changes).
+4. MIDNIGHT RULE: if a stored live or half-time match is not in the day-0 feed, the first pass ends WITHOUT writing, ONE request for day offset -1 is made, its records are merged (a match in both keeps its day-0 record) and a second pass decides and saves the merged list. At most once per run. If the extra request fails with a typed source error, the run goes on with the day-0 records and the summary says `extra_failed: 1` (decision below).
+5. After a successful save the new `HoldState` is kept (private; a restart loses it safely). A database error gives a FAILED result and keeps the old `HoldState`.
+6. The job result summary: `requests, records, mapped, unmapped, applied, updated (rows really written), no_change, held, skipped, missing_live, confirmed, cleared, expired, extra_failed` and `flag_<code>` counts. Ints only; tested to hold no id, name, URL or body.
+
+**Which day a match belongs to (what A10 says).** Nothing settles it. A10 saw ONE set of matches (2026-12-12 18:00 to 2026-12-13 19:45 UTC) in both the offset 0 and the offset -1 feeds; the "finished" feed captured at 20:57 UTC (after midnight in India) was thought to mean "yesterday" = the 13th (UNVERIFIED); the names "today" and "yesterday" are the only evidence for the offsets and the site's day may not follow UTC midnight (the URL says `en-india`). So the handler never computes a day: a stored live match that the day-0 feed does not list is the only trigger.
+
+**Requests and queries per run.** Requests: 1, or 2 when a stored live match is missing from the day-0 feed; never more than 2 (tested over 12 runs). Queries: 3 at most on a normal run (mapping, live read, update); 2 when nothing applies; 5 at most on a run with the extra request (first pass 2 reads, second pass 2 reads and the update); 1 for an empty feed with no live match (the live read) and 0 on a failed fetch. Measured on PostgreSQL: first run 3, second identical run 2, missing-match run 5.
+
+**Logging.** The runner's one line per job run is unchanged (it carries the summary). The handler adds ONE line, `live_poll_activity` (fields: `applied, held, confirmed, flagged, match_ids` (at most 20, then `match_ids_more`), `flags`), only when a run applied a change, held a change, confirmed one, or raised a flag worth reading. NEVER a reason for a line: `minute_unavailable` (every live record, by the minute decision) and `unmapped_match` (counted in the summary). `kickoff_suspect`, `missing_from_feed` and `empty_feed` stay on for as long as the condition lasts, so they are logged when they first appear (a private set remembers them; a restart logs them once more) and not at every poll. A run that changed nothing logs nothing (tested: five polls with live records and an unmapped record give zero log entries). Capture tests assert that no secret, URL, body, source id or database word appears.
+
+**Tests (all earlier tests kept; none weakened or deleted).** HANDLER (made-up sequences, real record shapes): goal applied; repeated identical poll writes nothing (snapshot, `updated_at`, extras identical); score decrease held then written after the second agreeing poll; glitch that reverts never written; fetch error (seven typed errors) writes nothing, makes no query, fails with a safe line and makes no retry; database error fails safely; failed run keeps the hold state; unmapped counted and nothing created; one request when nothing is missing; one extra request for day -1 when a live match is missing; the first pass writes nothing before either request; day 0 wins in a merge; never more than two requests over 12 runs and absence reported, never acted on; extra request failure degrades; empty feed; query counts 1, 10, 60 matches (3 each), 5 with the extra day; a new handler in the middle of a hold applies nothing early; no minute ever written; summary holds only counts and flag codes; the factory and a double registration. LOGGING (8), RUNNER (2: a second tick during a run is skipped by the overlap guard with `skipped_overlap` counted and the snapshot counting the run; the source-level key `live_poll|-|flashscore` reaches the handler 11 to 13 times in 180 made-up seconds with six live matches). Mutation checks (code restored after each, suite green again): no midnight defer, hold state never kept, hold state ignored, quiet flags logged and sticky flags always logged each make a test fail.
+INTEGRATION (PostgreSQL 16, all migrations): the real league pages loaded with the A08b logic (230 matches); the real LIVE-tab feed through `ReplayFetcher` and the real `FlashscoreLiveStateAdapter` and the factory-built handler: **9 records, 9 matched stored matches, 0 unmapped**; first run applied 6 (4 live, 2 finished, status and score, no minute), 3 not-started matches no_change; statements 3; one request. **The second identical run wrote 0 rows** (updated 0, no_change 9, statements 2) and the whole `matches` table (all 230 rows, `xmin` and `updated_at`) is identical. A made-up goal (a real live record, home score plus 1) was written (3 statements), then the made-up VAR correction (back to the real score) was HELD on the first poll (row identical, same `xmin`, flag `score_decrease`) and written only after the second agreeing poll (`confirmed` 1). The stale fixtures refresh after the live run left all 230 rows identical (`xmin` included): the refresh guard on real rows. The midnight rule: a real live match left out of day 0 and listed in the REAL finished-tab feed as day -1 gave 2 requests, 5 statements, one row written live to finished with the final score and `updated_at` of the run. A blocked source: failed, 0 statements, table identical. With no fixtures loaded every record is unmapped and no match, mapping or team is created.
+SPEED: see the next paragraph. The module hashes the sample and migration folders before and after; sha256 of all 282 files under `tests/fixtures/` before and after the build: identical (`diff` empty). No test touches the network.
+
+**Speed (CPU time, `time.process_time`, this Linux machine, network excluded; numbers printed by `uv run pytest tests/unit/test_live_handler_speed.py -s`).** The handler over a fake adapter and a lean dictionary store (no SQL, no driver):
+| matches in the feed | first run (every row written) | later run (no change, mean of 20) |
+|---|---|---|
+| 20 | 0.80 ms | 0.22 ms |
+| 400 | 5.81 ms | 3.16 ms |
+The parse of the real 600,120 byte LIVE-tab feed by `parse_live_states` (the adapter, outside the handler): 18.17 ms per parse (mean of 20). Not measured: the request itself (TLS, decompression), the database driver and server, the pool.
+Arithmetic for about 0.15 CPU (150 CPU milliseconds per wall second), one poll per 15 s: budget per interval = 0.15 x 15,000 ms = 2,250 ms. One poll = 3.16 (400 matches, handler) + 18.17 (parse) = 21.3 ms = 0.95 % of the budget (0.14 % of a whole core). A run with the extra request: 3.16 + 2 x 18.17 = 39.5 ms = 1.8 %. Even with ten times that for the unmeasured parts it stays about 10 to 18 %. The assumption that the host is no more than a few times slower than this machine is UNVERIFIED; the real measurement is A12a. The assertions are generous (2 s per run) and cannot make the test flaky; the numbers are in the log, not in the assertions.
+
+**Real output of the checks** (Linux, Python 3.13; `uv run ruff format .` was run after every code change):
+```
+== uv sync --locked
+Resolved 39 packages in 1ms
+Checked 37 packages in 0.27ms
+== uv run ruff check .
+All checks passed!
+== uv run ruff format --check .
+419 files already formatted
+== uv run mypy .
+Success: no issues found in 401 source files
+== uv run pytest      (no TEST_DATABASE_URL)
+6192 passed, 111 skipped, 39 errors in 92.32s
+== uv run python -m fanfeed.tools.samples check
+No rule violations. Missing items are only a report, not an error.
+== TEST_DATABASE_URL set, local PostgreSQL 16.15: uv run pytest tests/integration
+98 passed, 6 skipped in 10.66s
+```
+The 39 errors are the KNOWN missing `tests/fixtures/tool_tests/HANDMADE_small.har` (same four test files as before); they stop the `&&` chain at `pytest`, so `samples check` was run alone. pytest before this step: 6144 passed, 104 skipped; now 6192 passed (48 new unit tests), 111 skipped (104 + the 7 new integration tests). The 6 skipped in the database run are the opt-in smoke tests that need the live sites. The service was started with `python -m fanfeed` (against the local test database) and `/health` answered 200; the log held no password.
+
+**What was NOT verified.** Anything against the live sites or Supabase (no request was made); the real Windows (cmd) run; the 39 HAR tests here; Docker; the CPU and memory of a poll on the 512 MB, 0.15 CPU host (the numbers above are from this machine, without the request, the driver and the server); a real transition over time (the real feeds are two snapshots, every goal, correction and missing match is made up from a real record); what the real site does at the day change (which day a match belongs to); the handler under the real runner against a real database (the unit runner test uses fakes; the integration tests call the handler directly); concurrent live polls and refreshes under load; the log lines on Render.
+
+**Decisions and assumptions.**
+1. `include_live` widens the live read (same single query) so absence and the midnight rule can see a stored live match that is not in the feed. A change to step 1 code, default behavior unchanged.
+2. A failed extra request does not fail the run: the valid day-0 records are still decided and saved; `extra_failed` says so. Not retried.
+3. Read, decide and save of a pass share ONE database transaction (`Database.connection()` is one transaction), so they see the same data. No connection is held during a request.
+4. The `HoldState` is replaced only after a successful save.
+5. Which flags are "worth a line" is my reading of "raised a flag" (the owner wants no per-poll noise): the two permanent ones are never logged, the three lasting ones once.
+6. Flag counts in the summary come from the decisions, the poll-wide flags and the missing-live entries.
+7. The failure line holds only a fixed word and the error class name; the runner logs it as it is.
+8. The docs: A14 now needs A12a (as asked); A14b still lists A12 (not named in the prompt).
+
+**Every A08b, A09 and A11 change of A12 (steps 1 and 2).** Step 2 changed NONE of them and no earlier test. Step 1 (see its section): A09 `due_jobs.py` (the source-level live key) with the changed tests listed there; A08b `save_fixtures.py` and `repositories.py` (the refresh guard), no earlier test changed; A11 none.
+
+**Open problems.**
+- A stored live match that appears in no feed (day 0 or day -1) makes EVERY run use 2 requests until its watch window closes at the planner's hard cap, or the match changes. That doubles the request rate to the source for a stuck match. The prompt says "only while such a match exists", so no throttle was built; a throttle (for example one extra request per minute per missing match) is a one-line decision for A12a or later.
+- The day-change rule is unknown (above).
+- The postponed-then-rescheduled match (step 1) and the live minute are still open.
+- The handler is not wired into `scheduler run` or the service.
+
+## A12 summary
+
+**What A12 built (steps 1 and 2, build 40).** The live save pipeline without a deployment. Step 1: the source-level `live_poll` job in the planner, the safe save step (batch read and one batch update in one transaction, only real changes), the fixtures refresh guard. Step 2: the live handler `LivePoll` (registered under `live_poll`), its logging, the end-to-end tests on the real LIVE-tab feed and a real PostgreSQL, the speed numbers.
+
+**The job key change (A09).** `live_poll` has ONE key per source: (kind, no match id, source) = `live_poll|-|flashscore`, planned while at least one watch window is open. `ratings_poll` stays one key per match. 15 s interval with up to 5 s jitter (owner approved 15 to 20 s).
+
+**The save step and its query count.** `read_live_inputs` (mapping lookup 1 query, live read 1 query) and `save_live_decisions` (1 statement, only `apply` decisions, `IS DISTINCT FROM`, `updated_at` and `source` only with a real change, never kickoff, teams or league). 3 queries at most per poll, 2 when nothing applies; 5 at most on a run with the extra day request. `include_live` (step 2) keeps it one query.
+
+**The refresh guard (A08b).** For a match that is not `not_started` the fixtures refresh carries the stored status and scores and may only change the kickoff; the SQL repeats the guard against a race (a changed row count raises a retryable error).
+
+**The handler and the logging rules.** One request per run (two with the midnight rule), a typed source error is a failed result with nothing written, a held change is never written, the `HoldState` is private and kept only after a save, a restart only delays confirmations. The runner's one line per run stays; the handler adds one `live_poll_activity` line only for an applied, held or confirmed change or a flag worth reading; `minute_unavailable` and `unmapped_match` never; lasting flags once.
+
+**Every A08b, A09 and A11 change with every changed test.** A09: `due_jobs.py`; changed tests `test_due_jobs.py` (constant `LIVE_A`, `test_phases_differ_between_keys`, `test_output_is_sorted_by_due_time_then_key`, `test_max_concurrent_jobs_is_passed_through_not_applied`, `test_thousands_of_keys_run_fast`, and the tests that use `LIVE_A`), `test_due_jobs_enabled_kinds.py`, `test_runner_jobs.py` (helper `live_key`, four tests re-aimed, one new), `tests/integration/test_scheduler_run_integration.py` (last assertion). A08b: `save_fixtures.py` and `repositories.py`, no test changed. A11: none. Details and the reason for each are in "A12 step 1".
+
+**The minute decision and its open item.** The pipeline stores status and score only; the minute and added-time columns stay empty; nothing invents a minute (tested). OPEN: a Flashscore rule from new observations, the 365Scores game clock, or none (D65).
+
+**Everything still UNVERIFIED.** All defaults of A11; every transition over time; the day-change rule; anything on the live sites, Supabase or Render; the CPU, memory and request cost on the real host; Windows; the 39 HAR tests here; the log volume on Render; the behavior with a real minute.
+
+**Open questions for A12a.**
+1. Where to start the scheduler in the service (the lifespan of `python -m fanfeed`) and how to build the handler: the live state adapter from the registry on the one Flashscore `ResilientFetcher`, the shared pool, `build_live_poll_handler` and `register_live_poll_handler`.
+2. What the health report must show (last run outcome and summary per kind from `snapshot()`, stale live data alert, cool-down state).
+3. Narrow the live window (the job runs up to 15 minutes after the last finish) or keep it?
+4. A throttle for the extra day request of a stuck live match (open problem above).
+5. A postponed match that is rescheduled (step 1).
+6. The live minute.
+7. Does the fixtures refresh run in the same process (a race with the live step gives a retryable error of the refresh).
+
 ## Owner steps for next build
 One step, in cmd: extract `build_40.zip` over the project folder, run the full check, then push.
 
@@ -7901,9 +8004,9 @@ uv sync --locked && uv run ruff check . && uv run ruff format --check . && uv ru
 ```
 Then push to GitHub:
 ```
-git add -A && git commit -m "A12 step 1, source-level live job, live save step, refresh guard" && git push
+git add -A && git commit -m "A12 step 2, live handler, logging, end-to-end tests" && git push
 ```
-OPTIONAL but recommended (Docker Desktop running), so that the database tests really run. Use this password, not `test` (see the open problem above); each `set` is on its own line:
+OPTIONAL but recommended (Docker Desktop running), so that the database tests really run. This uses the password `localpw1`, not `test` (with `test` the redaction turns the word "latest" into `la***` and two earlier tests fail; see A12 step 1). Each `set` is on its own line; the PostgreSQL major version is 16 (A04):
 ```
 docker run -d --name fanfeed-pg -e POSTGRES_PASSWORD=localpw1 -e POSTGRES_DB=fanfeed_test -p 54329:5432 postgres:16
 set TEST_DATABASE_URL=postgresql://postgres:localpw1@localhost:54329/fanfeed_test
@@ -7911,4 +8014,4 @@ uv run pytest tests\integration
 set TEST_DATABASE_URL=
 docker stop fanfeed-pg & docker rm fanfeed-pg
 ```
-Paste the pytest summary line back (expected here: `91 passed, 6 skipped`).
+Paste the pytest summary line back (expected here: `98 passed, 6 skipped`).

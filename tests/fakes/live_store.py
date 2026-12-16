@@ -66,12 +66,18 @@ class InMemoryLiveStore(InMemoryFixtureStore):
         self.queries += 1
         return {sid: self.mappings[sid] for sid in source_match_ids if sid in self.mappings}
 
-    async def read_live_states(self, match_ids: Sequence[str]) -> dict[str, StoredLiveState]:
+    async def read_live_states(
+        self, match_ids: Sequence[str], *, include_live: bool = False
+    ) -> dict[str, StoredLiveState]:
         self.live_calls.append("read_live_states")
-        if not match_ids:
+        if not match_ids and not include_live:
             return {}
         self.queries += 1
-        return {mid: self.live_view(mid) for mid in match_ids if mid in self.matches}
+        wanted = {mid for mid in match_ids if mid in self.matches}
+        if include_live:
+            live = (MatchStatus.LIVE, MatchStatus.HALF_TIME)
+            wanted |= {mid for mid, match in self.matches.items() if match.status in live}
+        return {mid: self.live_view(mid) for mid in sorted(wanted)}
 
     async def apply_live_updates(self, updates: Sequence[LiveRowUpdate]) -> int:
         self.live_calls.append("apply_live_updates")
