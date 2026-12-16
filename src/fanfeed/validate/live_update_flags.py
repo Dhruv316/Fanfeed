@@ -23,8 +23,29 @@ THE CODES.
 - `minute_unavailable` (WARNING): a live record carries no minute (Flashscore never does).
 - `kickoff_suspect` (WARNING): a live or half-time status for a kickoff too long ago or too far in
   the future.
-- `hold_pending` (WARNING): the match already has a pending hold. In step 1 the pending value is
-  returned unchanged; the real handling is step 2.
+- `hold_pending` (WARNING): the hold of this match goes on (a poll agrees but more agreeing polls
+  are needed, or the held status is unknown and can never be written). Still `hold`.
+
+STEP 2 CODES (all WARNING, information only, never a hold).
+- `hold_cleared`: the poll went back to the stored values (or reports a change that is fine on its
+  own): the held change is dropped, nothing is written for it.
+- `hold_restarted`: the poll carries another suspicious value than the pending one: the hold starts
+  again with the latest value (agreeing polls back to one).
+- `hold_expired`: a hold was not confirmed within the expiry and was dropped; the record of the same
+  poll is then judged as a fresh record against the stored state.
+- `confirmed_by_other_source`: a record of the other source carries the same new values: the held
+  change is accepted at once (`apply`).
+- `missing_from_feed`: a stored live match was absent from the feed for the configured number of
+  polls in a row. Listed in `missing_live`; no decision about its state (absence is no evidence).
+- `empty_feed`: the feed holds no record while live matches are stored. Changes nothing.
+
+A held `status_unknown` or `minute_impossible` is never confirmed and never written (the hold
+stays, `hold_pending`, until it expires). Every other held change is written once confirmed, a
+score decrease and a backwards status move included.
+
+On an `apply` that CONFIRMS a hold, the decision carries the suspicious codes that were confirmed
+(so the caller can log what was accepted), next to the codes above. The ACTION is what counts: only
+`hold` and `skip` mean "not written".
 """
 
 from collections.abc import Mapping
@@ -50,6 +71,12 @@ class LiveFlagCode(StrEnum):
     MINUTE_UNAVAILABLE = "minute_unavailable"
     KICKOFF_SUSPECT = "kickoff_suspect"
     HOLD_PENDING = "hold_pending"
+    HOLD_CLEARED = "hold_cleared"
+    HOLD_RESTARTED = "hold_restarted"
+    HOLD_EXPIRED = "hold_expired"
+    CONFIRMED_BY_OTHER_SOURCE = "confirmed_by_other_source"
+    MISSING_FROM_FEED = "missing_from_feed"
+    EMPTY_FEED = "empty_feed"
 
 
 @dataclass(frozen=True, slots=True)
@@ -84,6 +111,20 @@ LIVE_FLAG_RULES: Final[Mapping[LiveFlagCode, LiveFlagRule]] = MappingProxyType(
         LiveFlagCode.MINUTE_UNAVAILABLE: _info("the live record carries no minute"),
         LiveFlagCode.KICKOFF_SUSPECT: _info("a live status does not fit the kickoff time"),
         LiveFlagCode.HOLD_PENDING: _info("a change of this match is already held"),
+        LiveFlagCode.HOLD_CLEARED: _info(
+            "the held change is dropped, the source is back to normal"
+        ),
+        LiveFlagCode.HOLD_RESTARTED: _info(
+            "the source reported another value, the hold starts again"
+        ),
+        LiveFlagCode.HOLD_EXPIRED: _info("a held change was not confirmed in time and is dropped"),
+        LiveFlagCode.CONFIRMED_BY_OTHER_SOURCE: _info(
+            "the other source reported the same change, the held change is accepted"
+        ),
+        LiveFlagCode.MISSING_FROM_FEED: _info(
+            "a live match is missing from the feed for several polls"
+        ),
+        LiveFlagCode.EMPTY_FEED: _info("the feed holds no match while live matches are stored"),
     }
 )
 

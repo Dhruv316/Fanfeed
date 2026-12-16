@@ -7,10 +7,10 @@ compared and kept by the caller without any risk of changing it by accident.
   from the A02 `Match` model (`StoredLiveState.from_match`) or from its fields.
 - `FieldChange`: one field and the new value for it. A decision lists only fields that differ.
 - `LiveDecision`: the verdict for ONE record (see `LiveAction`).
-- `PendingHold`, `HoldState`: what is held, per internal match id, and how long a live match has
-  been absent from the feed. The CALLER keeps it in memory and passes it in and back. If the
-  service restarts it is lost, and that is SAFE: the next polls simply hold and confirm again, and
-  a held change is never written (so nothing can be written wrongly because of the loss).
+- `PendingHold`, `HoldState`: what is held, per internal match id, and how many polls in a row a
+  live match has been absent from the feed. The CALLER keeps it in memory and passes it in and
+  back. If the service restarts it is lost, and that is SAFE: the next polls simply hold and
+  confirm again, and a held change is never written (so nothing can be written wrongly).
 - `LiveUpdateResult`: the decisions in the order of the records, the new hold state, the counts.
 
 The source of the last update is NOT a compared field: a record that differs only in its source is
@@ -90,7 +90,7 @@ class LiveAction(StrEnum):
     - `apply`: write `changes` (only the fields that differ) and the record's source.
     - `no_change`: nothing differs, write nothing.
     - `hold`: suspicious. NOTHING is written; `pending` is the change that waits for confirmation.
-    - `reject`: the record is refused for good (defined for step 2; step 1 never returns it).
+    - `reject`: reserved. No rule returns it (a suspicious change is held, never refused).
     - `skip`: the record cannot be used (unmapped match). Nothing is written.
     """
 
@@ -132,7 +132,7 @@ class PendingHold:
 
 @dataclass(frozen=True, slots=True)
 class AbsenceCount:
-    """Consecutive polls in which a live match was missing from the feed (step 2 uses it)."""
+    """Consecutive polls in which a stored live match was missing from the feed."""
 
     match_id: str
     polls: int
@@ -159,8 +159,28 @@ class HoldState:
 
 
 @dataclass(frozen=True, slots=True)
+class MissingLiveMatch:
+    """A stored live match that was absent from the feed for the configured polls in a row.
+
+    Information only: absence is never evidence, so no decision about its state exists.
+    """
+
+    match_id: str
+    polls: int
+    flags: tuple[LiveFlag, ...] = (LiveFlag(LiveFlagCode.MISSING_FROM_FEED),)
+
+
+@dataclass(frozen=True, slots=True)
 class LiveUpdateCounts:
-    """How many decisions of each kind. `unmapped` is also counted in `skipped`."""
+    """How many of each kind. `unmapped` is also counted in `skipped`.
+
+    - `confirmed`: applies that confirmed a hold (same source or other source).
+    - `cleared`: decisions that carry `hold_cleared`.
+    - `expired`: holds dropped because they were not confirmed in time (also for matches that were
+      not in this poll).
+    - `missing_live`: stored live matches listed in `LiveUpdateResult.missing_live`.
+    `rejected` is always 0: no rule refuses a record for good (the action is reserved).
+    """
 
     applied: int = 0
     no_change: int = 0
@@ -168,12 +188,25 @@ class LiveUpdateCounts:
     rejected: int = 0
     skipped: int = 0
     unmapped: int = 0
+    confirmed: int = 0
+    cleared: int = 0
+    expired: int = 0
+    missing_live: int = 0
 
 
 @dataclass(frozen=True, slots=True)
 class LiveUpdateResult:
-    """Decisions in the order of the records, the new hold state and the counts."""
+    """What one call decided.
+
+    `decisions`: one per record, in the order of the records, FOLLOWED by one `apply` per match
+    whose hold was confirmed only by a record of the other source (`confirming`) while the feed
+    had no record for it (its `source_match_id` is the id of the confirming record). `hold_state`:
+    the new state to keep in memory. `missing_live`: live matches absent long enough, sorted by id.
+    `flags`: flags of the whole poll (`empty_feed`).
+    """
 
     decisions: tuple[LiveDecision, ...]
     hold_state: HoldState
     counts: LiveUpdateCounts
+    missing_live: tuple[MissingLiveMatch, ...] = ()
+    flags: tuple[LiveFlag, ...] = ()

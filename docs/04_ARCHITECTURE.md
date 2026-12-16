@@ -97,6 +97,9 @@ The same match and the same player have different ids and spellings on each site
 - Statuses (proposed; final set comes from real samples): not_started, live, half_time, finished, postponed, cancelled, abandoned.
 - A status must not move backwards. A score must not go down. Impossible minutes are flagged.
 - A flagged change is held and accepted only after a second poll (or the other source) confirms it, so real corrections still go through.
+- Confirm = the next poll of the same source carries the same new values, or one record of the other source does. A score decrease is held, then confirmed (that is how a VAR correction goes through); a status the table does not know, or an impossible minute, is never written.
+- The pending value lives in memory only (the caller passes it in and gets it back). If the service restarts it is lost, and that is safe: the next polls hold and confirm again, so a restart only delays and nothing is written wrongly.
+- Absence from a feed is never evidence: a live match missing from a poll gets no decision about its state, only a count and, after a few polls in a row, a report. An empty feed changes nothing.
 - A disallowed goal marks its event as `voided`. Events are never deleted.
 - A repeated scrape of the same data changes nothing (idempotent upserts with deterministic keys).
 

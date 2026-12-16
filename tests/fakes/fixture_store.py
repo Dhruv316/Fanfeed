@@ -16,7 +16,7 @@ from dataclasses import replace
 from datetime import datetime
 
 from fanfeed.db.repositories import MatchContentUpdate, NaturalKey, StoredMatchState
-from fanfeed.domain.enums import Source
+from fanfeed.domain.enums import MatchStatus, Source
 from fanfeed.domain.errors import DatabaseQueryError
 from fanfeed.domain.models import Match
 from fanfeed.normalize.lookup import MappedMatch, MatchNaturalKey
@@ -130,13 +130,18 @@ class InMemoryFixtureStore:
         changed = 0
         for update in updates:
             old = self.matches[update.match_id]
-            new = replace(
-                old,
-                kickoff=update.kickoff,
-                status=update.status,
-                home_score=update.home_score,
-                away_score=update.away_score,
-            )
+            # The live data guard of the real SQL (A12 step 1): status and scores come from the
+            # update only while the stored status is not_started.
+            if old.status is MatchStatus.NOT_STARTED:
+                new = replace(
+                    old,
+                    kickoff=update.kickoff,
+                    status=update.status,
+                    home_score=update.home_score,
+                    away_score=update.away_score,
+                )
+            else:
+                new = replace(old, kickoff=update.kickoff)
             if new == old:
                 continue
             assert all(

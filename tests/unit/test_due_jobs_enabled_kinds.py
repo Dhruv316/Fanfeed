@@ -52,7 +52,7 @@ def test_only_the_live_kind_enabled_gives_live_keys_only() -> None:
     only_live = {JobKind.LIVE_POLL}
     plan = plan_due_jobs(START, windows(), SETTINGS, ScheduleState(), random.Random(1), only_live)
     assert {job.key.kind for job in plan.state.jobs} == {"live_poll"}
-    assert len(plan.state.jobs) == 2
+    assert len(plan.state.jobs) == 1  # A12: one source-level live key, whatever the matches
 
 
 def test_no_enabled_kind_means_no_job_at_all() -> None:

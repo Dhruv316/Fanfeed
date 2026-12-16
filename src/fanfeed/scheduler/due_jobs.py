@@ -6,10 +6,15 @@ setting is NOT applied here (A09a does that); it is only passed through in the r
 
 THE RULES
 - Job kinds: `fixtures_refresh` (Flashscore, one per schedule, no match), `live_poll`
-  (Flashscore, one per open window) and `ratings_poll` (Rubiscore, one per open window).
-- A job key is kind + match id + source. The fixtures refresh has no match: its match id is None.
-- live_poll and ratings_poll exist only for open windows. A key whose window is closed (or no
-  longer given) is DROPPED from the state. The fixtures refresh key is always kept.
+  (Flashscore, ONE per source, no match) and `ratings_poll` (Rubiscore, one per open window).
+- A job key is kind + match id + source. The fixtures refresh and the live poll have no match:
+  their match id is None (A12 step 1: the Flashscore day feed holds every match, so one request
+  serves all of them and one job per match would repeat the same request).
+- The live_poll key exists while AT LEAST ONE window is open (any open window: a not-started
+  match inside its lead time, a live match, a finished match inside its grace time). With no open
+  window it is DROPPED from the state. ratings_poll exists only for open windows, one per match.
+  A key whose window is closed (or no longer given) is DROPPED from the state. The fixtures
+  refresh key is always kept.
 - A key with no history gets a random phase: its first due time is `now + u * interval` with `u`
   drawn from [0, 1), where `interval` is the longest step of that kind (live: base + jitter,
   ratings: interval + jitter). So matches that open together do not all fire in the same second.
@@ -159,12 +164,18 @@ def _desired_keys(
     keys: set[JobKey] = set()
     if wanted(JobKind.FIXTURES_REFRESH):
         keys.add(JobKey.of(JobKind.FIXTURES_REFRESH, None, JOB_SOURCE[JobKind.FIXTURES_REFRESH]))
+    any_open = False
     for window in windows:
         if not window.is_open:
             continue
-        for kind in (JobKind.LIVE_POLL, JobKind.RATINGS_POLL):
-            if wanted(kind):
-                keys.add(JobKey.of(kind, window.match_id, JOB_SOURCE[kind]))
+        any_open = True
+        if wanted(JobKind.RATINGS_POLL):
+            keys.add(
+                JobKey.of(JobKind.RATINGS_POLL, window.match_id, JOB_SOURCE[JobKind.RATINGS_POLL])
+            )
+    if any_open and wanted(JobKind.LIVE_POLL):
+        # One job for the whole source: no match id (the day feed covers every match).
+        keys.add(JobKey.of(JobKind.LIVE_POLL, None, JOB_SOURCE[JobKind.LIVE_POLL]))
     return keys
 
 

@@ -57,7 +57,7 @@ def key(kind: JobKind, match_id: str | None, source: Source) -> JobKey:
     return JobKey.of(kind, match_id, source)
 
 
-LIVE_A = key(JobKind.LIVE_POLL, "a", Source.FLASHSCORE)
+LIVE_A = key(JobKind.LIVE_POLL, None, Source.FLASHSCORE)  # A12: one live job per source
 RATINGS_A = key(JobKind.RATINGS_POLL, "a", Source.RUBISCORE)
 FIXTURES = key(JobKind.FIXTURES_REFRESH, None, Source.FLASHSCORE)
 
@@ -103,11 +103,17 @@ def test_new_poll_keys_get_a_phase_inside_their_interval() -> None:
 def test_phases_differ_between_keys() -> None:
     windows = [window(f"m{i}") for i in range(50)]
     plan = run(T0, windows, ScheduleState(), random.Random(7))
-    live_times = {s.next_due_at for s in plan.state.jobs if s.key.kind == JobKind.LIVE_POLL.value}
-    assert len(live_times) > 40
+    # A12: the live poll is ONE source-level key, so the per-match phases are the ratings ones.
+    ratings_times = {
+        s.next_due_at for s in plan.state.jobs if s.key.kind == JobKind.RATINGS_POLL.value
+    }
+    assert len(ratings_times) > 40
     for s in plan.state.jobs:
-        if s.key.kind == JobKind.LIVE_POLL.value:
-            assert T0 <= s.next_due_at < T0 + timedelta(seconds=20)
+        if s.key.kind == JobKind.RATINGS_POLL.value:
+            assert T0 <= s.next_due_at < T0 + timedelta(seconds=330)
+    live_states = [s for s in plan.state.jobs if s.key.kind == JobKind.LIVE_POLL.value]
+    assert [s.key for s in live_states] == [LIVE_A]
+    assert T0 <= live_states[0].next_due_at < T0 + timedelta(seconds=20)
 
 
 def test_zero_phase_poll_is_due_at_once() -> None:
@@ -227,12 +233,12 @@ def test_output_is_sorted_by_due_time_then_key() -> None:
         jobs=(
             JobState(key=LIVE_A, last_due_at=None, next_due_at=T0 + timedelta(seconds=3)),
             JobState(
-                key=key(JobKind.LIVE_POLL, "b", Source.FLASHSCORE),
+                key=key(JobKind.RATINGS_POLL, "b", Source.RUBISCORE),
                 last_due_at=None,
                 next_due_at=T0 + timedelta(seconds=1),
             ),
             JobState(
-                key=key(JobKind.LIVE_POLL, "c", Source.FLASHSCORE),
+                key=key(JobKind.RATINGS_POLL, "c", Source.RUBISCORE),
                 last_due_at=None,
                 next_due_at=T0 + timedelta(seconds=3),
             ),
@@ -244,7 +250,8 @@ def test_output_is_sorted_by_due_time_then_key() -> None:
     plan = run(T0 + timedelta(seconds=5), windows, state, random.Random(1))
     order = [(d.due_at, d.key) for d in plan.due]
     assert order == sorted(order)
-    assert [d.key.match_id for d in plan.due] == ["b", "a", "c"]
+    # Same due time (+3 s): the live key sorts before the ratings key (kind text).
+    assert [d.key.match_id for d in plan.due] == ["b", "", "c"]
     assert [s.key for s in plan.state.jobs] == sorted(s.key for s in plan.state.jobs)
 
 
@@ -253,7 +260,7 @@ def test_max_concurrent_jobs_is_passed_through_not_applied() -> None:
     state = ScheduleState(
         jobs=tuple(
             JobState(
-                key=key(JobKind.LIVE_POLL, f"m{i}", Source.FLASHSCORE),
+                key=key(JobKind.RATINGS_POLL, f"m{i}", Source.RUBISCORE),
                 last_due_at=None,
                 next_due_at=T0,
             )
@@ -262,7 +269,7 @@ def test_max_concurrent_jobs_is_passed_through_not_applied() -> None:
     )
     plan = run(T0, windows, state, random.Random(1))
     assert plan.max_concurrent_jobs == SETTINGS.max_concurrent_jobs
-    assert len([d for d in plan.due if d.key.kind == JobKind.LIVE_POLL.value]) == 10
+    assert len([d for d in plan.due if d.key.kind == JobKind.RATINGS_POLL.value]) == 10
 
 
 def test_thousands_of_keys_run_fast() -> None:
@@ -270,7 +277,7 @@ def test_thousands_of_keys_run_fast() -> None:
     started = time.perf_counter()
     plan = run(T0, windows, ScheduleState(), random.Random(1))
     assert time.perf_counter() - started < 5.0
-    assert len(plan.state.jobs) == 10001
+    assert len(plan.state.jobs) == 5002  # 5000 ratings + ONE live + the fixtures refresh
 
 
 def test_only_now_changes_the_result_no_clock_read() -> None:

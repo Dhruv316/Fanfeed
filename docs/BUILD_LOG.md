@@ -7680,14 +7680,235 @@ pytest before this step: 5858 passed, 97 skipped, 39 errors; now 6006 passed (58
 
 **Questions that block step 2.** (1) What does "agree" mean for a second poll: identical pending changes, or only the same suspicious fields, and what if the next poll differs from the pending value (restart the hold)? (2) Confirm assumptions 1 to 4 above, above all half_time to abandoned, postponed and cancelled. (3) Which minute source will A12 use?
 
-## Owner steps for next build
-One step, in cmd: extract `build_39.zip` over the project folder, run the full check, then push.
+## A11 step 2: hold handling, absence, property test (build 39)
 
-The full check:
+**What changed.** Edited source: `src/fanfeed/validate/live_update.py` (`decide_live_update` completed: the temporary `hold_pending` behavior is replaced by the real hold handling; the signature is unchanged and the `confirming` parameter is used now), `live_update_flags.py` (six new codes), `live_update_types.py` (`MissingLiveMatch`, four more counts, `missing_live` and `flags` on `LiveUpdateResult`, all with defaults). New source: `src/fanfeed/validate/live_update_absence.py` (absence counts and `empty_feed`, pure). New tests (all offline, all MADE UP and labeled except the real-feed file): `tests/unit/live_update_sim.py` (a small simulator of the caller: stored states, `HoldState`, a log of every write), `test_live_update_holds.py` (48 tests), `test_live_update_absence.py` (21), `test_live_update_real_feeds.py` (6), `test_live_update_purity.py` (7: mutation, determinism, no network or clock, speed), `test_live_update_property.py` (3), `test_live_update_idempotence_fix.py` (2). 87 new tests, 235 in the `test_live_update_*` files. Edited docs: `docs/04_ARCHITECTURE.md` (three lines under "Match status and corrections"), `docs/08_DECISIONS_LOG.md` (D53 to D60 appended), `docs/07_ROADMAP_AND_BUILD_PLAN.md` (the A11 row corrected, the A12 row now needs A09a, A10b and A11 and keeps the live minute note), this file. No other foundation file, no CLAUDE.md, no `pyproject.toml`, no dependency, no sample, no scheduler, database or API file changed. The function is still PURE: no network, no database, no clock read (only `now`), no randomness.
+
+**Two step 1 tests were edited, and why.** (1) The one temporary test `test_pending_hold_is_returned_unchanged_and_nothing_is_written` tested exactly the behavior this step replaces; it is now `test_a_clean_record_next_to_a_pending_hold_drops_the_hold_and_applies`. (2) `test_flag_table_is_complete_and_safe` lists every flag code, so its set of information codes got the six new codes added (nothing removed, no assertion weakened; the suspicious set is unchanged). `test_confirming_records_are_accepted_and_not_used_in_step_1` still passes and still says what it says without a hold (a confirming record never does anything on its own); its name is from step 1. Every other step 1 test is untouched and passes.
+
+**A real bug in step 1, found and fixed (minimal).** Step 1 judged `score_before_start` and a score above the parser bound (25) on the RECORD alone, even when the record equals the stored state. Once such a change had been written (it can be, after a confirmed hold), the SAME record created a NEW hold with an EMPTY change, so "feeding the same record again gives no change" was false and the empty hold could never be resolved. Found while designing the property invariants; reproduced first by two failing tests (`test_live_update_idempotence_fix.py`, both failed before the fix), then fixed in `_evaluate`: a record that changes nothing is never suspicious. No step 1 test changed behavior because of the fix.
+
+**Final flag table** (`LIVE_FLAG_RULES`, still the ONE table; 17 codes; messages are fixed sentences with no body text, name, id or value). The step 1 codes are as in "A11 step 1"; `hold_pending` now means "the hold goes on". New codes are WARNING (information only, never a hold):
+
+| code | severity | effect | meaning |
+|---|---|---|---|
+| `unmapped_match` | ERROR | skip | no internal match or no stored state |
+| `status_backwards` | ERROR | hold | status moves backwards or out of a terminal state |
+| `status_unknown` | ERROR | hold, NEVER written | status not in the transition table |
+| `score_jump` | ERROR | hold | rise above `max_score_jump`, or a score above 25 |
+| `score_decrease` | ERROR | hold | a score goes down |
+| `score_before_start` | ERROR | hold | a score for a not started match |
+| `minute_regress` | ERROR | hold | minute goes back beyond the tolerance (only with a minute) |
+| `minute_impossible` | ERROR | hold, NEVER written | minute plus added time above 130 |
+| `minute_unavailable` | WARNING | none | a LIVE record has no minute |
+| `kickoff_suspect` | WARNING | none | live or half time at a kickoff too long ago or too far ahead |
+| `hold_pending` | WARNING | (hold continues) | the hold goes on: an agreeing poll but not enough yet, or an unconfirmable hold |
+| `hold_cleared` | WARNING | no_change, or apply | the poll went back to the stored values (or says something fine on its own): hold dropped |
+| `hold_restarted` | WARNING | hold | another suspicious value: the hold starts again (agreeing polls 1, `since` = now) |
+| `hold_expired` | WARNING | (fresh judgment) | the hold was not confirmed in time and is dropped; the record of the same poll is judged fresh |
+| `confirmed_by_other_source` | WARNING | apply | an agreeing record of the other source confirmed the hold at once |
+| `missing_from_feed` | WARNING | none (report) | a stored live match was absent for the configured polls in a row; listed in `missing_live` |
+| `empty_feed` | WARNING | none (poll flag) | no record at all while live matches are stored; on `LiveUpdateResult.flags` |
+
+On an `apply` that CONFIRMS a hold, the decision carries the suspicious codes that were confirmed (so a caller can log what was accepted). The ACTION is what counts: only `hold` and `skip` mean "nothing is written", so a caller must not read an ERROR flag on an `apply` as "refused".
+
+**The hold flow in short** (per record whose match is mapped and stored):
+1. A hold older than `hold_expiry_seconds` (strictly more, measured `since` to `now`) is dropped first; this record is then judged fresh against the stored state (it may create a new hold at one). Exactly at the expiry the hold is still alive.
+2. No hold: step 1 rules. Suspicious parts make ONE hold with all flags; nothing is written.
+3. A hold exists: the record is judged against the STORED state. Nothing suspicious and nothing different: `no_change` + `hold_cleared`. Nothing suspicious but a change that is fine on its own: `apply` + `hold_cleared`. Suspicious and AGREEING (same status and score values, same set of suspicious codes; minute and added time are compared only when the hold is about the minute, see assumption 3): agreeing polls +1; at `hold_confirm_polls` it is CONFIRMED (`apply` of the changes of this record against the stored state, hold removed); before that `hold` + `hold_pending`. Suspicious but another value: `hold` + `hold_restarted`.
+4. The OTHER source: a record of a different source than the hold's, or one `confirming` record that agrees, confirms at once (`confirmed_by_other_source`). A confirming record that does not agree changes nothing, and one that returns to the stored value does NOT clear the hold. If the primary record of the same poll disagrees (clears or restarts), the primary record wins and the confirming record changes nothing. If the feed has no record of the match, the agreeing confirming record gives an extra `apply` after the record decisions (its `source_match_id` is the confirming record's id; the caller finds the record in `confirming`).
+5. A held `status_unknown` or `minute_impossible` is NEVER written: `hold` + `hold_pending` until the hold expires (then a fresh hold at one, flagged `hold_expired`).
+6. Absence and empty feeds: no decision, counts only (`live_update_absence.py`). A stored live or half time match with no record: count +1 in `HoldState.absences` (the entry disappears when the match is in a feed again; not-live matches are not tracked). At `absent_polls_before_report` polls in a row it is listed in `missing_live` with `missing_from_feed`, and stays listed while absent. An empty feed is one poll: each stored live match gets +1 (never more), `empty_feed` is flagged when live matches are stored, nothing else changes; holds are left alone and only expire.
+7. Restart safety: an empty `HoldState` only delays. Tested for 2, 3 and 5 polls and restarts after poll 1, 2 and 3: the change is applied exactly `polls` polls AFTER the restart (or was already applied before it), and nothing is written earlier.
+
+**Counts** (`LiveUpdateCounts`): applied, no_change, held, rejected (always 0: no rule refuses a record for good, the action is reserved), skipped, unmapped (also in skipped), confirmed (applies that confirmed a hold), cleared (decisions with `hold_cleared`), expired (holds dropped for expiry, including holds of matches not in this poll), missing_live.
+
+**Property test** (`test_live_update_property.py`). SEED = 20261215 (the minute run uses 20261216), SEQUENCES = 3000: 1500 where no record carries a minute (the real Flashscore case) and 1500 where about half of the records carry a made-up minute. Each sequence has 3 matches and 6 to 16 polls; a poll may leave matches out (absent), be an empty feed (8%), repeat the last record of a source (45%, so holds really get confirmed), carry a record of the other source (agreeing or not), jump the clock 400 s past the expiry, and discard the `HoldState` (restart, 8%); 2% of the statuses are an unknown one. Every `apply` is written to the stored states as the caller will. After EVERY step ten invariants are asserted against an oracle written out independently (its own status table, its own per-match history since the last restart): (1) the stored status never moves backwards and never leaves a terminal state except through a confirming apply; (2) the stored score never decreases except through one; (3) a confirming apply happens only after the configured agreeing polls of the same source since the last restart and inside the expiry, or after an earlier agreeing poll plus an agreeing record of the other source; (4) a status the table does not know is never written; (5) stored minutes written by the rules are within 0 and 130; (6) an `apply` lists only real changes; (7) every decision is explained (a `hold` carries a suspicious code and writes nothing, an `apply` without suspicious codes is a plain forward change, an `apply` with them is a confirmation, a `no_change` changes nothing); (8) the same record again after it was applied gives `no_change`; (9) `missing_live`, the absence counts and `empty_feed` equal the oracle's counts; (10) nothing is mutated and the call is repeatable (deep copies compared). A guard test (`test_the_generator_reaches_the_interesting_paths`, 300 sequences) asserts the generator really reaches confirmed applies, clearing, restarts, expiry, the other source, missing matches, unknown statuses, decreases, backwards moves and `hold_pending`. The suite is only worth something if it can fail, so four deliberate mutations of the code were tried by hand and each was caught by the property test (and then undone, `diff` empty): confirm after one agreeing poll whatever the setting; allow an unknown status to be confirmed; remove the step 2 fix; ignore the expiry. The mutations are not part of the suite. Run time about 9 s.
+
+**Real feeds** (`test_live_update_real_feeds.py`, REAL records and kickoffs, MADE UP ids and stored states in the fixtures-load shape): the live tab through the full function gives 6 apply and 3 no_change, **no hold created by real data** (0 holds, 0 held, 0 flags beyond `minute_unavailable`); the same feed again gives 9 no_change, and again 9; the finished tab after it gives 7 apply, 2 no_change, 0 hold, and again 9 no_change; a restart in between changes nothing; the live feed with one real match left out gives 3 absences and then a `missing_live` entry for it, and its stored state is untouched. The one correction sequence (4-1 then 3-1 twice) is MADE UP from the real Arsenal v Bournemouth record. No real time series exists; no real transition over time is claimed.
+
+**Speed** (`test_live_update_purity.py`, 30 runs, this container, Python 3.13; a quarter of the records held, a tenth of the matches missing, minute present on every record, 1 in 8 with a pending hold):
+
+| call | records | best | median | worst |
+|---|---|---|---|---|
+| 20 stored live matches | 18 | 0.109 ms | 0.116 ms | 0.348 ms |
+| 1000 stored live matches | 900 | 5.117 ms | 5.334 ms | 7.754 ms |
+
+Assertions (generous, cannot flake): 20 matches under 1 second, 1000 matches under 5 seconds (about 1000 times and 1000 times the measured time), and 10 times the matches under 60 times the time. **CPU arithmetic for about 0.15 CPU:** the host gives the process 0.15 of a core, so the same 5.3 ms of CPU takes about 5.3 / 0.15 = 35 ms of wall time; allowing the host core to be twice as slow as this one, about 70 ms. A tick is 15 s: 70 ms / 15 000 ms = 0.5% of one tick for 1000 live matches. The real case is about 10 live matches (4 live in the real feed): 0.11 ms for 20 matches, so about 0.7 ms at 0.15 CPU. ACCEPTABLE by a wide margin; the cost of the poll is the 600 KB day feed download and parse (A10), not these rules. Memory: the function builds a few dicts of the size of the match list and nothing else (not measured separately, UNVERIFIED on the 512 MB host).
+
+**Real output of checks** (Linux, Python 3.13, uv; internet reached PyPI only, never the sites; `uv run ruff format .` was run after every code change, rule 1 and 2):
+```
+== uv sync --locked
+Resolved 39 packages in 1ms
+Checked 37 packages in 0.30ms
+== ruff check
+All checks passed!
+== ruff format --check
+404 files already formatted
+== mypy
+Success: no issues found in 386 source files
+== pytest
+6093 passed, 97 skipped, 39 errors in 104.82s (0:01:44)
+== samples check (run alone, see below)
+No rule violations. Missing items are only a report, not an error.
+== test_live_update_* alone
+235 passed in 9.87s
+```
+pytest before this step: 6006 passed, 97 skipped, 39 errors; now 6093 passed (6006 + 87 new), 97 skipped (unchanged, none from the new tests), 39 errors. The 39 errors are the KNOWN missing `tests/fixtures/tool_tests/HANDMADE_small.har` (`FileNotFoundError`; `test_samples_save` 22, `test_samples_inspect` 8, `test_samples_request_and_check` 8, `test_samples_poll` 1), the same as in build 39: the zip rule leaves `*.har` out and the file exists on the owner's machine. They stop the single `&&` chain at `pytest`, so `samples check` was run alone. The service started (`python -m fanfeed`) and `/health` answered 200.
+
+**Samples unchanged.** SHA-256 of all 40 files in `tests/fixtures/flashscore/` (including `.gitkeep` and `_notes.md`), taken from the `build_39.zip` I was given, before any work, and from the folder after the last test run: identical (`diff` empty). The list is the same as the one in "A11 step 1" (not repeated here); the tests also compare the hashes before and after reading.
+
+**NOT verified.** Anything live: that a real feed ever goes through these transitions, or that a source behaves the way the made-up sequences assume (the real feeds are two snapshots). Cross-source confirmation on REAL 365Scores records (the ids of the other source in `source_mappings`, its real shape for a half time, a minute; only made-up records of the right shape were used). The time it takes in real use for a correction to go through (2 agreeing polls at 15 to 20 s is about 15 to 40 s: arithmetic, not a measurement). The Windows run. The 39 HAR tests in this environment. Every default (all PROPOSALS). The speed and memory on the 512 MB, 0.15 CPU host (arithmetic only). Behavior with a real minute (made up only). That the status table is right for any transition no sample shows.
+
+**Decisions and assumptions** (all PROPOSALS unless said; none confirmed by the owner except the minute decision):
+1. Every default of the settings table in "A11 step 1": `hold_confirm_polls` 2, `hold_expiry_seconds` 300, `max_score_jump` 2, `minute_regress_tolerance` 2, `absent_polls_before_report` 3, `live_kickoff_max_age_hours` 4, plus the constant `KICKOFF_FUTURE_BOUND` 1 hour. Unchanged in this step.
+2. A `minute_impossible` hold is NEVER written, like `status_unknown` (the prompt names only the unknown status). A minute above 130 is not a minute, and the property invariant "stored minutes are within bounds" needs it. A confirmed `minute_regress` IS written.
+3. AGREEMENT: same status and score values and the same SET of suspicious codes. Minute and added time are compared only when the hold has a minute code, because a source's clock moves on every poll (365Scores has one, Flashscore none), so ignoring it is what lets the other source confirm a score hold at all. A different set of codes is a restart: it only delays.
+4. A record that is not suspicious while a hold exists drops the hold with `hold_cleared`, also when it carries a change that is fine on its own (for example 5-1 after a held 0-0 with 4-1 stored): that change is applied. This is wider than the prompt's "returns to the stored values" and is documented in the flag table.
+5. A record of ANOTHER source than the hold's, in `records`, is treated like a confirming record (A19 may switch the polled source).
+6. The `confirming` records are matched with the same `id_map` (it must hold the ids of both sources); an unmapped one is ignored without a decision. Confirming records of the same source as the hold are ignored.
+7. A confirming-only confirmation is an extra decision after the record decisions; the caller writes the confirming record's source.
+8. A hold of a match that is not in the poll is kept (nothing says it is wrong) until it expires; its expiry is counted and has no decision to carry `hold_expired`.
+9. Expiry is strictly after the configured seconds. After the expiry the record is judged fresh and may create a new hold at one.
+10. `hold_pending` stays in the table with a new meaning; `reject` is never returned.
+11. Flag order on a decision: suspicious codes, then hold flow codes, then information codes.
+12. Step 1 assumptions 1 to 8 stand (not yet confirmed by the owner, above all the half_time rows).
+
+**Open problems.** A12 must handle the extra decisions and `missing_live`. A confirmed apply carries ERROR-severity codes (see the flag table note): a caller that filters on severity instead of the action would misread it. The agreement rule ignores the minute of a hold that is not about the minute, so a score hold confirmed by a record with another minute applies that minute too (it passed the minute rules). A match with a hold that is never in the feed again keeps its entry until the hold expires.
+
+**Questions that block A12.** (1) The live minute: a Flashscore rule from new observations, the 365Scores game clock, or none (nothing in A11 depends on it, but A12 must not write a minute before it is settled). (2) What does A12 do with `missing_live` (nothing, a log line, a re-check of the match, an alert; the 2 minute stale alert in docs/04 is a different rule)? (3) Confirm assumptions 2 to 4 above and step 1 assumptions 1 to 4, above all `half_time` to abandoned, postponed or cancelled. (4) Are the ids of both sources in `source_mappings` (A12 needs one `id_map` for both)?
+
+## A11 summary
+
+**What A11 built (two steps, build 39).** The RULES that decide, for a new live state record of a match whose state is stored, between accept, ignore and HOLD-until-confirmed, plus the rules for absence and empty feeds. One pure function, `decide_live_update(stored, records, id_map, hold_state, confirming, now, settings) -> LiveUpdateResult`, in `src/fanfeed/validate/`, with its settings (`config/live_update.py`), the status table (`live_status_order.py`), the ONE flag table (`live_update_flags.py`), the types (`live_update_types.py`) and the absence rules (`live_update_absence.py`). No network, no database, no clock read, no scheduler (A12 wires it). Step 1: settings, types, per-record rules, creation of a hold. Step 2: confirm, clear, restart, expire, the other source, absence, empty feed, the property test, the speed test and the docs.
+
+**Settings and defaults (all PROPOSALS; FANFEED_<NAME>):** `hold_confirm_polls` 2 (2 to 10), `hold_expiry_seconds` 300 (30 to 3600), `max_score_jump` 2 (1 to 25), `minute_regress_tolerance` 2 (0 to 130), `absent_polls_before_report` 3 (1 to 20), `live_kickoff_max_age_hours` 4 (1 to 24); the constant `KICKOFF_FUTURE_BOUND` 1 hour.
+
+**Status transition table** (forward moves; anything else is `status_backwards`; outside the table is `status_unknown`): not_started to live, half_time, finished, postponed, cancelled, abandoned; live to half_time, finished, postponed, cancelled, abandoned; half_time to live, finished; finished, postponed, cancelled, abandoned are terminal.
+
+**Transitions no sample can show.** The real samples are two day-feed snapshots, not a time series: NO transition over time is observed. Only these cells were exercised on a real record with a made-up starting state: not_started to live, not_started to finished, not_started to not_started, live to finished, finished to finished. Every cell with half_time, postponed, cancelled or abandoned, live to live and half_time to live as a real sequence, and every backward move are made up. A half time, postponed or abandoned match of the Premier League or La Liga is in no sample.
+
+**Flag table:** the 17 codes above. **Hold rules:** a suspicious change is held and never written; the next poll of the same source with the same values (default one more poll) or one agreeing record of the other source confirms it; a poll back at the stored values clears it; another suspicious value restarts it; 300 seconds without confirmation expire it (the record of that poll is judged fresh); a confirmed score decrease and backwards status move are written; an unknown status and an impossible minute are never written. **Restart safety:** the hold lives in memory only; an empty `HoldState` only delays confirmations by the configured polls and writes nothing wrongly. **Absence:** never evidence; counts and a report only. **Empty feed:** changes nothing, flagged, counts one absence poll.
+
+**The minute decision (owner) and its open question.** A10a and A10b build NO live minute (`minute=None` on every real record). The minute rules run only when a record or stored state carries a minute (tested on made-up records; the property test covers both cases); a live record without a minute is accepted and flagged `minute_unavailable`, never held. OPEN for A12 and later: a Flashscore rule from new observations, the 365Scores game clock, or none.
+
+**Everything still UNVERIFIED.** All defaults; the status table beyond not_started, live and finished; any real transition over time; cross-source confirmation on real 365Scores records; real speed and memory on the host; the Windows run; the 39 HAR tests here; behavior with a real minute; the owner's confirmation of every assumption (step 1: 1 to 8; step 2: 1 to 12).
+
+**Open questions for A12.** The live minute; what to do with `missing_live`; the ids of both sources in one `id_map`; how the caller finds the record of an extra confirming decision and writes its source; what A12 writes for a half time or finished record without a minute (the stored minute stays); the assumptions above.
+
+**Docs edited in step 2:** `docs/04_ARCHITECTURE.md` (three lines under "Match status and corrections", nothing else); `docs/08_DECISIONS_LOG.md` (D53 to D60: unmapped skipped; status order and terminal states; score and minute rules; hold then confirm; the pending value lives in memory and its loss only delays; absence is never evidence; empty feed changes nothing; every number is a setting; no earlier decision changed); `docs/07_ROADMAP_AND_BUILD_PLAN.md` (the A11 row corrected to what was built, the A12 row now needs A09a, A10b and A11 and keeps the note that the live minute must be settled before A12 uses a minute). No change needed in any other foundation file, and CLAUDE.md is untouched.
+
+## How the live poll works (written before coding, A12 step 1, build 40)
+
+**One request serves every match.** The Flashscore LIVE-tab day feed holds all matches of the day in one answer (A10). So the live poll is ONE job per source, not one per match. The decision is: plan `live_poll` with the key (kind, no match id, source) while at least one watch window is open, and plan nothing when no window is open.
+
+**Numbers per poll** (from A10 "Live poll request recommendation" and the A09 closing summary; (obs) = observed in samples, (assumption) = stated assumption):
+- Requests per interval: 1 (the day feed). Interval 15 s plus up to 5 s jitter (A09 settings, approved by the owner): 180 to 240 requests per hour, 1,080 to 1,440 in a 6 hour matchday (assumption: 6 hours of live play).
+- Bytes per poll: 600,120 decoded (obs, live tab form), so about 108 to 144 MB per hour uncompressed. The compressed size on the wire was not observed.
+- Rows read per poll: one mapping row and one `matches` row for each source match id of our leagues in the feed that has a mapping. The real live tab has 9 such matches; the largest case is the number of our matches of one day. The runner also reads the match list for planning: one SELECT every 60 s (A09a), not part of a poll.
+- Rows written per poll: only rows that really changed. Most polls write 0 rows. A goal writes 1 row, a kickoff or a final whistle writes 1 row per match. An unchanged row is never written (`IS DISTINCT FROM` in the statement), so there is no new row version and no Realtime message.
+- Queries per poll: at most 3, constant (1 mapping lookup + 1 read of the stored live fields + 1 update). 2 when no decision applies (no update query), 0 for an empty feed. The number does not depend on the number of matches (tested: 1, 10 and 230 matches, all 3).
+
+**The flow of one poll (the handler is step 2).** Fetch the day feed, `parse_live_states`, then inside one transaction: `read_live_inputs` (the id map and the stored live fields), `decide_live_update` (A11, pure), `save_live_decisions` (writes the `apply` decisions). The `HoldState` lives in memory only; losing it at a restart only delays confirmations and writes nothing wrongly (A11). Nothing else is kept.
+
+**Rules that hold for every write.** Write only on a real content change; `matches.updated_at` means "last content change" and moves only with a real change; never two polls of the same key at the same time (the runner's overlap guard, now also for a source-level key); never bypass blocks (D12).
+
+**The minute (owner decision, followed here).** A10a and A10b build no live minute: `parse_live_states` gives live records without a minute and A11 accepts them with the flag `minute_unavailable`. So the pipeline stores STATUS and SCORE only; the minute and added-time columns stay unchanged (empty). The save step CAN write a minute and an added time when a decision carries one (proved with made-up decisions), but nothing invents one. **The live minute remains an open item** (a Flashscore rule from new observations, the 365Scores game clock, or none).
+
+## A12 step 1: source-level live job, save step, refresh guard (build 40)
+
+**Environment (first line of the work).** Code could be run (Linux, Python 3.13, uv 0.11.32, ruff and mypy from the lockfile). A local PostgreSQL 16.15 WAS available (a throw-away cluster outside the project, port 54329, stopped after the work); Docker was not available. Internet reached PyPI only (never the sites). No network request to Flashscore or any source was made.
+
+**What changed.**
+- NEW `src/fanfeed/db/live_matches.py`: `get_live_states` (ONE query for the stored live fields of a set of internal ids: status, minute, added time, both scores, kickoff, source), `update_live_fields` (ONE statement for a batch), `LiveRowUpdate`.
+- NEW `src/fanfeed/db/live_store.py`: `DatabaseLiveStore` (the transaction, the mapping read through the EXISTING `get_match_states_by_mapping`, the live read, the update).
+- NEW `src/fanfeed/pipeline/save_live.py`: `LiveStore` protocol, `read_live_inputs`, `save_live_decisions`, `plan_live_updates`, `LiveSaveReport`, `QUERIES_PER_LIVE_POLL`.
+- CHANGED `src/fanfeed/scheduler/due_jobs.py` (A09): the live poll key (below).
+- CHANGED `src/fanfeed/pipeline/save_fixtures.py` and `src/fanfeed/db/repositories.py` (A08b): the refresh guard (below).
+- NEW tests: `tests/unit/test_live_job_source_level.py` (13), `test_save_live.py` (26), `test_fixtures_refresh_guard.py` (11), `tests/integration/test_live_save_integration.py` (7, skipped without TEST_DATABASE_URL), `tests/fakes/live_store.py`; one new test in `test_runner_jobs.py` (a failing key does not stop the other keys). Edited docs: this file only. No new dependency, no migration, no sample, no `pyproject.toml` or ruff setting, no CLAUDE.md, docs/04, 07 or 08 change. `python -m fanfeed`, render.yaml and Dockerfile are unchanged.
+
+**1. The live job key (A09 change).** `JobKey` itself is unchanged (it already allowed "no match": match id None gives the text ""). `_desired_keys` in `due_jobs.py` now adds ONE key `JobKey.of(LIVE_POLL, None, FLASHSCORE)` when at least one window is open, and none otherwise; `ratings_poll` is still one key per open window; the fixtures refresh is unchanged. Everything else of A09 is unchanged: the phase of a new key (`u` times the longest step, so a new live key is first due within 20 s), the 15 s plus up to 5 s jitter, one firing and no catch-up burst after a gap, a restart (empty state) is valid, determinism. "Live-relevant window" is read as EVERY open window (the A09 rule, unchanged): a not-started match from 10 minutes before kickoff, a live or half-time match, and a finished match inside its 15 minute grace time. The runner's overlap guard and `snapshot()` needed NO code change: they work on `JobKey` and the key text `live_poll|-|flashscore` (tested with four live matches and one gated handler: it starts once, `skipped_overlap` counts, nothing is queued; and with six matches over 180 made-up seconds it starts 11 to 13 times, not 66).
+
+**Every A09 test changed, and why** (nothing weakened; each one still checks the same rule, on the key that now carries it):
+- `tests/unit/test_due_jobs.py`: the constant `LIVE_A` is now the source-level key (match id None). This one line fixes `test_new_poll_keys_get_a_phase_inside_their_interval`, `test_zero_phase_poll_is_due_at_once`, `test_live_and_ratings_intervals_hold_over_many_draws`, the three `test_jitter_bounds_at_the_edges` cases and `test_long_gap_fires_once_and_next_due_is_in_the_future`, which all asserted on the live key of match "a". Four more tests were edited in their body: `test_phases_differ_between_keys` (the many-keys phase check moved to the ratings keys, 50 matches still give more than 40 different phases; it also asserts the live key is single and inside 20 s), `test_output_is_sorted_by_due_time_then_key` (the per-match keys "b" and "c" are ratings keys now; the expected order ["b", "", "c"] shows the live key sorts before a ratings key of the same due time), `test_max_concurrent_jobs_is_passed_through_not_applied` (ten ratings keys due at once instead of ten live keys) and `test_thousands_of_keys_run_fast` (5,002 keys instead of 10,001: 5,000 ratings, ONE live, the fixtures refresh).
+- `tests/unit/test_due_jobs_enabled_kinds.py::test_only_the_live_kind_enabled_gives_live_keys_only`: 1 live key instead of 2 (two matches, one key).
+- `tests/unit/test_runner_jobs.py`: the helper `live_key` takes no match id; `test_different_keys_run_in_parallel_up_to_the_limit_and_never_above_it` now uses the ratings handler (five per-match keys, limit 2, nobody lost: the same assertions); `test_a_failing_job_never_stops_the_loop_and_the_counts_are_right` and `test_a_result_with_outcome_failed_counts_as_failed_and_skipped_as_skipped` now let the ONE live key fail or skip in turn (they used four and two keys) and the same counts are asserted; the isolation between several keys is kept by the NEW `test_a_failing_key_does_not_stop_the_other_keys_of_the_same_kind` (four ratings keys, one always raises, 3 ok and 1 failed); `test_a_registered_live_poll_handler_gets_the_expected_context` expects the source-level key and `match_id is None`.
+- `tests/integration/test_scheduler_run_integration.py` (skipped without a database; it ran here and passed): the last assertion expected the moved real match id in the handler calls; a source-level call has no match id, so it now asserts the handler was called with kind `live_poll` and `match_id is None`.
+- Not changed: `test_runner_lifecycle.py`, `test_runner_measurements.py`, `test_scheduler_plan_command.py`, `test_scheduler_settings.py` (they passed as they were).
+
+**2. The safe save step.**
+- Read (`get_live_states`): `SELECT ... FROM public.matches WHERE id = ANY(%s)`, one query for any number of ids, none for an empty list; keyed by internal id; an unknown id is absent.
+- Write (`update_live_fields`): one `UPDATE ... FROM jsonb_to_recordset(...)`. Per row the payload says which columns to set (`set_status`, `set_minute`, `set_added_time`, `set_home_score`, `set_away_score`) and the new values; a column that is not set keeps its stored value (`CASE WHEN set THEN new ELSE m.col END`). `None` is a real value for minute, added time and scores (added time cleared); a field that is not listed is "no information". The WHERE clause lets a row through only when a SET column `IS DISTINCT FROM` the stored value, so a repeated update or a race writes nothing and gives no new row version. `source` and `updated_at` are written only with a real change. The statement never mentions kickoff, teams, league, `created_at`, INSERT or DELETE (a test checks the text). It returns the rows really written; the pipeline reports `updated` and `unchanged` (the rest of the applied decisions).
+- Pipeline (`save_live_decisions`): takes the decisions of one poll and the record source and `now`; writes only the `apply` ones, in one transaction and one statement (no apply: no transaction and no query).
+- **Non-apply decisions are IGNORED WITH A COUNT** (`report.ignored`), never written, even if one carries changes. A wrong `apply` is an error before any query: no internal match id, the same match twice, a naive `now`, a `LiveRowUpdate` with an empty or repeated field list or a value of the wrong type (all `ValueError`). A value the table refuses (for example an added time without a minute) raises `DatabaseConstraintError` and the transaction rolls back (tested on PostgreSQL). An `apply` with no changes counts as unchanged.
+- The mapping lookup is the existing `get_match_states_by_mapping` (only the internal id of its answer is used). A mapped match with no stored state cannot happen (same table); an unmapped source id is absent from the map and A11 skips it.
+- **Queries per live poll: 3 at most (constant).** Tested with the fake (1, 10, 100 matches: 3 each) and on PostgreSQL (1, 10 and 230 matches: 3 each; a second identical poll: 2).
+
+**3. The fixtures refresh guard (A08b change).** Study: `_desired_update` in `save_fixtures.py` set status and scores from the fixture, and `_UPDATE_MATCH_CONTENTS` wrote them, so a stale league page (not_started, no score) was able to move a live match back. A page with no score never erased a stored score, but the status could still go back. The smallest clean change, in two places: (a) `_desired_update`: if the STORED status is not `not_started`, the update carries the STORED status and scores and only the kickoff can differ; (b) the SQL of `_UPDATE_MATCH_CONTENTS` takes status and scores from the update only `WHEN m.status = 'not_started'` and lets a row through only if the kickoff differs or (for a not-started row) the content differs. (b) is the guard against a race: the live step can write between the refresh's read and write; then the refresh's update changes nothing, its plan count no longer matches, and the existing check raises `DatabaseQueryError` ("the matches changed while they were being saved; try again") and rolls back; the next refresh reads the new state. For a `not_started` match nothing changed: kickoff, status (including postponed and cancelled) and scores still follow the page. Every other A08b behavior is unchanged: no earlier test had to change (the whole A08b and load test set passed as it was). Minute and added time were never touched by the fixtures save.
+
+**Tests.**
+- PLANNER and RUNNER (`test_live_job_source_level.py`, 13): one live job for 25 open windows with 25 ratings jobs; none without an open window; dropped with the last window and a fresh phase on reopening; the schedule kept while one window stays open; a first phase of exactly 0.5 times 20 s; jitter 15 to 20 s over one simulated hour with 30 matches and about 206 polls (170 to 240 accepted), not 30 times that; ratings 270 to 330 s per match; a restart with the state discarded; determinism; the overlap guard and the snapshot counts for the source-level key; no live job while no window is open; a new runner polls again without a burst.
+- SAVE STEP (`test_save_live.py`, 26): decisions come from the real A11 `decide_live_update`; an apply changes exactly the listed fields; a repeated identical apply writes nothing (counts, store snapshot and `updated_at`); a second poll of the same feed decides `no_change` and makes no update query; no minute leaves the stored minute alone; a made-up minute and added time are written (and added time cleared with None); every non-apply action is ignored with a count even when it lists changes; a mixed list; the wrong-apply errors before any query; kickoff, teams and league never touched, nothing inserted or deleted; 1, 10 and 100 matches all give 3 queries; empty input and unmapped ids; the repository functions on a recording connection (one statement, every value bound, the flag per column, an empty batch makes no query, a duplicate id refused, driver errors typed without driver text, the existing mapping statement reused).
+- GUARD (`test_fixtures_refresh_guard.py`, 11, with the fake): a live match with a score and a made-up minute survives a stale not_started refresh (nothing written, `updated_at` unchanged); four page versions (not_started with 0-0, finished 0-0, finished 5-5, postponed) change nothing; a kickoff change still reaches a live match and nothing else does; a finished match keeps its result; a not-started match still follows the page (kickoff, postponed, cancelled, even live with a score); the pure decision carries the stored status and scores; a race between the read and the write is a retryable error and keeps the live data; a postponed match rescheduled by the page keeps the status postponed (documented consequence, open problem below).
+- INTEGRATION (`test_live_save_integration.py`, 7, real PostgreSQL 16 after all migrations): the real league pages loaded with the A08b logic (replay: 110 + 120 = 230 matches), the real LIVE-tab feed parsed by `parse_live_states` (9 records of our leagues), all 9 matched a stored match; the read of the stored fields is 2 statements (mapping and live read) and equals the rows; the first poll wrote 6 rows (4 live with their scores, 2 finished with their scores), 3 not-started matches were `no_change` and their rows are byte for byte the same (same `xmin` and `updated_at`); kickoff, league and teams of every row unchanged; no minute written; a second identical apply wrote 0 rows (6 unchanged; `xmin` and `updated_at` of every row identical); a whole second poll decided 9 `no_change` and made 2 statements; the stale fixtures refresh after the live write changed nothing (every moved row identical, including `xmin`); the SQL guard on a real live row (a stale update with the same kickoff wrote 0 rows; with a new kickoff only the kickoff moved; a not-started row still took kickoff and postponed); the race (plan, live write in between, then apply) raised `DatabaseQueryError` and left the row live; a made-up minute 45 and added time 3 written with source `scores365`, a repeated apply wrote nothing, a score-only decision kept the minute, an added time without a minute was refused (`DatabaseConstraintError`) and rolled back; 3 statements at 1, 10 and 230 matches.
+- Mutation checks (to prove the tests bite; the code was restored after each and the suite passed again): without the SQL guard the real-row guard test fails; without the `IS DISTINCT FROM` clause the second-apply and the minute tests fail; without the pure guard seven unit tests and the stale-refresh integration test fail.
+- The real sample files are unchanged: the integration module hashes the sample and migration folders before and after; and sha256 of all 282 files under `tests/fixtures/` was taken before and after the build: identical (`diff` empty). No test touches the network.
+
+**Real output of the checks** (Linux, Python 3.13; `ruff format .` was run after every code change):
+```
+== uv sync --locked
+Resolved 39 packages in 1ms
+Checked 37 packages in 0.25ms
+== uv run ruff check .
+All checks passed!
+== uv run ruff format --check .
+412 files already formatted
+== uv run mypy .
+Success: no issues found in 394 source files
+== uv run pytest      (no TEST_DATABASE_URL)
+6144 passed, 104 skipped, 39 errors in 89.73s
+== uv run python -m fanfeed.tools.samples check
+No rule violations. Missing items are only a report, not an error.
+== TEST_DATABASE_URL set, local PostgreSQL 16.15: uv run pytest tests/integration
+91 passed, 6 skipped in 9.97s
+```
+The 39 errors are the KNOWN missing `tests/fixtures/tool_tests/HANDMADE_small.har` (`test_samples_save`, `test_samples_inspect`, `test_samples_request_and_check`, `test_samples_poll`); they stop the `&&` chain at `pytest`, so `samples check` was run alone. The 104 skipped are 97 integration tests (no database in that run, 91 + 6 in the database run) and 7 of them are the new ones. The 6 skipped in the database run are the opt-in smoke tests that need the live sites. pytest before this step (A11 step 2, from the log): 6093 passed; now 6144 (51 new unit tests). The service started with `python -m fanfeed` (against the local test database) and `/health` answered 200; the log held no password.
+
+**What was NOT verified.** Anything against the live sites or Supabase (no request was made); the real Windows run (cmd); the 39 HAR tests here; Docker (the owner's block in the owner steps); the speed and memory of the save step on the 512 MB, 0.15 CPU host (the speed numbers are step 2); behavior with a real minute (made-up only); a real transition over time (the real live tab is one snapshot; the stored state in the integration test is the one the fixtures load gives, the records are real); concurrent live polls and refreshes under real load (the race was tested by hand-ordered steps, not by threads); the owner's Supabase behavior (RLS: the service connects as the table owner, as before); how the write looks on the Realtime channel.
+
+**Decisions and assumptions.**
+1. "Live-relevant window" = every open window (A09 rule kept), so the live job also runs for up to 15 minutes after the last finish (the finished grace window). This costs 600 KB per poll for that time; narrowing it is a one-line change in `_desired_keys` and the owner can decide.
+2. Non-apply decisions are ignored with a count (not an error), so the handler can pass the whole `decisions` tuple.
+3. The save step writes the SOURCE of the records for every written row (A11 says the caller writes it); `now` is the `updated_at`.
+4. Every field a decision lists is written when it differs; for scores both fields come from A11 together; the table constraint (both or none) is the last guard.
+5. The fixtures guard keeps the kickoff update for a started match (the prompt allows the kickoff and only freezes status, minute and scores). The source of such a row is set to the refresh's source with the kickoff change, as before.
+6. `db/live_matches.py` imports two private helpers (`_fetch_rows`, `_iso`) from `repositories.py` (same package) instead of copying them.
+7. The A09 estimate "about 9 live matches would reach 1 request per 2 s" no longer applies: the live poll is one request per 15 to 20 s whatever the number of live matches; the A06a spacing (2 s, 2 at once) is no conflict for it.
+
+**Open problems.**
+- **A postponed match that is rescheduled.** By the owner's rule only a `not_started` match follows the page, and `postponed` has left `not_started`. So when the league page later shows a postponed match as not_started with a new kickoff, only the kickoff moves and the status STAYS postponed (the window never opens, the live rules treat postponed as terminal and hold a move to live). A real decision is needed: let the refresh move postponed (and maybe cancelled) back to not_started together with a kickoff change.
+- **The live minute** is still open (above).
+- **Password `test` in the owner's Docker command.** The project redacts every secret part of the database URL from messages and output. With the password `test` it also turns the word "latest" into `la***`, which makes two earlier tests of the load command (`test_load_fixtures_command_integration.py`) fail on a real database; with another password all 91 integration tests pass. The owner steps below use another password for this reason.
+- The race between the live step and the fixtures refresh is reported as a retryable error of the refresh (the whole league rolls back and is saved at the next refresh in 8 hours, or when the command is run again). It is safe; a rare retry inside the handler is a step 2 or A12a question.
+- The refresh makes one SQL statement per league; the guard adds only a CASE per column, no query.
+
+## Owner steps for next build
+One step, in cmd: extract `build_40.zip` over the project folder, run the full check, then push.
+
+The full check (the 39 `HANDMADE_small.har` errors may stop it at `pytest`: they are known and pass on your machine, where the file exists; then run the last part alone):
 ```
 uv sync --locked && uv run ruff check . && uv run ruff format --check . && uv run mypy . && uv run pytest && uv run python -m fanfeed.tools.samples check
 ```
 Then push to GitHub:
 ```
-git add -A && git commit -m "A11 step 1, live update rules" && git push
+git add -A && git commit -m "A12 step 1, source-level live job, live save step, refresh guard" && git push
 ```
+OPTIONAL but recommended (Docker Desktop running), so that the database tests really run. Use this password, not `test` (see the open problem above); each `set` is on its own line:
+```
+docker run -d --name fanfeed-pg -e POSTGRES_PASSWORD=localpw1 -e POSTGRES_DB=fanfeed_test -p 54329:5432 postgres:16
+set TEST_DATABASE_URL=postgresql://postgres:localpw1@localhost:54329/fanfeed_test
+uv run pytest tests\integration
+set TEST_DATABASE_URL=
+docker stop fanfeed-pg & docker rm fanfeed-pg
+```
+Paste the pytest summary line back (expected here: `91 passed, 6 skipped`).

@@ -393,10 +393,13 @@ def test_a_hold_is_never_an_apply() -> None:
         assert decision.changes == ()
 
 
-# ---- existing hold (TEMPORARY step 1 behavior) --------------------------------------------------
+# ---- existing hold (step 1 had a TEMPORARY `hold_pending` test here; replaced in step 2) --------
 
 
-def test_pending_hold_is_returned_unchanged_and_nothing_is_written() -> None:
+def test_a_clean_record_next_to_a_pending_hold_drops_the_hold_and_applies() -> None:
+    # Step 1 returned the pending value unchanged (`hold_pending`). Step 2 judges the record: a
+    # clean forward record (3-1 after 2-1) is fine on its own, so the old hold is dropped
+    # (`hold_cleared`) and the record is applied. The full hold flow is in test_live_update_holds.
     pending_change = (change(LiveField.HOME_SCORE, 1),)
     pending = PendingHold(
         match_id=INTERNAL,
@@ -407,16 +410,14 @@ def test_pending_hold_is_returned_unchanged_and_nothing_is_written() -> None:
         source=Source.FLASHSCORE,
     )
     incoming = HoldState(holds=(pending,))
-    # A clean forward record would normally be applied; with a pending hold it must not be.
     result = decide(
         stored(home_score=2, away_score=1), record(home_score=3, away_score=1), incoming
     )
     decision = only(result)
-    assert decision.action is LiveAction.HOLD
-    assert decision.changes == ()
-    assert decision.pending == pending_change
-    assert decision.flag_codes == (F.SCORE_DECREASE, F.HOLD_PENDING)
-    assert result.hold_state == incoming
+    assert decision.action is LiveAction.APPLY
+    assert decision.changes == (change(LiveField.HOME_SCORE, 3),)
+    assert F.HOLD_CLEARED in decision.flag_codes
+    assert result.hold_state.holds == ()
 
 
 # ---- change detection ----------------------------------------------------------------------------
@@ -626,7 +627,18 @@ def test_flag_table_is_complete_and_safe() -> None:
     information = {
         code for code, rule in LIVE_FLAG_RULES.items() if rule.severity is FlagSeverity.WARNING
     }
-    assert information == {F.MINUTE_UNAVAILABLE, F.KICKOFF_SUSPECT, F.HOLD_PENDING}
+    assert information == {
+        F.MINUTE_UNAVAILABLE,
+        F.KICKOFF_SUSPECT,
+        F.HOLD_PENDING,
+        # step 2 codes: information only, never a hold
+        F.HOLD_CLEARED,
+        F.HOLD_RESTARTED,
+        F.HOLD_EXPIRED,
+        F.CONFIRMED_BY_OTHER_SOURCE,
+        F.MISSING_FROM_FEED,
+        F.EMPTY_FEED,
+    }
     for code, rule in LIVE_FLAG_RULES.items():
         assert rule.message and "{" not in rule.message, code
         assert not any(ch.isdigit() for ch in rule.message), code

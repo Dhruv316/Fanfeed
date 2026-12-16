@@ -609,17 +609,30 @@ RETURNING id
 
 # The comparison is in the statement (as for `_UPSERT_MATCH`): a row whose content is already the
 # new content gets no new version, whatever the caller believed.
+# LIVE DATA GUARD (A12 step 1): status and scores are taken from the update ONLY while the STORED
+# status is `not_started` (the live pipeline owns them after that). The check is made on the
+# stored row at write time, so a live update that landed after the save step read the row is not
+# undone. For such a row only a kickoff difference lets the row through.
 _UPDATE_MATCH_CONTENTS = """
 UPDATE public.matches AS m
-SET kickoff = u.kickoff, status = u.status, home_score = u.home_score,
-    away_score = u.away_score, source = u.source, updated_at = u.updated_at
+SET kickoff = u.kickoff,
+    status = CASE WHEN m.status = 'not_started' THEN u.status ELSE m.status END,
+    home_score = CASE WHEN m.status = 'not_started' THEN u.home_score ELSE m.home_score END,
+    away_score = CASE WHEN m.status = 'not_started' THEN u.away_score ELSE m.away_score END,
+    source = u.source, updated_at = u.updated_at
 FROM jsonb_to_recordset(%s::jsonb) AS u (
     id text, kickoff timestamptz, status text, home_score integer, away_score integer,
     source text, updated_at timestamptz
 )
 WHERE m.id = u.id
-  AND (m.kickoff, m.status, m.home_score, m.away_score)
-      IS DISTINCT FROM (u.kickoff, u.status, u.home_score, u.away_score)
+  AND (
+    m.kickoff IS DISTINCT FROM u.kickoff
+    OR (
+      m.status = 'not_started'
+      AND (m.status, m.home_score, m.away_score)
+          IS DISTINCT FROM (u.status, u.home_score, u.away_score)
+    )
+  )
 RETURNING m.id
 """
 
@@ -736,6 +749,8 @@ async def update_match_contents(conn: Connection, updates: Sequence[MatchContent
     Only kickoff, status and both scores are content here (minute and added time are left alone).
     A row whose content already equals the new content is NOT written (the comparison runs in the
     statement), so the count can be lower than the list. An empty list makes no query.
+    Status and scores are written only for a row whose stored status is `not_started` (A12 step 1,
+    see `_UPDATE_MATCH_CONTENTS`); for any other row only the kickoff can change.
     """
     if not updates:
         return 0

@@ -28,6 +28,10 @@ THE RULES (each one is tested):
    resolved to the same stored match).
 6. A fixture without a score never erases a stored score: the fixtures list simply has none. The
    minute and the added time of a stored match are never touched (a fixtures list has none).
+   A12 step 1: status and scores of an existing match change ONLY while its stored status is
+   `not_started` (a postponed or cancelled mark of a not-started match and its kickoff change
+   still work). Once the match has left `not_started` the live pipeline owns status, minute and
+   scores; only the kickoff of such a match can still change (`_desired_update`).
 7. BATCHING: the database is read with 2 queries and written with at most 3 per league, whatever
    the number of fixtures (an empty step makes no query). Details in docs/BUILD_LOG.md.
 8. ONE LEAGUE = ONE TRANSACTION. If any step fails, nothing of that league stays written. The
@@ -58,7 +62,7 @@ from fanfeed.db.repositories import (
     NaturalKey,
     StoredMatchState,
 )
-from fanfeed.domain.enums import Source
+from fanfeed.domain.enums import MatchStatus, Source
 from fanfeed.domain.errors import DatabaseQueryError
 from fanfeed.domain.models import Match
 from fanfeed.normalize.fixtures import NormalizedFixtures
@@ -189,12 +193,27 @@ def _held_by_save(fixture: FixtureToSave, reason: HoldReason, detail: str) -> He
 def _desired_update(
     fixture: FixtureToSave, stored: StoredMatchState, now: datetime
 ) -> MatchContentUpdate | None:
-    """The update that brings the stored match to the fixture's content, or None if equal."""
-    home_score = fixture.home_score if fixture.home_score is not None else stored.home_score
-    away_score = fixture.away_score if fixture.away_score is not None else stored.away_score
+    """The update that brings the stored match to the fixture's content, or None if equal.
+
+    LIVE DATA GUARD (A12 step 1). Status and scores come from the fixture ONLY while the stored
+    status is `not_started`. Once a match has left `not_started` the live pipeline owns status,
+    minute and scores: a fixtures page can be stale or carry no score for a match that has
+    started, and it must never undo live data. Then only the kickoff can change, and the update
+    carries the STORED status and scores (so it changes nothing else). The SQL of
+    `update_match_contents` repeats the guard against a race with the live pipeline.
+    """
+    owned_by_live = stored.status is not MatchStatus.NOT_STARTED
+    if owned_by_live:
+        status = stored.status
+        home_score = stored.home_score
+        away_score = stored.away_score
+    else:
+        status = fixture.status
+        home_score = fixture.home_score if fixture.home_score is not None else stored.home_score
+        away_score = fixture.away_score if fixture.away_score is not None else stored.away_score
     same = (
         stored.kickoff == fixture.kickoff
-        and stored.status is fixture.status
+        and stored.status is status
         and stored.home_score == home_score
         and stored.away_score == away_score
     )
@@ -203,7 +222,7 @@ def _desired_update(
     return MatchContentUpdate(
         match_id=stored.id,
         kickoff=fixture.kickoff,
-        status=fixture.status,
+        status=status,
         home_score=home_score,
         away_score=away_score,
         source=fixture.source,

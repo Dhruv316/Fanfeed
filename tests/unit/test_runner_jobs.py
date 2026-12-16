@@ -27,11 +27,17 @@ from tests.fakes.runner_fakes import (
 )
 
 LIVE = JobKind.LIVE_POLL
+RATINGS = JobKind.RATINGS_POLL
 URL = "postgresql://made-up-user:MADE-UP-PASSWORD@made-up-host.invalid:5432/made_up_db"
 
 
-def live_key(match_id: str) -> JobKey:
-    return JobKey.of(JobKind.LIVE_POLL, match_id, Source.FLASHSCORE)
+def live_key() -> JobKey:
+    """The live poll is one job per source (A12 step 1): no match id."""
+    return JobKey.of(JobKind.LIVE_POLL, None, Source.FLASHSCORE)
+
+
+def ratings_key(match_id: str) -> JobKey:
+    return JobKey.of(JobKind.RATINGS_POLL, match_id, Source.RUBISCORE)
 
 
 def log_events(logs: Sequence[Mapping[str, Any]], name: str) -> list[Mapping[str, Any]]:
@@ -76,8 +82,9 @@ async def test_different_keys_run_in_parallel_up_to_the_limit_and_never_above_it
 
     handler = RecordingHandler(hold)
     matches = [made_up_match(f"m{number}") for number in range(5)]
-    setup = make_runner({LIVE: handler}, matches=matches, rng=FixedRandom(0.0))
+    setup = make_runner({RATINGS: handler}, matches=matches, rng=FixedRandom(0.0))
     await setup.runner.start()
+    # A12: the per-match kind is the ratings poll (the live poll is one key per source).
     await setup.ticks(8)  # all five are due, the limit is 2
     data = setup.runner.snapshot()
     assert data["jobs_running"] == 2
@@ -96,38 +103,59 @@ async def test_different_keys_run_in_parallel_up_to_the_limit_and_never_above_it
 
 async def test_a_failing_job_never_stops_the_loop_and_the_counts_are_right() -> None:
     cool_down = SourceCoolDownError(Source.FLASHSCORE, "cooling down", START, 30.0)
-    errors: dict[str, Exception] = {
-        "boom": ValueError("made-up bug"),
-        "blocked": SourceBlockedError(Source.FLASHSCORE, "made-up block", status=403),
-        "cool": cool_down,
-    }
+    # The live poll is ONE key (A12 step 1), so the runs take turns: fine, boom, blocked, cool.
+    turns: list[Exception | None] = [
+        None,
+        ValueError("made-up bug"),
+        SourceBlockedError(Source.FLASHSCORE, "made-up block", status=403),
+        cool_down,
+    ]
+    calls = {"count": 0}
 
-    async def behave(context: JobContext) -> JobResult | None:
-        error = errors.get(context.match_id or "")
+    async def behave(_context: JobContext) -> JobResult | None:
+        error = turns[calls["count"] % len(turns)]
+        calls["count"] += 1
         if error is not None:
             raise error
         return None
 
     handler = RecordingHandler(behave)
-    names = ["fine", "boom", "blocked", "cool"]
-    matches = [made_up_match(name) for name in names]
-    setup = make_runner({LIVE: handler}, matches=matches, rng=FixedRandom(0.0))
+    setup = make_runner({LIVE: handler}, matches=[made_up_match("m1")], rng=FixedRandom(0.0))
     with capture_logs() as logs:
         await setup.runner.start()
-        await setup.ticks(90)
+        await setup.ticks(180)
         await setup.runner.shutdown()
-    calls = {name: sum(1 for call in handler.calls if call.match_id == name) for name in names}
-    assert all(count >= 5 for count in calls.values())  # every key kept running
+    assert len(handler.calls) >= 20  # the key kept running after every kind of failure
+    fine = sum(1 for index in range(len(handler.calls)) if index % 4 == 0)
     stats = setup.runner.snapshot()["jobs"]["live_poll"]
     assert stats["started"] == len(handler.calls)
-    assert stats["ok"] == calls["fine"]
-    assert stats["failed"] == calls["boom"] + calls["blocked"] + calls["cool"]
+    assert stats["ok"] == fine
+    assert stats["failed"] == len(handler.calls) - fine
     assert stats["timed_out"] == 0
     finished = log_events(logs, "job_finished")
     errors_seen = {str(entry["error_type"]) for entry in finished if "error_type" in entry}
     assert {"ValueError", "SourceBlockedError", "SourceCoolDownError"} <= errors_seen
     for entry in finished:
         assert {"kind", "key", "outcome", "duration_seconds"} <= set(entry)
+
+
+async def test_a_failing_key_does_not_stop_the_other_keys_of_the_same_kind() -> None:
+    # The per-match kind is the ratings poll (A12 step 1): four keys, one of them always fails.
+    async def behave(context: JobContext) -> JobResult | None:
+        if context.match_id == "boom":
+            raise ValueError("made-up bug")
+        return None
+
+    handler = RecordingHandler(behave)
+    names = ["fine-1", "boom", "fine-2", "fine-3"]
+    matches = [made_up_match(name) for name in names]
+    setup = make_runner({RATINGS: handler}, matches=matches, rng=FixedRandom(0.0))
+    await setup.runner.start()
+    await setup.ticks(30)  # every key is due once at the start (phase 0)
+    await setup.runner.shutdown()
+    stats = setup.runner.snapshot()["jobs"]["ratings_poll"]
+    assert sorted(call.match_id or "" for call in handler.calls) == sorted(names)
+    assert (stats["started"], stats["ok"], stats["failed"]) == (4, 3, 1)
 
 
 async def test_a_job_that_runs_too_long_is_cancelled_and_counted_as_failed() -> None:
@@ -158,18 +186,23 @@ async def test_a_job_that_runs_too_long_is_cancelled_and_counted_as_failed() -> 
 
 
 async def test_a_result_with_outcome_failed_counts_as_failed_and_skipped_as_skipped() -> None:
-    results = {
-        "bad": JobResult(JobOutcome.FAILED, {"leagues_failed": 1}, ("made-up error line",)),
-        "skip": JobResult(JobOutcome.SKIPPED),
-    }
+    # One live key (A12 step 1): its runs take turns bad, skip.
+    turns = [
+        JobResult(JobOutcome.FAILED, {"leagues_failed": 1}, ("made-up error line",)),
+        JobResult(JobOutcome.SKIPPED),
+    ]
+    calls = {"count": 0}
 
-    async def behave(context: JobContext) -> JobResult | None:
-        return results.get(context.match_id or "")
+    async def behave(_context: JobContext) -> JobResult | None:
+        result = turns[calls["count"] % 2]
+        calls["count"] += 1
+        return result
 
-    matches = [made_up_match("bad"), made_up_match("skip")]
-    setup = make_runner({LIVE: RecordingHandler(behave)}, matches=matches, rng=FixedRandom(0.0))
+    setup = make_runner(
+        {LIVE: RecordingHandler(behave)}, matches=[made_up_match("m1")], rng=FixedRandom(0.0)
+    )
     await setup.runner.start()
-    await setup.ticks(20)
+    await setup.ticks(40)
     await setup.runner.shutdown()
     stats = setup.runner.snapshot()["jobs"]["live_poll"]
     assert stats["failed"] >= 1
@@ -203,9 +236,9 @@ async def test_a_registered_live_poll_handler_gets_the_expected_context() -> Non
     await setup.ticks(3)
     await setup.runner.shutdown()
     context = handler.calls[0]
-    assert context.key == live_key("m1")
+    assert context.key == live_key()
     assert context.kind is JobKind.LIVE_POLL
-    assert context.match_id == "m1"
+    assert context.match_id is None  # A12 step 1: a source-level job has no match
     assert context.source is Source.FLASHSCORE
     assert context.now == START
 

@@ -202,5 +202,10 @@ def test_scheduler_run_a_short_simulated_run_calls_the_fake_live_handler_for_a_r
         await runner.shutdown()
 
     run_with_db(scenario)
-    assert chosen in {call.match_id for call in handler.calls}
+    # A12 step 1: the live poll is ONE job per source, so its context has no match id. The moved
+    # match (`chosen`) is the reason a window is open; the poll runs once per interval, not once
+    # per match.
+    assert chosen
+    assert handler.calls
     assert all(call.kind is JobKind.LIVE_POLL for call in handler.calls)
+    assert all(call.match_id is None for call in handler.calls)
