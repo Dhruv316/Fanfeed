@@ -7995,8 +7995,77 @@ The 39 errors are the KNOWN missing `tests/fixtures/tool_tests/HANDMADE_small.ha
 6. The live minute.
 7. Does the fixtures refresh run in the same process (a race with the live step gives a retryable error of the refresh).
 
+## A12a step 1: Render docs check, settings, service wiring (build 41)
+
+Step 1 of 3 of A12a. The scheduler runner can now run INSIDE the web service, but it is OFF unless `FANFEED_SCHEDULER_ENABLED=true`, `render.yaml` is unchanged, and `/health` is unchanged. Step 2 is the `/health` report and the integration test on a real PostgreSQL; step 3 is `render.yaml`, Docker and Render file tests, measurements, docs and deployment steps.
+
+### What I could run in this build
+Code: yes. ruff: yes. Local PostgreSQL: NO. Docker: NO. Internet: only through the web fetch tool (official Render pages); the shell has no general internet. The integration tests on PostgreSQL are therefore skipped here (as before).
+
+### The Render docs check (official pages, fetched 2026-12-16/17 through a fetch tool that returns a summary of the page, "stored copy"; the quotes are short quotes from that summary, not a byte-exact copy of the page)
+- Port. https://render.com/docs/web-services: "The default value of `PORT` is `10000` for all Render web services." "Every Render web service must bind to a port on host `0.0.0.0`." The service already reads `PORT` and binds `0.0.0.0` (A03). OK.
+- SIGTERM and shutdown wait. https://render.com/docs/deploys: Render stops an instance by "sending your application a `SIGTERM` signal"; it suggests a graceful shutdown (answer in-flight requests, close outbound connections, exit with status zero). If the process does not exit within its shutdown delay, Render sends `SIGKILL`. The default shutdown delay is 30 seconds, configurable up to 300 with `maxShutdownDelaySeconds` (https://render.com/docs/blueprint-spec: integer 1 to 300, default 30; for web services, private services and background workers). During a deploy the old instance gets SIGTERM 60 seconds after the new one is up (page: "After 60 seconds"). NOT on those pages: how long a free service gets when it spins down. I assume the same 30 seconds: UNVERIFIED.
+- Health check path. https://render.com/docs/health-checks: "Every few seconds" Render sends HTTP GET to the path (`healthCheckPath`, example `/health`); it must answer "within five seconds"; 2xx and 3xx are healthy, 4xx and 5xx are unhealthy. During a deploy new instances get no traffic until they pass; if not all pass within 15 minutes the deploy is cancelled and the old instances keep the traffic. After going live, Render restarts instances that fail the checks. The page does NOT say whether traffic stops before the restart, and does NOT say whether this applies to free services (UNVERIFIED for free). Consequence kept from A04: `/health` must answer 200 while the process is up, even with the database or a source in trouble. Nothing in this step changes that.
+- Variables in render.yaml on an ALREADY CREATED Blueprint service. https://render.com/docs/blueprint-spec: Blueprints can "create new environment variables or modify the values of existing ones"; variables omitted from the Blueprint are preserved; `sync: false` is prompted "only during the initial Blueprint creation" and is ignored on updates to an existing service ("add new secrets to existing services manually"). So, per the docs, a plain `value:` variable IS applied on the next sync of an existing Blueprint service, and a `sync: false` variable is NOT (this matches what the owner saw). The docs also warn not to hardcode secrets. I could not test it on the owner's service: UNVERIFIED in practice. For step 3 the safe plan is: a `value:` for the non-secret `FANFEED_SCHEDULER_ENABLED`, and the owner checks the Environment tab in the dashboard after the sync.
+- Free plan. https://render.com/docs/free: spin down after "15 minutes without receiving any inbound traffic" (HTTP requests and WebSocket messages count; spin-up takes about a minute); "Render might restart a Free web service at any time"; ephemeral filesystem; 750 free instance hours per workspace per month; Render "may suspend a free web service that makes unusually high volumes of outbound requests" (examples: external database, external APIs); no outbound traffic on ports 25, 465, 587. NOT on the page: CPU and RAM numbers (the 512 MB and about 0.15 CPU come from docs/03, not re-checked: UNVERIFIED). What matters for a background task inside the web service: a restart can come at any time (state lives in the database, as always); the UptimeRobot calls count as inbound traffic so the service stays awake; the outbound request volume is small (one live request per 30 to 60 seconds, see A12) but the "unusually high volumes of outbound requests" sentence is a risk to watch in step 3 (UNVERIFIED how Render measures it).
+
+### What changed
+New files: `config/service.py` (settings), `scheduler/service_status.py` (status holder), `scheduler/supervisor.py` (supervision), `scheduler/service_wiring.py` (builds the runner, handlers and source side for the service). Changed: `service.py` (composition: the lifespan joins the pool and the scheduler), `__main__.py` (validates the new settings before the startup line; startup line gets `scheduler_enabled`), `scheduler/runner.py` (one read-only property `last_tick_at`, nothing else). New tests: `test_service_settings.py` (34), `test_scheduler_supervisor.py` (18), `test_service_lifespan.py` (10), `test_service_wiring.py` (11), `test_service_event_loop.py` (5), `test_service_sigterm.py` (1), and fakes in `tests/fakes/service_fakes.py`. No earlier test was changed, weakened or deleted. No new dependency.
+
+### Settings (new, `config/service.py`; naming style FANFEED_<FIELD> as every other setting)
+- `FANFEED_SCHEDULER_ENABLED`: default false. Words true/false/1/0/yes/no/on/off (any case); anything else is a clear error naming the variable.
+- `FANFEED_SCHEDULER_START_DELAY_SECONDS`: default 10, range 0 to 300.
+- `FANFEED_SOURCES_FROM_SAMPLES`: default false. Development only. The service REFUSES to start (exit code 2, clear message, nothing logged) when it is true and `FANFEED_ENVIRONMENT` is `production`. It also refuses when the samples cannot be found (the Docker image does not contain `tests/fixtures`, so it can only work from the project folder anyway).
+- The scheduler, runner and live-update settings are read ONLY when the scheduler is enabled, so a wrong scheduler variable cannot change the start of a service whose scheduler is off.
+- NOTE: the prompt names the variables without the prefix (`SCHEDULER_ENABLED`); I used the project's `FANFEED_` prefix. Step 3 must use the prefixed names in `render.yaml`.
+
+### The wiring and the supervision rules
+- With the scheduler off: no runner, no supervisor, no fetcher; the lifespan is exactly the A04 one. Only a plain status holder in state `disabled` exists (so step 2 can read it from `app.state.scheduler_status`).
+- With it on and `DATABASE_URL` set: the lifespan opens the pool, then starts the supervisor task, which waits the delay on its own clock and only then builds the runner. The web server and `/health` never wait for it.
+- Each runner gets: the application's pool through a wrapper that never opens or closes it; ONE `ResilientFetcher` per source (all three sources, built from the existing factory, Flashscore at one attempt per call as in A09a); the fixtures refresh and live poll handlers (ratings poll: no handler, ignored by A09a). With `FANFEED_SOURCES_FROM_SAMPLES` the Flashscore adapters read the newest real live-list and finished-day samples through `ReplayFetcher` and no `CurlFetcher` is created.
+- Supervision: a runner that raises, returns without a stop request, or cannot be built is a crash: one safe log line (`scheduler_runner_ended`: error type; the message only for the project's own typed errors, redacted; never a body or secret), restart count +1, state `restarting`, wait 5, 10, 20, 40, 80, 160, 300, 300 ... seconds, then a NEW runner with NEW fetchers. A runner that ran 5 minutes or more starts the back-off over (my addition: so a rare crash after days does not wait long). A crash never reaches the web server.
+- Enabled without `DATABASE_URL`: state `not_configured`, one log line `scheduler_not_configured`, no runner, `/health` 200.
+- Status holder: states disabled, not_configured, starting, running, restarting, stopping; restart count; time of the last tick of the current (or last) runner. `running` means the runner was started, not that its first match-list read succeeded.
+- Shutdown (uvicorn handles SIGTERM, and on Windows Ctrl+C, then runs the lifespan exit): the supervisor asks the runner to stop (the A09a shutdown: no new jobs, grace time 10 s, cancel the rest, close fetchers); if that takes longer than the grace time plus 5 s it asks a second time (A09a prompt stop) and waits 5 s; then it cancels the task. Only after that the lifespan closes the pool. Order: jobs, fetchers, pool (tested). No signal handler of its own was added, so the A04 and A09a Windows lessons are not touched.
+
+### The parse measurement and the thread decision
+One parse of the real 600,120 byte live feed (`parse_live_states`, this machine, best of 5): 14.8 ms in the test run; a separate 30-run measurement gave a median of about 19 ms and a maximum of about 26 ms (A12 recorded 16 to 18 ms). That is under the 50 ms limit set for this step, so NO worker thread was added. The test `test_one_parse_of_the_live_feed_stays_short...` fails if the best of five exceeds 50 ms, so the decision is re-examined if it ever does. UNVERIFIED: the time on Render's 0.15 CPU, where the same work can take several times longer in wall time; even then `/health` has five seconds to answer. The documented bound: a job that awaits never delays `/health`; a job that burns the CPU for T seconds blocks it for about T seconds (both tested with a loop-lag meter).
+
+### Real output of the checks (this machine, Linux, Python 3.13)
+```
+uv sync --locked            Resolved 39 packages / Checked 37 packages
+uv run ruff check .         All checks passed!
+uv run ruff format --check .  430 files already formatted
+uv run mypy .               Success: no issues found in 412 source files
+uv run pytest               6271 passed, 111 skipped, 39 errors in 113 s
+uv run python -m fanfeed.tools.samples check   No rule violations.
+```
+The 39 errors are the KNOWN `HANDMADE_small.har` condition (the zip rule leaves `*.har` out; the file is missing here, they pass on the owner's machine); they stop nothing else and are not new. 111 skipped: mostly the PostgreSQL integration tests (TEST_DATABASE_URL is not set here) plus a few earlier sample-hint tests that skip with their own reason. The new tests skip none here.
+SHA-256 of every file in `tests/fixtures/`: 282 files before, 282 after, `diff` of the two lists empty: no sample differs. A real process with the scheduler off answered `/health` with 200 (`database: not_configured`) and its startup line differs from before only by `scheduler_enabled: false`.
+Real process, scheduler ON (test `test_service_sigterm.py`: sample switch on, database URL on a closed local port): `/health` 200 while the runner ran with the database down; SIGTERM to exit took 10.16 s (the runner waited its 10 s grace for a refresh job stuck on the missing database, then cancelled it), exit status "killed by SIGTERM" (-15), which is uvicorn's normal behavior (it re-raises the signal after a clean stop; source line `signal.raise_signal` in uvicorn/server.py), and the log shows `shutdown_complete`. 10 s is inside Render's 30 s default.
+
+### What was NOT verified
+Anything on Render (the service never ran there); the Render shutdown wait for free services; whether a plain `value:` variable is applied on the owner's existing service (docs say yes); PostgreSQL tests (no local database); Docker; Windows (the SIGTERM test is Linux only; Ctrl+C on Windows goes through the same lifespan but was not run); CPU and memory of the scheduler inside the web process; Flashscore from Render's address (a block is handled by the A06a cool-down, never tested live); wall time of the parse on 0.15 CPU.
+
+### Decisions and assumptions
+1. FastAPI's `TestClient` needs `httpx`, which is not in the lockfile and no dependency may be added, so the lifespan tests call the ASGI app directly in the same loop (like `test_service_and_pool.py`); one extra test runs the real process.
+2. The worst case for shutdown is uvicorn's wait for open connections (5 s) + runner grace 10 s + 5 s margin + 5 s prompt stop + pool close (up to 5 s) = about 30 s, equal to Render's default. A job that ignores cancellation is the only way to get there; step 3 can set `maxShutdownDelaySeconds` (docs: up to 300) if wanted.
+3. The live poll's in-memory hold state is lost when the supervisor restarts the runner (A12 says this only delays confirmations).
+4. The status holder exists even when the scheduler is off (plain data) so step 2 needs no special case.
+5. `main()` validates the service settings before the startup line, and `serve()` loads them again (cheap); the existing `test_main.py` replaces `serve` with a one-argument recorder, which fixed this shape.
+6. My own test run found one pollution problem: `main()` in a test leaves structlog writing to a closed capture; my settings test resets it after use.
+
+### Open problems
+- The fixtures refresh and the live poll now share one process and one pool (3 connections, A04): a slow refresh could use a connection the `/health` probe needs; step 2's integration test should check this.
+- The free plan's restart "at any time" and the "unusually high outbound requests" sentence: observe after the third deployment.
+- The `/health` report, the stale live data alert and the cool-down state in `/health` come in step 2.
+
+### Questions that block step 2
+1. What exactly should `/health` show for the scheduler (state, restarts, last tick, per-kind last outcome from `snapshot()`), and may the payload keys of the A03/A04 tests be extended (they are asserted exactly today)?
+2. Does the integration test run only on the owner's Docker PostgreSQL (as the A12 ones)?
+
 ## Owner steps for next build
-One step, in cmd: extract `build_40.zip` over the project folder, run the full check, then push.
+One step, in cmd: extract `build_41.zip` over the project folder, run the full check, then push. The scheduler must NOT be switched on yet: do not set `FANFEED_SCHEDULER_ENABLED` anywhere (not in Render, not in your cmd window). It is off by default, so after the push Render redeploys and the service behaves exactly as before.
 
 The full check (the 39 `HANDMADE_small.har` errors may stop it at `pytest`: they are known and pass on your machine, where the file exists; then run the last part alone):
 ```
@@ -8004,14 +8073,6 @@ uv sync --locked && uv run ruff check . && uv run ruff format --check . && uv ru
 ```
 Then push to GitHub:
 ```
-git add -A && git commit -m "A12 step 2, live handler, logging, end-to-end tests" && git push
+git add -A && git commit -m "A12a step 1, scheduler wiring (off by default)" && git push
 ```
-OPTIONAL but recommended (Docker Desktop running), so that the database tests really run. This uses the password `localpw1`, not `test` (with `test` the redaction turns the word "latest" into `la***` and two earlier tests fail; see A12 step 1). Each `set` is on its own line; the PostgreSQL major version is 16 (A04):
-```
-docker run -d --name fanfeed-pg -e POSTGRES_PASSWORD=localpw1 -e POSTGRES_DB=fanfeed_test -p 54329:5432 postgres:16
-set TEST_DATABASE_URL=postgresql://postgres:localpw1@localhost:54329/fanfeed_test
-uv run pytest tests\integration
-set TEST_DATABASE_URL=
-docker stop fanfeed-pg & docker rm fanfeed-pg
-```
-Paste the pytest summary line back (expected here: `98 passed, 6 skipped`).
+Expected pytest summary here: about `6271 passed, 111 skipped` (and `39 errors` only if the `.har` file is missing).

@@ -1,0 +1,286 @@
+"""Joins the scheduler runner to the web service (A12a step 1). Contains no scheduling rule.
+
+WHAT IT BUILDS
+- `build_source_side`: ONE `ResilientFetcher` per source from the existing factory (the real
+  `CurlFetcher` inside), the Flashscore fixtures adapter and the Flashscore live state adapter on
+  the Flashscore fetcher. With `from_samples` it builds two `ReplayFetcher`s over the real saved
+  samples instead, and the network client is never imported.
+- `build_runner`: the A09a `Runner` with the fixtures refresh and the live poll handlers on the
+  APPLICATION's pool. The ratings poll has no handler and is ignored by the runner (A09a).
+- `build_scheduler_service`: the status holder and the supervisor for the service lifespan.
+
+THE POOL IS SHARED, NOT OWNED. The runner would close its database at shutdown, but the pool
+belongs to the application: `_SharedDatabase` hands out connections and ignores open and close.
+The application's lifespan closes the pool AFTER the supervisor stopped the runner and the runner
+closed its fetchers, so the order at shutdown is: jobs, fetchers, pool.
+
+A RESTART BUILDS NEW FETCHERS. The runner closes the fetchers it was given when it ends, so the
+supervisor's factory builds a fresh source side for every runner. Building connects to nothing.
+The live poll's in-memory hold state is lost on a restart (A12: this only delays confirmations).
+
+Importing this module does nothing: no environment read, no network, no output.
+"""
+
+import random
+from collections.abc import Awaitable, Callable, Mapping
+from contextlib import AbstractAsyncContextManager
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+import structlog
+from psycopg import AsyncConnection
+
+from fanfeed.config.live_update import LiveUpdateSettings
+from fanfeed.config.runner import RunnerSettings
+from fanfeed.config.scheduler import SchedulerSettings
+from fanfeed.config.service import WiringConfig
+from fanfeed.config.settings import Settings
+from fanfeed.domain.enums import Source
+from fanfeed.pipeline.load_fixtures import REAL_HOOKS, FixturesAccess, load_fixtures
+from fanfeed.pipeline.load_fixtures_command import (
+    DEFAULT_SAMPLES_DIR,
+    CommandError,
+    build_samples_access,
+)
+from fanfeed.scheduler.clock import RunnerClock, SystemClock
+from fanfeed.scheduler.due_jobs import JobKind, RandomSource
+from fanfeed.scheduler.fixtures_job import LEAGUE_KEYS, FixturesRefresh
+from fanfeed.scheduler.jobs import HandlerRegistry
+from fanfeed.scheduler.live_job import (
+    LivePoll,
+    LiveStateSource,
+    build_live_poll_handler,
+    register_live_poll_handler,
+)
+from fanfeed.scheduler.match_reader import ConnectionSource, DatabaseMatchReader
+from fanfeed.scheduler.runner import Runner
+from fanfeed.scheduler.service_status import SchedulerState, SchedulerStatusHolder
+from fanfeed.scheduler.supervisor import RunnerFactory, RunnerSupervisor
+from fanfeed.shared.redact import secret_parts
+from fanfeed.sources.fetch.protocol import Fetcher
+from fanfeed.sources.flashscore.live_state_adapter import FlashscoreLiveStateAdapter
+from fanfeed.sources.flashscore.live_status_config import (
+    build_finished_tab_day_feed_url,
+    build_live_tab_day_feed_url,
+)
+from fanfeed.sources.replay import ReplayFetcher, ReplaySelection
+from fanfeed.sources.sample_listing import list_samples
+
+_log = structlog.get_logger("fanfeed.scheduler")
+
+
+class _SharedDatabase:
+    """The application's pool as the runner and the handlers see it. It never opens or closes it."""
+
+    def __init__(self, pool: ConnectionSource) -> None:
+        self._pool = pool
+
+    def connection(self) -> AbstractAsyncContextManager[AsyncConnection[Any]]:
+        return self._pool.connection()
+
+    async def open(self) -> None:
+        """The application's lifespan opened the pool already."""
+
+    async def close(self) -> None:
+        """The application's lifespan closes the pool, after the runner has stopped."""
+
+
+@dataclass(frozen=True, slots=True)
+class SourceSide:
+    """What the handlers read from: the fixtures access and the live state adapter.
+
+    `aclose` closes every fetcher of the side. It is idempotent and safe to call twice.
+    """
+
+    fixtures: FixturesAccess
+    live: LiveStateSource
+    aclose: Callable[[], Awaitable[None]]
+    fetchers: Mapping[Source, Fetcher]
+
+
+def _latest_sample(samples_dir: Path, what: str, state: str) -> str:
+    """The newest saved Flashscore day feed text sample of `what` and `state`."""
+    found = [
+        sample
+        for sample in list_samples(samples_dir, Source.FLASHSCORE, what=what, state=state)
+        if sample.extension == "txt"
+    ]
+    if not found:
+        raise CommandError(
+            f"FANFEED_SOURCES_FROM_SAMPLES: no saved Flashscore {what} {state} feed sample "
+            f"(.txt) was found under {samples_dir.name!r}. Run from the project folder."
+        )
+    return found[-1].name
+
+
+def _build_samples_side(samples_dir: Path) -> SourceSide:
+    """Replay of the real samples: the network client is never created."""
+    fixtures = build_samples_access(samples_dir, LEAGUE_KEYS)
+    live_replay = ReplayFetcher(
+        samples_dir,
+        Source.FLASHSCORE,
+        routes={
+            build_live_tab_day_feed_url(): ReplaySelection(
+                file_name=_latest_sample(samples_dir, "live_list", "live")
+            ),
+            build_finished_tab_day_feed_url(): ReplaySelection(
+                file_name=_latest_sample(samples_dir, "fixtures", "finished")
+            ),
+        },
+        on_exhausted="repeat_last",
+    )
+
+    async def aclose() -> None:
+        await fixtures.aclose()
+        await live_replay.aclose()
+
+    return SourceSide(fixtures, FlashscoreLiveStateAdapter(live_replay), aclose, {})
+
+
+def _build_network_side(settings: Settings) -> SourceSide:
+    """One `ResilientFetcher` per source around a `CurlFetcher`. Building connects to nothing.
+
+    The Flashscore attempts are set to 1 on a COPY of the settings (one request per call, the
+    A08b rule), exactly as the A09a command does.
+    """
+    from fanfeed.sources.default_adapters import build_registry
+    from fanfeed.sources.fetch.config import FetchConfig
+    from fanfeed.sources.fetch.curl_fetcher import CurlFetcher
+
+    config = FetchConfig.from_settings(settings)
+    inner = {source: CurlFetcher(source, config) for source in Source}
+    registry = build_registry(settings.model_copy(update={"flashscore_max_attempts": 1}), inner)
+    live = FlashscoreLiveStateAdapter(registry.fetcher(Source.FLASHSCORE))
+    return SourceSide(registry, live, registry.aclose, dict(registry.fetchers))
+
+
+def build_source_side(
+    settings: Settings, *, from_samples: bool, samples_dir: Path = DEFAULT_SAMPLES_DIR
+) -> SourceSide:
+    """The source side for one runner. With `from_samples` no network client is created."""
+    if from_samples:
+        return _build_samples_side(samples_dir)
+    return _build_network_side(settings)
+
+
+def build_handlers(
+    pool: ConnectionSource, side: SourceSide, live_update: LiveUpdateSettings
+) -> HandlerRegistry:
+    """The fixtures refresh and the live poll, both on the shared pool. Ratings: no handler."""
+    shared = _SharedDatabase(pool)
+    handlers = HandlerRegistry()
+    handlers.register(
+        JobKind.FIXTURES_REFRESH,
+        FixturesRefresh(
+            database=shared, access=side.fixtures, loader=load_fixtures, hooks=REAL_HOOKS
+        ),
+    )
+    live: LivePoll = build_live_poll_handler(
+        database=shared, adapter=side.live, settings=live_update
+    )
+    register_live_poll_handler(handlers, live)
+    return handlers
+
+
+def build_runner(
+    *,
+    settings: Settings,
+    config: WiringConfig,
+    pool: ConnectionSource,
+    clock: RunnerClock | None = None,
+    rng: RandomSource | None = None,
+    samples_dir: Path = DEFAULT_SAMPLES_DIR,
+) -> Runner:
+    """A new runner with a NEW source side. Raises `ValueError` when the scheduler is off."""
+    scheduler: SchedulerSettings | None = config.scheduler
+    runner_settings: RunnerSettings | None = config.runner
+    live_update = config.live_update
+    if scheduler is None or runner_settings is None or live_update is None:
+        raise ValueError("the scheduler settings were not loaded (the scheduler is off)")
+    side = build_source_side(
+        settings, from_samples=config.service.sources_from_samples, samples_dir=samples_dir
+    )
+    shared = _SharedDatabase(pool)
+    secrets = (
+        []
+        if settings.database_url is None
+        else secret_parts(settings.database_url.get_secret_value())
+    )
+    return Runner(
+        settings=scheduler,
+        runner_settings=runner_settings,
+        handlers=build_handlers(pool, side, live_update),
+        database=shared,
+        read_matches=DatabaseMatchReader(shared, scheduler),
+        clock=clock if clock is not None else SystemClock(),
+        rng=rng if rng is not None else random.Random(),
+        fetcher_closers=[side.aclose],
+        secrets=secrets,
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class SchedulerService:
+    """What the service lifespan holds: the status and, when the scheduler runs, the supervisor."""
+
+    status: SchedulerStatusHolder
+    supervisor: RunnerSupervisor | None
+
+    def start(self) -> None:
+        if self.supervisor is not None:
+            self.supervisor.start()
+
+    async def stop(self) -> None:
+        if self.supervisor is not None:
+            await self.supervisor.stop()
+
+
+def build_scheduler_service(
+    settings: Settings,
+    config: WiringConfig,
+    pool: ConnectionSource | None,
+    *,
+    runner_factory: RunnerFactory | None = None,
+    clock: RunnerClock | None = None,
+) -> SchedulerService:
+    """The scheduler side of the service.
+
+    - switch off: only a status holder in state `disabled`; no supervisor, no runner, no fetcher.
+    - switch on and no database (`pool` is None): state `not_configured`, one log line, nothing
+      else.
+    - switch on with a database: a supervisor (state `starting`) that builds runners with
+      `runner_factory` (tests) or the real `build_runner`.
+    """
+    service = config.service
+    if not service.scheduler_enabled:
+        return SchedulerService(SchedulerStatusHolder(SchedulerState.DISABLED), None)
+    if pool is None:
+        _log.warning(
+            "scheduler_not_configured",
+            reason="FANFEED_SCHEDULER_ENABLED is true but DATABASE_URL is not set",
+        )
+        return SchedulerService(SchedulerStatusHolder(SchedulerState.NOT_CONFIGURED), None)
+    runner_settings = config.runner
+    if runner_settings is None:
+        raise ValueError("the runner settings were not loaded (the scheduler is off)")
+    the_clock = clock if clock is not None else SystemClock()
+    secrets = (
+        []
+        if settings.database_url is None
+        else secret_parts(settings.database_url.get_secret_value())
+    )
+    status = SchedulerStatusHolder(SchedulerState.STARTING)
+
+    def real_factory() -> Runner:
+        return build_runner(settings=settings, config=config, pool=pool)
+
+    supervisor = RunnerSupervisor(
+        factory=runner_factory if runner_factory is not None else real_factory,
+        status=status,
+        clock=the_clock,
+        start_delay_seconds=service.scheduler_start_delay_seconds,
+        stop_grace_seconds=runner_settings.shutdown_grace_seconds,
+        secrets=secrets,
+    )
+    return SchedulerService(status, supervisor)

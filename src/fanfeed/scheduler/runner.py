@@ -457,6 +457,11 @@ class Runner:
     def stop_requested(self) -> bool:
         return self._stop.is_set()
 
+    @property
+    def last_tick_at(self) -> datetime | None:
+        """The clock time of the last tick, or None before the first one (A12a, read-only)."""
+        return self._last_tick_at
+
     async def run(self, *, duration: timedelta | None = None) -> None:
         """Start, tick until a stop is requested (or `duration` has passed), then shut down."""
         await self.start()
