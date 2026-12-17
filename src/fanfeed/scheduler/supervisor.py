@@ -167,6 +167,7 @@ class RunnerSupervisor:
         try:
             runner = self._factory()
             self._current = runner
+            self._status.watch_runner(runner)
             self._status.watch_ticks(lambda: runner.last_tick_at if runner else None)
             self._status.set_state(SchedulerState.RUNNING)
             await runner.run()

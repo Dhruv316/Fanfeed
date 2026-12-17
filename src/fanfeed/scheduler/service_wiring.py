@@ -24,7 +24,7 @@ Importing this module does nothing: no environment read, no network, no output.
 import random
 from collections.abc import Awaitable, Callable, Mapping
 from contextlib import AbstractAsyncContextManager
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
@@ -37,6 +37,7 @@ from fanfeed.config.scheduler import SchedulerSettings
 from fanfeed.config.service import WiringConfig
 from fanfeed.config.settings import Settings
 from fanfeed.domain.enums import Source
+from fanfeed.monitoring.scheduler_report import SchedulerReport
 from fanfeed.pipeline.load_fixtures import REAL_HOOKS, FixturesAccess, load_fixtures
 from fanfeed.pipeline.load_fixtures_command import (
     DEFAULT_SAMPLES_DIR,
@@ -46,6 +47,12 @@ from fanfeed.pipeline.load_fixtures_command import (
 from fanfeed.scheduler.clock import RunnerClock, SystemClock
 from fanfeed.scheduler.due_jobs import JobKind, RandomSource
 from fanfeed.scheduler.fixtures_job import LEAGUE_KEYS, FixturesRefresh
+from fanfeed.scheduler.health_report import (
+    RecordingFixturesAccess,
+    RecordingLiveSource,
+    SourceTelemetry,
+    build_scheduler_report,
+)
 from fanfeed.scheduler.jobs import HandlerRegistry
 from fanfeed.scheduler.live_job import (
     LivePoll,
@@ -191,6 +198,7 @@ def build_runner(
     clock: RunnerClock | None = None,
     rng: RandomSource | None = None,
     samples_dir: Path = DEFAULT_SAMPLES_DIR,
+    telemetry: SourceTelemetry | None = None,
 ) -> Runner:
     """A new runner with a NEW source side. Raises `ValueError` when the scheduler is off."""
     scheduler: SchedulerSettings | None = config.scheduler
@@ -201,6 +209,13 @@ def build_runner(
     side = build_source_side(
         settings, from_samples=config.service.sources_from_samples, samples_dir=samples_dir
     )
+    if telemetry is not None:
+        telemetry.attach(side.fetchers)
+        side = replace(
+            side,
+            fixtures=RecordingFixturesAccess(side.fixtures, telemetry),
+            live=RecordingLiveSource(side.live, telemetry),
+        )
     shared = _SharedDatabase(pool)
     secrets = (
         []
@@ -226,6 +241,14 @@ class SchedulerService:
 
     status: SchedulerStatusHolder
     supervisor: RunnerSupervisor | None
+    enabled: bool = False
+    telemetry: SourceTelemetry = field(default_factory=SourceTelemetry)
+
+    def report(self) -> SchedulerReport:
+        """The `scheduler` object of `/health`. In-memory counters only."""
+        return build_scheduler_report(
+            enabled=self.enabled, status=self.status, telemetry=self.telemetry
+        )
 
     def start(self) -> None:
         if self.supervisor is not None:
@@ -260,7 +283,7 @@ def build_scheduler_service(
             "scheduler_not_configured",
             reason="FANFEED_SCHEDULER_ENABLED is true but DATABASE_URL is not set",
         )
-        return SchedulerService(SchedulerStatusHolder(SchedulerState.NOT_CONFIGURED), None)
+        return SchedulerService(SchedulerStatusHolder(SchedulerState.NOT_CONFIGURED), None, True)
     runner_settings = config.runner
     if runner_settings is None:
         raise ValueError("the runner settings were not loaded (the scheduler is off)")
@@ -272,8 +295,10 @@ def build_scheduler_service(
     )
     status = SchedulerStatusHolder(SchedulerState.STARTING)
 
+    telemetry = SourceTelemetry()
+
     def real_factory() -> Runner:
-        return build_runner(settings=settings, config=config, pool=pool)
+        return build_runner(settings=settings, config=config, pool=pool, telemetry=telemetry)
 
     supervisor = RunnerSupervisor(
         factory=runner_factory if runner_factory is not None else real_factory,
@@ -283,4 +308,4 @@ def build_scheduler_service(
         stop_grace_seconds=runner_settings.shutdown_grace_seconds,
         secrets=secrets,
     )
-    return SchedulerService(status, supervisor)
+    return SchedulerService(status, supervisor, True, telemetry)

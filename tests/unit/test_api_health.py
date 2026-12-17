@@ -17,7 +17,9 @@ from fanfeed.config.settings import Settings
 from fanfeed.monitoring import ProcessStats
 
 # CHANGED in A04: `database` was added to the body. The older keys are still required.
+# CHANGED in A12a step 2: `scheduler` was added to the body.
 EXPECTED_KEYS = {"status", "environment", "uptime_seconds", "memory_mb", "cpu_seconds", "database"}
+EXPECTED_KEYS |= {"scheduler"}
 
 
 async def call(app: ASGIApp, method: str, path: str) -> tuple[int, dict[str, str], bytes]:
@@ -90,7 +92,9 @@ async def test_values_come_from_the_clock_and_the_stats_reader() -> None:
         stats_reader=lambda: fixed_stats(61.3, 2.5),
     )
     _status, _headers, body = await call(app, "GET", "/health")
-    assert json.loads(body) == {
+    data = json.loads(body)
+    assert data.pop("scheduler")["state"] == "disabled"  # CHANGED in A12a step 2
+    assert data == {
         "status": "ok",
         "environment": "staging",
         "uptime_seconds": 7.5,

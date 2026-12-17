@@ -9,6 +9,7 @@ from fastapi import FastAPI
 from fanfeed.api.health import build_health_router
 from fanfeed.config.settings import Settings
 from fanfeed.monitoring import DatabaseHealthChecker, ProcessStats, read_process_stats
+from fanfeed.monitoring.scheduler_report import SchedulerReport
 
 
 def create_app(
@@ -18,6 +19,7 @@ def create_app(
     stats_reader: Callable[[], ProcessStats] = read_process_stats,
     database_probe: Callable[[], Awaitable[None]] | None = None,
     lifespan: Callable[[FastAPI], AbstractAsyncContextManager[None]] | None = None,
+    scheduler_reader: Callable[[], SchedulerReport] | None = None,
 ) -> FastAPI:
     """Build the app. `clock` and `stats_reader` are injectable so tests are deterministic.
 
@@ -37,6 +39,7 @@ def create_app(
             clock=clock,
             stats_reader=stats_reader,
             database_checker=DatabaseHealthChecker(database_probe),
+            scheduler_reader=scheduler_reader,
         )
     )
     return app

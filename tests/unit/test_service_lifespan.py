@@ -87,6 +87,7 @@ async def test_disabled_creates_no_scheduler_objects(_fake_database: list[str]) 
         "uptime_seconds",
         "memory_mb",
         "cpu_seconds",
+        "scheduler",  # CHANGED in A12a step 2
         "database",
     }
 

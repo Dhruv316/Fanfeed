@@ -8,10 +8,11 @@ DATABASE_URL), `starting` (the start delay, or a runner being built), `running`,
 (a runner ended unexpectedly, waiting to start the next one) and `stopping` (shutdown began).
 """
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import datetime
 from enum import StrEnum
+from typing import Any
 
 
 class SchedulerState(StrEnum):
@@ -39,6 +40,7 @@ class SchedulerStatusHolder:
         self._state = state
         self._restarts = 0
         self._last_tick: Callable[[], datetime | None] | None = None
+        self._runner: object | None = None
 
     def read(self) -> SchedulerStatus:
         """An immutable snapshot. Cheap: no query, no I/O."""
@@ -54,3 +56,15 @@ class SchedulerStatusHolder:
     def watch_ticks(self, last_tick: Callable[[], datetime | None] | None) -> None:
         """Say where the last tick time comes from (the current runner), or None for no runner."""
         self._last_tick = last_tick
+
+    def watch_runner(self, runner: object) -> None:
+        """The current runner. It is kept after it ends, until the next one is built."""
+        self._runner = runner
+
+    def runner_snapshot(self) -> Mapping[str, Any] | None:
+        """The counters of the watched runner, or None when there is none. May raise."""
+        snapshot = getattr(self._runner, "snapshot", None)
+        if snapshot is None:
+            return None
+        data: Mapping[str, Any] = snapshot()
+        return data

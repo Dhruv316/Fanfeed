@@ -46,6 +46,7 @@ def build_app(
         settings,
         database_probe=None if database is None else database.probe,
         lifespan=_lifespan(database, scheduler),
+        scheduler_reader=scheduler.report,
     )
     app.state.scheduler_status = scheduler.status
     return app

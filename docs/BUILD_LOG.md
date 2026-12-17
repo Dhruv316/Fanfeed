@@ -8064,15 +8064,72 @@ Anything on Render (the service never ran there); the Render shutdown wait for f
 1. What exactly should `/health` show for the scheduler (state, restarts, last tick, per-kind last outcome from `snapshot()`), and may the payload keys of the A03/A04 tests be extended (they are asserted exactly today)?
 2. Does the integration test run only on the owner's Docker PostgreSQL (as the A12 ones)?
 
-## Owner steps for next build
-One step, in cmd: extract `build_41.zip` over the project folder, run the full check, then push. The scheduler must NOT be switched on yet: do not set `FANFEED_SCHEDULER_ENABLED` anywhere (not in Render, not in your cmd window). It is off by default, so after the push Render redeploys and the service behaves exactly as before.
+## A12a step 2: /health scheduler report (build 41)
 
-The full check (the 39 `HANDMADE_small.har` errors may stop it at `pytest`: they are known and pass on your machine, where the file exists; then run the last part alone):
+### What I could run
+Code: yes. ruff: yes. PostgreSQL: yes, a throw-away local 16.15 (not 17 as in the README). Docker: no. Internet: package mirrors only; no request to any source.
+
+### What changed
+New: `monitoring/scheduler_report.py` (typed shape), `scheduler/health_report.py` (builder, error codes, adapter wrappers), `tests/unit/test_health_scheduler.py` (20), `tests/integration/test_health_scheduler_integration.py` (1).
+Changed: `api/health.py`, `api/app.py` (injected `scheduler_reader`), `service.py` (passes it), `scheduler/service_status.py` (`watch_runner`, `runner_snapshot`), `scheduler/supervisor.py` (one line: watch the runner), `scheduler/service_wiring.py` (telemetry, `SchedulerService.report`).
+Old tests changed (required: they assert the exact key set, and `scheduler` is a new key; no assertion removed): `test_api_health.py` (`EXPECTED_KEYS`, and the whole-body test checks `scheduler.state` then the old body), `test_service_lifespan.py` (key set).
+
+### The `/health` shape (`scheduler` object; null means that part could not be read)
+| field | meaning |
+|---|---|
+| enabled | the switch |
+| state | disabled, not_configured, starting, running, restarting, stopping |
+| restarts | runner restarts |
+| last_tick_at | last tick of the current or last runner |
+| windows_open, live_matches | from the runner's cached match list |
+| jobs.fixtures_refresh / live_poll | started, ok, failed (includes timed_out), skipped_overlap, timed_out, last_outcome, last_run_at (finish time), summary (numbers and flag codes) |
+| sources.flashscore / rubiscore / scores365 | ok, blocked, failed, retried, consecutive_failures, last_success_at, breaker, cooldown_ends_at, last_error (blocked, timeout, changed_format, empty, cooldown, other) |
+
+### The endpoint is public
+It reveals the environment, uptime, memory, CPU time, database state and latency, whether the scheduler runs, how often it restarted, activity counts and times (so when matches are on), and which sources block or fail us, with cool-down end times. No names, URLs, messages, secrets or minute. Decide at B13 whether to restrict it.
+
+### Measured
+Enabled report: 1,337 bytes (test bound 3,000). Real process, scheduler off: 200 in 4.7 ms. Not measured on Render.
+
+### Integration result
+230 matches loaded. Live feed: 9 mapped, 0 unmapped; the first poll wrote 6 rows; later polls wrote 0 (rows identical, `xmin` and `updated_at` included). Pool closed after shutdown.
+
+### Real output
+```
+uv sync --locked               ok
+uv run ruff check .            All checks passed!
+uv run ruff format --check .   434 files already formatted
+uv run mypy .                  Success: no issues found in 416 source files
+uv run pytest                  6292 passed, 112 skipped, 39 errors (HANDMADE_small.har missing, known)
+samples check (run separately) No rule violations.
+pytest tests/integration (PostgreSQL 16)   99 passed, 6 skipped
+```
+Sample checksums: 282 files before and after, no difference.
+
+### NOT verified
+Render, Supabase, Docker, Windows, PostgreSQL 17, CPU and memory on the real host, any live source.
+
+### Decisions and assumptions
+1. Counts belong to the current or last runner: a restart starts them again (`restarts` shows it).
+2. `last_error` stays after a later success; `consecutive_failures` shows recovery. A parser error (changed format, empty) sets `last_error` but not the fetch counters.
+3. With sources from samples there are no network fetchers, so source counts stay 0.
+4. `flag_minute_unavailable` and the per-league text entries are left out of the public summary.
+
+### Open problems
+- Two tests in `test_load_fixtures_command_integration.py` fail when the database password is `test`: log redaction also replaces "test" inside words such as "latest". They fail the same way on the unchanged input zip. Use another password; a fix is a later step.
+- A database created with SQL_ASCII encoding makes the fixtures refresh fail (my first local run). Docker and Supabase use UTF8.
+
+## Owner steps for next build
+One step, in cmd. Extract `build_41.zip` over the project folder, run the full check, then push. Do NOT switch the scheduler on yet. Render redeploys with the scheduler off; `/health` only gains a `scheduler` object with `enabled: false`.
 ```
 uv sync --locked && uv run ruff check . && uv run ruff format --check . && uv run mypy . && uv run pytest && uv run python -m fanfeed.tools.samples check
+git add -A && git commit -m "A12a step 2, health scheduler report" && git push
 ```
-Then push to GitHub:
+Optional but recommended, with Docker Desktop running (paste back the pytest summary):
 ```
-git add -A && git commit -m "A12a step 1, scheduler wiring (off by default)" && git push
+docker run -d --name fanfeed-pg -e POSTGRES_PASSWORD=fanfeedpw -e POSTGRES_DB=fanfeed_test -p 54329:5432 postgres:17
+set TEST_DATABASE_URL=postgresql://postgres:fanfeedpw@localhost:54329/fanfeed_test
+uv run pytest tests\integration
+set TEST_DATABASE_URL=
+docker stop fanfeed-pg & docker rm fanfeed-pg
 ```
-Expected pytest summary here: about `6271 passed, 111 skipped` (and `39 errors` only if the `.har` file is missing).
