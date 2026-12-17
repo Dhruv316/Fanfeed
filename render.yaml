@@ -27,3 +27,13 @@ services:
         value: INFO
       - key: DATABASE_URL
         sync: false
+      # The scheduler (fixtures refresh and live poll) runs inside this web service ONLY when
+      # this is "true". It stays "false" in git on purpose: per Render's Blueprint docs a plain
+      # `value:` variable is applied on the next sync, so a push must never switch it on by
+      # accident. To switch it on (a separate, deliberate step): change "false" to "true" on
+      # the line below and push. The steps are in docs/BUILD_LOG.md, section
+      # "Owner steps for next build", Part B. To switch it off again: put "false" back and push.
+      # UNVERIFIED in practice: that the owner's existing service takes the change from the file
+      # (check the Environment tab in the dashboard after the sync).
+      - key: FANFEED_SCHEDULER_ENABLED
+        value: "false"

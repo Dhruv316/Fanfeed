@@ -10,6 +10,8 @@ Supabase Postgres -> Supabase Realtime -> React Native app (live changes)
 App -> FastAPI REST (snapshot when opening or reconnecting)
 UptimeRobot -> /health every 5 min (keeps the host awake and emails us on failure)
 ```
+The scheduler runs inside the web service process and event loop, started only by the `FANFEED_SCHEDULER_ENABLED` setting (default false), supervised with restarts, and shut down cleanly on SIGTERM before the database pool closes (A12a). `/health` reports its state.
+
 App flow: fetch a snapshot over REST first, then subscribe to Realtime for changes. Mobile connections drop, and Realtime only delivers changes after the subscription starts.
 
 ## Folder structure (proposed, in the project root)

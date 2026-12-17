@@ -8119,17 +8119,169 @@ Render, Supabase, Docker, Windows, PostgreSQL 17, CPU and memory on the real hos
 - Two tests in `test_load_fixtures_command_integration.py` fail when the database password is `test`: log redaction also replaces "test" inside words such as "latest". They fail the same way on the unchanged input zip. Use another password; a fix is a later step.
 - A database created with SQL_ASCII encoding makes the fixtures refresh fail (my first local run). Docker and Supabase use UTF8.
 
+## A12a step 3: render.yaml, measurements, deployment (build 41)
+
+Step 3 of 3, the last of A12a. `render.yaml` gets the scheduler switch (value `"false"`), two test files guard it, the service was run as a real process with the scheduler on and off and measured, and the docs and the deployment steps are written.
+
+### What I could run in this build
+Code: yes. ruff: yes. Local PostgreSQL: yes, a throw-away 16.15 (not 17 as in the README; UTF8). Docker: the client and a daemon that I could start, but NO image could be built or run: the registries (`registry-1.docker.io`, `ghcr.io`) are refused by this sandbox's network rules, and the Dockerfile needs `python:3.13-slim` and `ghcr.io/astral-sh/uv:0.13.10`. So every Docker step is NOT run. Internet: package mirrors only; no request to any source or to Render. Instead of the container I ran the same entry point (`python -m fanfeed`) as a real process, with the same environment variables the container would get (see "Rehearsal").
+
+### What changed
+- `render.yaml`: ONE added variable, `FANFEED_SCHEDULER_ENABLED` with the value `"false"`, and a comment block saying how it is switched on and off (the owner steps, Part B). One service, plan free, `healthCheckPath: /health`, `FANFEED_ENVIRONMENT`, `FANFEED_LOG_LEVEL` and `DATABASE_URL` (`sync: false`) unchanged; no secret value. The name has the project's `FANFEED_` prefix (step 1 recorded this: the prompt's `SCHEDULER_ENABLED` is read by the code as `FANFEED_SCHEDULER_ENABLED`).
+- `Dockerfile`: UNCHANGED. Nothing needs it: the CMD already starts `python -m fanfeed`, the scheduler is off by default, and the image holds no samples (so `FANFEED_SOURCES_FROM_SAMPLES` cannot work in it, and the service refuses it, see below).
+- New tests (offline, no network): `tests/unit/test_render_blueprint.py` (7): one web service, free plan, docker runtime, same Dockerfile path and health check path (exactly one), the three earlier variables unchanged (`DATABASE_URL` has `sync: false` and no value), `FANFEED_SCHEDULER_ENABLED` present exactly once with the value `"false"`, that value read through `load_service_settings("production", ...)` gives the scheduler off, the sample switch is not in the file, the comments name `"true"`, `"false"` and the owner steps section, and no secret in the file (no `postgres://` URL, no `user:password@`, no JWT-like `eyJ...`, no `sk_`/`pk_` key, no 32+ character token, no `password`, `secret`, `token` or `api_key` assignment). `tests/unit/test_scheduler_switch_default.py` (7 cases): the model default and the field default are false; an empty environment gives the scheduler off for local, production and staging and no scheduler, runner or live settings are read; other variables alone (including `DATABASE_URL` and the delay) never switch it on; the real process environment without the variable gives off; only an explicit true word switches it on. The first run of the render test caught my own comment: it wrapped the phrase "Owner steps for next build" over two lines, so I re-wrapped the comment (the test was not changed).
+- No earlier test was changed, weakened or deleted (the existing `test_docker_files.py` passes unchanged). No new dependency. No change to the `/health` shape, the settings or the wiring.
+
+### Docs edited (each one)
+- `docs/03_TECH_STACK.md`: one line under consequence 1 (the scheduler runs inside the web service process, started by `FANFEED_SCHEDULER_ENABLED`, supervised, clean shutdown on SIGTERM).
+- `docs/04_ARCHITECTURE.md`: one paragraph under the flow diagram (the same statement). No other change.
+- `docs/07_ROADMAP_AND_BUILD_PLAN.md`: no change needed. The A12a row already reads "scheduler wired into the service, health report, Render config, THIRD DEPLOYMENT, resource measurements", and A14 already depends on A12a (and A13c). Note for the reader of that row: its "done when" (a match updates the database on Render) can only be seen by the owner on the first matchday after the switch-on (Part B).
+- `docs/08_DECISIONS_LOG.md`: D66 (same process and event loop, started only by the setting, supervised), D67 (`/health` stays 200 and reports the scheduler and sources without secrets or message text), D68 (`FANFEED_SOURCES_FROM_SAMPLES` is development only and refused in production), D69 (the scheduler is switched on by a separate deliberate step, the file holds `"false"` until then). No earlier decision changed.
+- `docs/09_OPEN_ITEMS.md`: the Render CPU row changed (kept, not removed): the idle numbers come from A12a, the final answer from A20. Six rows added: Flashscore and Render's address; the real content type of the day feed and how it shows in `/health`; the Render documentation points marked UNVERIFIED; the public `/health` payload (B13); the empty or quoted `FANFEED_SCHEDULER_ENABLED` value stops the start; what A12 left open (live window, extra request throttle, rescheduled postponed match). The live minute was already an open item and was not duplicated.
+- `README.md`: three rows in the settings table and one new section, "Run the scheduler inside the service, locally", with cmd commands (each `set` on its own line, how to unset, and the Docker commands). No other change (the older sentence "It is NOT part of the Render service yet" in the section after it and the `/health` paragraph that lists no `scheduler` object are now out of date; I left them because the prompt says no other README change).
+- `.env.example` was not touched (not in the list of this step); it does not yet list the three new settings.
+
+### Rehearsal (real `python -m fanfeed` processes, this Linux machine, Python 3.13.18; scratch script outside the project)
+| case | result |
+|---|---|
+| scheduler OFF (`FANFEED_SCHEDULER_ENABLED=false`), no database | `/health` 200 after 0.52 s, `scheduler.enabled: false`, `state: "disabled"`, 148 probes all 200, exit on SIGTERM (status -15, uvicorn's normal) |
+| scheduler ON, NO database, no samples (the container case) | 200, `scheduler.enabled: true`, `state: "not_configured"`, one log line `scheduler_not_configured`, database `not_configured`, memory 61.9 MB, no fetcher built |
+| scheduler ON, sample switch ON, no database | 200 after 0.38 s, `state: "not_configured"`, 62.3 MB |
+| scheduler ON, sample switch ON, local PostgreSQL 16 (230 matches loaded from the samples) | 200 after 0.40 s; `state` `starting` (the 10 s start delay), then `running`; the first fixtures refresh: 1 started, 1 ok, `{"inserted": 0, "updated": 0, "unchanged": 230, "held": 0, "leagues_failed": 0}`; `windows_open: 0` today, so no live poll |
+| same, with 3 test matches moved in MY throw-away database to kickoff 30 minutes ago (made-up data) | `windows_open: 7`, `live_matches: 4`; live poll 12 started, 12 ok, 0 failed, 0 overlaps; the first poll applied 6 (database afterwards: 4 live, 2 finished, 224 not started), later polls `applied: 0`, `no_change: 9`, `mapped: 9`, `unmapped: 0`, flag `kickoff_suspect` 4 (the sample kickoffs are old) |
+| bad values | `FANFEED_SCHEDULER_ENABLED` empty or `"false"` WITH quote marks: exit code 2, message "must be true or false (got ...)", the service does not start. `false` or `False`: starts with `scheduler_enabled: false` |
+| `FANFEED_SOURCES_FROM_SAMPLES=true` in a folder without the samples (like the image) | exit code 2, "the samples folder 'flashscore' was not found under 'fixtures'" |
+Docker part of the task (`docker build`, container with the scheduler on, container with it off, `docker stats`): NOT run. The cmd commands for the owner are in `README.md`. The prompt asked for the sample switch in the container; it cannot work there (the image has no samples) and the container case is "scheduler on, no database" as in the second row.
+
+### Measurements (all "measured by me" unless stated; Linux container, Python 3.13.18, 2 vCPU, NOT Render, NOT Windows; sources replayed from samples so no network cost; the venv has the dev packages, the image has not)
+| what | value | marked |
+|---|---|---|
+| startup to the first `/health` answer | 0.38 to 0.52 s (5 starts, scheduler on or off) | measured by me |
+| memory right after start, scheduler on with database | 67.3 MB | measured by me |
+| memory after 5 minutes idle (REAL 5 minutes, not simulated), scheduler on | 68.9 MB (68.9 from the 30 s sample to the 300 s sample: no growth) | measured by me |
+| memory while a match is polled (3.5 min) | 68.6 to 69.3 MB | measured by me |
+| memory, scheduler off | 65.1 to 65.2 MB | measured by me |
+| CPU seconds at the first `/health` (scheduler on, database) | 0.39 | measured by me |
+| idle CPU rate, scheduler on (240 s, from the 60 s to the 300 s sample, `/health` probed every 5 s) | 0.40 CPU s in 240 s = 1.67 ms per second = 0.10 CPU s per minute | measured by me |
+| CPU rate while a match is polled (210 s, `/health` probed every 5 s, 12 live polls in the 280 s run, about 3 per minute) | 0.65 CPU s in 210 s = 3.1 ms per second = 0.19 CPU s per minute | measured by me |
+| extra CPU per live poll, whole process, derived | (0.19 - 0.10) / 3 = about 30 ms (handler, parse, SQL driver and the requests of the replay) | derived from the two rates |
+| CPU of one `/health` call, derived | about 1 ms ((1.30 - 0.36 CPU s, minus about 0.2 s of scheduler work) / 687 probes) | derived, rough |
+| `/health` response time under 10 probes per second for 70 s (687 probes, during 3 live polls and the first refresh) | median 1.8 ms, p99 3.7 ms, max 5.8 ms (an earlier run with a probe every 5 s: max 14.5 ms in the first minute) | measured by me |
+| event loop lag | NOT measured inside the real process. The response time above is an upper bound of the lag that the probes saw (about 6 ms). The step 1 tests bound it: an awaiting job never delays `/health`; one parse of the live feed blocks the loop about 15 to 26 ms | proxy only |
+| per-run CPU of the live handler (re-run of `test_live_handler_speed.py -s`, this build) | handler, fakes, 20 matches: first run 0.54 ms, steady 0.18 ms; 400 matches: 4.67 ms and 2.64 ms; parse of the real 600,120 byte feed: 16.26 ms (A12 recorded 0.80/0.22, 5.81/3.16 and 18.17 ms on another run) | measured by me |
+| the same on a budget of 0.15 CPU | 0.15 x 15,000 ms = 2,250 ms of CPU per 15 s tick; 2.64 + 16.26 = 18.9 ms per poll = 0.84 % of it | arithmetic |
+| size of the `/health` body, scheduler on | 1,284 to 1,545 bytes (the step 2 bound is 3,000) | measured by me |
+| SIGTERM to exit with the runner busy on a missing database | about 10.2 s (step 1 test, Linux), inside Render's assumed 30 s | measured in step 1 |
+| `docker stats`, memory and CPU in the container, anything on Render | NOT measured | NOT measured |
+
+### What to compare on Render (read the same fields in `/health`; times from the browser)
+Render's 0.15 CPU is 0.15 CPU seconds per wall second, so at most 0.15 x 60 = 9 CPU seconds per minute (the share as a hard cap is UNVERIFIED, docs/03). The rate is `(cpu_seconds now - cpu_seconds before) / (uptime_seconds now - uptime_seconds before) x 60`, both numbers from the two JSONs. Example: first JSON `cpu_seconds` 1.0 at `uptime_seconds` 600, second JSON 2.2 at 1200 gives (2.2 - 1.0) / 600 x 60 = 0.12 CPU s per minute. A restart resets both (uptime small).
+| what to read | expected here (my numbers; Render may be slower) | look closer | PROBLEM for 512 MB and about 0.15 CPU |
+|---|---|---|---|
+| `memory_mb`, idle (scheduler on, no match) | 65 to 70 | above 150 (2x) | above 350 (70 % of 512), or a rise of more than 50 MB between the first JSON and the one after an hour |
+| CPU rate, idle | 0.10 CPU s per minute (1 % of the 9) | above 0.5 (5x, 6 % of the 9) | above 2.0 (22 % of the 9: something is spinning) |
+| CPU rate, during a live match | 0.19 per minute (2 % of the 9) | above 1.0 (11 % of the 9) | above 4.5 (half of the 9: `/health` may need seconds, and Render gives 5 s) |
+| `/health` reply time (`curl.exe -s -o NUL -w "%{time_total}\n" URL`) | well under 0.1 s on a woken service | above 1 s | above 5 s (the Render limit; the deploy is cancelled or the instance restarted, UNVERIFIED for free) |
+| `scheduler.state` | `running` | `starting` after more than a minute | `restarting` or `not_configured` while `DATABASE_URL` is set |
+| `scheduler.last_tick_at` | within a few seconds of the time you read it (tick 2 s) | older than 30 s | older than 2 minutes with `state: running` (the loop is stuck or starved) |
+| `jobs.fixtures_refresh` | 1 started, 1 ok soon after the start, `summary.leagues_failed: 0` | `failed` above 0 | `failed` grows each time |
+| `jobs.live_poll` with no match | `started: 0`, `windows_open: 0` (normal) | | |
+| `jobs.live_poll` during a match | `windows_open` 1 or more, `started` grows by 3 to 4 a minute (15 s plus up to 5 s jitter), `ok` equals `started`, `failed`, `timed_out` and `skipped_overlap` stay 0 | `skipped_overlap` above 0 | `failed` or `timed_out` grows with `ok` standing still |
+| `sources.flashscore` | `blocked: 0`, `breaker: "closed"`, `last_error: null` | `retried` grows | see the next note |
+The fixed limits come from the budget, not from a measurement on Render: 9 CPU s per minute is the whole share; 20x the idle rate (2.0) and half the share (4.5) are my proposals for "act".
+
+### What a block looks like in `/health`
+- A source answers 403 or 429, or a challenge (a data feed that returns a page, or the Cloudflare challenge header): `sources.flashscore.blocked` goes up by one for each, `consecutive_failures` goes up, `last_error` is `"blocked"`, and `jobs.live_poll.failed` or `jobs.fixtures_refresh.failed` goes up with `last_outcome: "failed"`. There is no difference in the words between a 403, a 429 and a challenge page.
+- After 3 blocks in a row (the default) the breaker opens: `breaker: "open"`, `cooldown_ends_at` is a time (the first stop is 5 minutes). While it is open the service does NOT ask the source: `last_error` becomes `"cooldown"` and the counters stand still. After the time, `breaker: "half_open"` lets one test request through; a block doubles the stop (up to 1 hour), a success gives `breaker: "closed"` and `consecutive_failures: 0` (`last_error` keeps its old word). The service stays up and `/health` stays 200 throughout. Nothing bypasses the block (D12).
+- A source that answers but with something the parser does not know (for example the content type of the day feed is not the accepted one) is NOT a block: `last_error: "changed_format"` (or `"empty"`, `"timeout"`), `blocked` stays 0, `live_poll.failed` grows. See the open item about the content type.
+- A CRASHED runner: `scheduler.state: "restarting"`, `restarts` 1 or more, and after the restart every job and source counter starts from 0 and `last_tick_at` is new. The log line `scheduler_runner_ended` names the error type. The waits are 5, 10, 20 ... 300 seconds; a runner that ran 5 minutes starts the wait over. A Render restart of the whole process looks different: `uptime_seconds` small, `restarts: 0`, counters 0.
+- A deploy that is refused: if the variable is empty or has quote marks, the process exits with code 2 and prints "must be true or false"; `/health` never answers and Render keeps the old instance (docs, step 1).
+
+### Real output of the checks (this machine, Linux, Python 3.13)
+```
+uv sync --locked              Resolved 39 packages / Checked 37 packages
+uv run ruff check .           All checks passed!
+uv run ruff format --check .  436 files already formatted
+uv run mypy .                 Success: no issues found in 418 source files
+uv run pytest                 6306 passed, 112 skipped, 39 errors in 113.34s
+uv run python -m fanfeed.tools.samples check   No rule violations. (run separately, see below)
+uv run pytest tests/integration (TEST_DATABASE_URL = local PostgreSQL 16)   99 passed, 6 skipped
+```
+Compared with step 2: 6292 passed became 6306 (the 14 new tests), skipped 112 unchanged, errors 39 unchanged. The 39 errors are the KNOWN `HANDMADE_small.har` condition (every one is `FileNotFoundError` for `tests/fixtures/tool_tests/HANDMADE_small.har`, left out by the zip rule; they pass on the owner's machine). They stop the `&&` chain of rule 4 at pytest, so `samples check` was run separately. The 112 skips are the PostgreSQL tests without `TEST_DATABASE_URL` plus the earlier sample-hint skips; with the database set, the integration folder gave 99 passed and 6 skipped.
+SHA-256 of every file in `tests/fixtures/` before and after: 282 files, `diff` of the two lists empty: no sample differs.
+
+### What was NOT verified
+Anything on Render (the service never ran there, and Flashscore was never contacted from there); Docker (no image built or run, `docker stats`); Windows; PostgreSQL 17 (16 used); the numbers on the real host (0.15 CPU, a slower core: the figures above are from a faster machine and only the order of magnitude carries over); a real block; the real content type of the day feed; whether `render.yaml` changes reach the owner's existing service; the Render shutdown wait and the health check restart rule for free services; the in-process event loop lag (only the `/health` response time was measured); the log volume on Render; any real live match.
+
+### Decisions and assumptions
+1. SAFE SWITCH-ON (decision 1 of the prompt): the file holds `"false"`. Step 1 recorded from the docs that a plain `value:` variable IS applied to an existing Blueprint service on the next sync, so a `"true"` in git would switch the scheduler on at the push; that is why switching on is Part B, a separate step. The docs claim is UNVERIFIED on the owner's service. If it is NOT applied, the owner sets the variable in the dashboard (value `true`, no quote marks, not empty) and the file stays `"false"`.
+2. The prompt's `SCHEDULER_ENABLED` is `FANFEED_SCHEDULER_ENABLED` (project prefix, step 1).
+3. No Render field was added: no `maxShutdownDelaySeconds` (the service needs about 10 s; the docs allow up to 300 and the free plan's wait is UNVERIFIED), no `autoDeploy`, no background worker.
+4. The thresholds in "what to compare on Render" are proposals derived from the budget (9 CPU seconds a minute and 512 MB) and from my measurements, not from Render.
+5. I did NOT make an empty value count as "not set": that would change step 1 behavior. It is an open item.
+6. The measurement database is mine and made up (3 kickoffs moved to now); nothing from it is in the project.
+
+### Open problems
+- The service stops at the start when the variable is empty or quoted (see the open item). The owner steps tell the owner how to type it.
+- The README's older sentence that the scheduler is not part of the Render service, and its `/health` paragraph without the `scheduler` object, are out of date (not in this step's list).
+- `.env.example` lacks the three new settings.
+- The first run on Render may find the content type of the day feed different (one line to change), or a block.
+
+## A12a summary
+**What A12a built (steps 1 to 3, build 41).** Step 1: the Render documentation check, the three service settings, the scheduler runner started inside the web service with a supervisor and clean shutdown. Step 2: the `scheduler` object of `/health`, with the integration test on a real PostgreSQL. Step 3: the `render.yaml` switch (value `"false"`), the Render file and default tests, the rehearsal and measurements, the docs (D66 to D69, open items), the README and the deployment steps in two parts.
+
+**Settings and defaults** (`config/service.py`, each `FANFEED_<FIELD>`): `SCHEDULER_ENABLED` false; `SCHEDULER_START_DELAY_SECONDS` 10 (0 to 300); `SOURCES_FROM_SAMPLES` false (refused when `FANFEED_ENVIRONMENT` is `production`, or when the samples are not found). The scheduler, runner and live settings are read only when the scheduler is on.
+
+**How the service starts the scheduler.** The lifespan opens the pool, and only with `FANFEED_SCHEDULER_ENABLED=true` and a `DATABASE_URL` it starts a supervisor task. The supervisor waits the start delay, builds the runner (the application's pool, one `ResilientFetcher` per source, the fixtures refresh and live poll handlers) and restarts it on a crash with waits of 5 to 300 seconds. Without a database the state is `not_configured`. On SIGTERM: runner (10 s grace), fetchers, pool. The web server and `/health` never wait for the scheduler.
+
+**The `/health` scheduler shape:** `enabled`, `state` (disabled, not_configured, starting, running, restarting, stopping), `restarts`, `last_tick_at`, `windows_open`, `live_matches`, `jobs` (fixtures_refresh and live_poll: started, ok, failed, skipped_overlap, timed_out, last_outcome, last_run_at, summary) and `sources` (flashscore, rubiscore, scores365: ok, blocked, failed, retried, consecutive_failures, last_success_at, breaker, cooldown_ends_at, last_error as a fixed word). No names, URLs, messages or secrets. The body is about 1.3 to 1.5 KB.
+
+**Render documentation findings** (step 1, official pages fetched through a summarising tool): port 10000 and host 0.0.0.0 (met); SIGTERM, then SIGKILL after 30 s by default (up to 300 with `maxShutdownDelaySeconds`); health check within 5 s, 2xx or 3xx healthy; a plain `value:` variable IS applied on a Blueprint sync, `sync: false` is not (matches what the owner saw); free plan sleeps after 15 minutes without inbound traffic, may restart at any time, 750 hours, may suspend a service with unusually high outbound request volume. UNVERIFIED: the shutdown wait of a free service, a health check restart of a free service, the free plan's CPU and RAM numbers, how outbound volume is measured, and whether the owner's service takes the variable from the file.
+
+**Measurements** (my machine, not Render): start 0.4 to 0.5 s; 65 to 69 MB; idle 0.10 CPU s per minute; during a polled match 0.19; one live poll about 30 ms of CPU in the whole process (handler and parse 19 ms); `/health` max 5.8 ms under 10 probes per second. On Render the owner reads the same fields (table above).
+
+**The safe switch-on decision.** `render.yaml` holds `"false"`; Part A of the owner steps pushes that and checks `/health`; Part B (only after the setup chat says go) changes the one line to `"true"`.
+
+**Everything still UNVERIFIED:** all of the above "not verified" list, plus every earlier A11 and A12 item (the live rules' defaults, day-change rule, anything on the live sites, the log volume on Render).
+
+**Open questions for A14 (events pipeline).**
+1. Did Part B work: no block from Render's address, the content type of the day feed accepted, the fixtures refresh ok? A14 adds per-match requests (incidents, a version-bound hash) on top of the same address and the same outbound budget, so it should wait for that answer.
+2. How many requests per minute may the events polls add during a match, given Render's "unusually high volumes of outbound requests" sentence (UNVERIFIED how measured)?
+3. The two team names as Flashscore writes them in the incidents answer (existing open item).
+4. Should an empty `FANFEED_SCHEDULER_ENABLED` count as "not set"?
+5. The live minute (D65) and the three A12 leftovers (live window, extra request throttle, rescheduled postponed match).
+
 ## Owner steps for next build
-One step, in cmd. Extract `build_41.zip` over the project folder, run the full check, then push. Do NOT switch the scheduler on yet. Render redeploys with the scheduler off; `/health` only gains a `scheduler` object with `enabled: false`.
+Two parts, in cmd, in order. Do NOT do Part B until the setup chat says go.
+
+### PART A (safe, do first): the scheduler stays OFF
+1. Extract `build_41.zip` over the project folder (Windows 10 and later have `tar`; Explorer's "Extract all" also works). In cmd, from the project folder:
+```
+tar -xf "%USERPROFILE%\Downloads\build_41.zip"
+```
+2. Run the full check, then push:
 ```
 uv sync --locked && uv run ruff check . && uv run ruff format --check . && uv run mypy . && uv run pytest && uv run python -m fanfeed.tools.samples check
-git add -A && git commit -m "A12a step 2, health scheduler report" && git push
+git add -A && git commit -m "A12a step 3, render.yaml scheduler switch (off), docs" && git push
 ```
-Optional but recommended, with Docker Desktop running (paste back the pytest summary):
+3. Optional but recommended (I could not run Docker), with Docker Desktop running: the Docker commands in the README section "Run the scheduler inside the service, locally" (scheduler on without database gives `not_configured`; scheduler off gives `enabled: false`; both answer 200). Paste back the two `/health` bodies.
+4. Render redeploys with the scheduler OFF. Open your service's `/health` address in the browser (`https://YOUR-SERVICE.onrender.com/health`). It must show `"status": "ok"`, `"environment": "production"`, the database as before, and a new `"scheduler"` object with `"enabled": false` and `"state": "disabled"`. Paste the JSON back to the setup chat. (If the Render dashboard Environment tab shows `FANFEED_SCHEDULER_ENABLED` as `false`, say so too: that shows the file's variables are applied.)
+
+### PART B (switch on): only after Part A looked right AND the setup chat says go
+1. Open the file in Notepad from the project folder:
 ```
-docker run -d --name fanfeed-pg -e POSTGRES_PASSWORD=fanfeedpw -e POSTGRES_DB=fanfeed_test -p 54329:5432 postgres:17
-set TEST_DATABASE_URL=postgresql://postgres:fanfeedpw@localhost:54329/fanfeed_test
-uv run pytest tests\integration
-set TEST_DATABASE_URL=
-docker stop fanfeed-pg & docker rm fanfeed-pg
+notepad render.yaml
 ```
+Find the line `value: "false"` right under `- key: FANFEED_SCHEDULER_ENABLED`, change `false` to `true` (keep the quote marks in the FILE), save and close. Then:
+```
+git add render.yaml && git commit -m "Switch the scheduler on" && git push
+```
+2. Only if the setup chat (or the Render documentation note in "A12a step 1") says a plain `value:` variable is not applied to your existing service: set `FANFEED_SCHEDULER_ENABLED` in the Render dashboard instead, with the value `true`, NO quote marks and NOT empty (a quoted or empty value makes the service refuse to start). The setup chat guides this.
+3. Open `/health` and paste the JSON back: right after the deploy (the scheduler starts about 10 seconds after the server; if `state` says `starting`, reload after a minute), again after 10 minutes, and again after one hour.
+4. On the next Premier League matchday (the setup chat says when), paste the JSON during a live match.
+5. What to read (full tables above: "What to compare on Render" and "What a block looks like"): `scheduler.state` should be `running` with `restarts: 0`; `memory_mb` about 65 to 100 (a problem above 350); the CPU rate from two pastes, `(cpu_seconds later - cpu_seconds earlier) / (uptime_seconds later - uptime_seconds earlier) x 60`, about 0.1 CPU seconds per minute idle (a problem above 2.0, or above 4.5 during a match); `jobs.fixtures_refresh.ok` 1; during a match `jobs.live_poll.started` growing by 3 to 4 a minute with `failed` staying 0. A BLOCK looks like `sources.flashscore.blocked` above 0, `last_error: "blocked"`, then `breaker: "open"`; a crashed runner is `state: "restarting"` with `restarts` above 0. If you see either, paste the JSON and stop; do not change anything else.
+6. To switch the scheduler OFF again quickly: `notepad render.yaml`, put `"false"` back on that line, save, then
+```
+git add render.yaml && git commit -m "Switch the scheduler off" && git push
+```
+(or set the dashboard variable to `false` if you used the dashboard in step 2). Render redeploys; `/health` then shows `enabled: false`.

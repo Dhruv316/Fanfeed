@@ -30,6 +30,7 @@ Versions are NOT pinned here. At setup the builder checks current stable version
 
 Consequences for the design:
 1. ONE Render service only, running the scraper loop and the API in one process. A second service would break the 750-hour limit.
+   The scheduler runs inside the web service process (same event loop as the API), started only when `FANFEED_SCHEDULER_ENABLED` is true, supervised (a crashed runner is restarted with back-off) and shut down cleanly on SIGTERM (A12a).
 2. The keep-alive ping must hit a route our own app answers, every 5 to 10 minutes.
 3. Do NOT use Render's free Postgres. It expires after about 30 days. Use Supabase.
 4. Keep all state in Supabase. The process must recover from a restart by itself (R17).

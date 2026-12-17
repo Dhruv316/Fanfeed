@@ -57,6 +57,9 @@ Environment variables, see `.env.example`:
 | `FANFEED_DB_POOL_SIZE` | `3` | Pooled database connections, 1 to 10 |
 | `FANFEED_DB_CONNECT_TIMEOUT_SECONDS` | `5` | Connect timeout, 1 to 30 |
 | `TEST_DATABASE_URL` | not set | Only for the integration tests (a throw-away local PostgreSQL) |
+| `FANFEED_SCHEDULER_ENABLED` | `false` | `true` starts the scheduler (fixtures refresh and live poll) inside the web service. Words: true, false, 1, 0, yes, no, on, off. A missing variable means off. `render.yaml` holds `"false"` until you switch it on on purpose |
+| `FANFEED_SCHEDULER_START_DELAY_SECONDS` | `10` | Wait after the web server started before the scheduler starts, 0 to 300 |
+| `FANFEED_SOURCES_FROM_SAMPLES` | `false` | Development only: the Flashscore adapters read the saved real samples instead of the network. The service refuses to start with it on when `FANFEED_ENVIRONMENT` is `production`, or when the samples are not found (the Docker image has none) |
 
 An invalid value stops the program with a clear message and exit code 2.
 
@@ -100,6 +103,48 @@ set DATABASE_URL=
 
 Type the real connection string only in your own window, each `set` on its own line. In cmd a
 password with `&`, `%` or `^` in it must have those characters URL-encoded (`%26`, `%25`, `%5E`).
+
+## Run the scheduler inside the service, locally (Windows Command Prompt, cmd)
+
+Rehearsal with no network: the scheduler runs inside `python -m fanfeed` on the saved real samples
+and a local database (run the migrations and `load_fixtures --from-samples` first, see above). Each
+`set` goes on its own line. Open a second cmd window for the `curl` line.
+
+```
+set FANFEED_SCHEDULER_ENABLED=true
+set FANFEED_SOURCES_FROM_SAMPLES=true
+set FANFEED_SCHEDULER_START_DELAY_SECONDS=0
+set DATABASE_URL=postgresql://USER:PASSWORD@HOST:PORT/DBNAME
+uv run python -m fanfeed
+```
+```
+curl.exe -i http://localhost:8000/health
+```
+
+`/health` then has a `scheduler` object (`enabled`, `state`, `restarts`, per-job and per-source
+counters). Without `DATABASE_URL` the state is `not_configured` and `/health` still answers 200.
+Stop with Ctrl+C. To unset (in cmd `set NAME=` with nothing after it removes the variable):
+
+```
+set FANFEED_SCHEDULER_ENABLED=
+set FANFEED_SOURCES_FROM_SAMPLES=
+set FANFEED_SCHEDULER_START_DELAY_SECONDS=
+set DATABASE_URL=
+```
+
+With Docker (Docker Desktop running; the image has no samples, so do not set the sample switch).
+Scheduler switched on and no database, the state must be `not_configured`; then switched off,
+`/health` must show `enabled: false`:
+
+```
+docker build -t fanfeed:local .
+docker run -d --name fanfeed-sched -p 8000:8000 -e PORT=8000 -e FANFEED_ENVIRONMENT=local -e FANFEED_SCHEDULER_ENABLED=true fanfeed:local
+curl.exe -i http://localhost:8000/health
+docker stop fanfeed-sched & docker rm fanfeed-sched
+docker run -d --name fanfeed-off -p 8000:8000 -e PORT=8000 -e FANFEED_ENVIRONMENT=local fanfeed:local
+curl.exe -i http://localhost:8000/health
+docker stop fanfeed-off & docker rm fanfeed-off
+```
 
 ## Run the scheduler (Windows Command Prompt, cmd)
 
