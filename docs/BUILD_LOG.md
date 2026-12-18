@@ -8344,9 +8344,89 @@ All six settings above and their ranges. The flag codes and the shape of `GoalCo
 - The A02 and A06b notes say 365Scores has no assists, but its real finished sample has assists for 10 of 11 goals (A17b). Not changed here; the natural key includes the assist, so an assist added or removed later makes a new key (the known weakness).
 - Step 2 needs no answer from the owner to start.
 
+## A14 step 2: decide_event_updates and correction flows (build 42)
+
+**Environment.** I could run code, `uv sync --locked`, ruff, mypy, pytest, the samples `check` command and the service (Python 3.13 fetched by `uv`). The package index was reachable; the live sites were not accessed. Only the saved samples were read.
+
+**What changed (step 2 of 3 of A14).** Pure logic only: no database, network, clock read, scheduler.
+- New `src/fanfeed/validate/event_update.py`: `decide_event_updates` (the rules; the module text is the long description).
+- New `src/fanfeed/validate/event_update_fields.py`: field views of a record and of a stored event, the differences, the insert fields.
+- Edited `event_update_flags.py` (the flag table, below) and `event_update_types.py` (one new count, `EventUpdateCounts.cleared`, default 0).
+- New tests (78 cases): `test_event_update_rules.py` (56, made up sequences), `test_event_update_real_samples.py` (22, real events); helper `tests/unit/event_update_helpers.py` (a polling simulator that applies the decisions like the A14c repository will).
+- Edited test: `test_event_update_types.py::test_the_suspicious_codes_are_the_five_hold_codes` now lists the new hold codes (the step 1 table was a proposal that step 2 may change; no test was weakened, the same check still runs on the new set).
+- Not changed: any sample, `runner.py`, `pyproject.toml`, any ruff setting, the lockfile, dependencies, settings, the event identity (keys), the parsers, any foundation doc, `CLAUDE.md`.
+
+### The signature (fixed; step 3 does not change it)
+```
+decide_event_updates(context, stored, records, *, source, complete, hold_state, now, settings) -> EventUpdateResult
+```
+`stored`: stored events of the match, all sources (only `source` is read). `records`: the parse result of ONE source in source order; the keys are computed inside by the step 1 helper `event_dedupe_keys` (so they can never disagree with the records). `complete=False` is for a partial or unknown list. `ValueError` for a naive `now`, a record of another source or a repeated stored key; `EventIdentityError` for a record that cannot get a key or a team that is neither side.
+Decisions come in this order: one per record in source order, then one per stored event of this source that is missing from the list and has something to say (in stored order), then holds that belong to no stored event (sorted by key). A voided event missing from the list with no hold has no decision.
+
+### Flag table (ONE table, `EVENT_FLAG_RULES`)
+| Code | Severity | Hold | Meaning |
+|---|---|---|---|
+| `event_vanished` | error | yes | a stored valid event is missing from the complete list |
+| `event_reinstated_pending` | error | yes | a voided event is in the list again (renamed from `event_reappeared`) |
+| `mass_vanish` | error | yes | more events vanished in one round than the maximum (renamed from `too_many_vanished`) |
+| `empty_event_list` | error | yes | the list is empty but valid events are stored |
+| `kind_changed` | error | yes | the kind of a stored event changed under the same key (new) |
+| `too_many_events` | warning | no | more records than `event_max_per_match` (poll flag; was a hold code in step 1) |
+| `minute_impossible` | warning | no | a minute above `MAX_PLAUSIBLE_MINUTE` (imported from the Flashscore events checks, not copied) |
+| `empty_list_tolerated` | warning | no | an empty list within `event_empty_polls_tolerated` (new) |
+| `hold_pending` | warning | no | one more agreeing poll, not confirmed yet |
+| `hold_restarted` | warning | no | an earlier hold of the event was replaced by a new one (new) |
+| `hold_cleared` | warning | no | the held change is dropped, the source is back to normal |
+| `hold_expired` | warning | no | a hold was not confirmed in time and is dropped |
+| `event_corrected` | warning | no | fields of a stored event were updated |
+
+### The hold flow in short
+- NEW key: `insert` (valid, every field of its kind). SAME fields: `no_change`. Other fields differ: `update` with exactly those fields, flag `event_corrected`, key and source untouched. Kind differs: held with `kind_changed`, written after `event_vanish_confirm_polls` agreeing polls with the same pending value (kept in the hold); another value restarts the hold; going back clears it.
+- VANISH: first poll `hold` (`event_vanished`, held action void, nothing written); the same vanishing in the next polls agrees; at `event_vanish_confirm_polls` the decision is `void` (status voided, never deleted). The event back in a poll: `no_change` with `hold_cleared`.
+- EXPIRY: a hold older than `event_hold_expiry_seconds` (strictly more, from `since` to `now`) is dropped FIRST with `hold_expired`. The same poll is then a fresh round against the stored state: the vanished event gets a NEW hold (agreeing polls 1, `since` = now); an event that is back just gets `no_change`. An expired hold is not also counted as cleared.
+- REAPPEAR: a voided event in the list: `hold` (`event_reinstated_pending`), `reinstate` after `event_reinstate_confirm_polls` agreeing polls; gone again: `hold_cleared`; same expiry rule. A field difference is not written by a `reinstate`; the next poll finds it as an ordinary `update`.
+- BULK: more than `event_max_voided_per_round` events missing in one round: every one is held with `event_vanished` and `mass_vanish` (one group). The group is confirmed only as a whole and only while the SET of missing events is identical in every poll; any change of the set restarts the whole group (`hold_restarted`). Same set for the configured polls: all are voided together.
+- EMPTY LIST (complete, valid events stored): counted per match in `EmptyListCount`. Up to `event_empty_polls_tolerated` polls: `no_change` with `empty_list_tolerated`, nothing held. After that every valid event is held with `event_vanished` + `empty_event_list` and such a hold is NEVER confirmed, however often it repeats. It ends when a non-empty list arrives (events in it clear, the missing ones start a normal vanish hold with `hold_restarted`) or when it expires (the next empty poll holds again).
+- PARTIAL or unknown list (`complete=False`): never voids, holds or clears by absence, does not count for or against any hold (holds only age); the records it does show are still judged.
+- Events of another source, and holds of another source or match, are never read or changed.
+
+### Restart safety
+The hold state is only memory. An empty one means every hold starts again at agreeing polls 1, so a `void`, a `reinstate` or a kind change comes after the configured polls COUNTED FROM THE RESTART, never earlier, and nothing wrong is written (insert and update only copy what the source says now). Tested for confirm counts 2, 3, 4 and a restart before each poll: the first void is exactly `max(normal poll, restart poll + confirm - 1)`. The empty-list count is per match, not per source; a caller that polls two sources should keep one `EventHoldState` per source (the count can then only change WHEN an empty list is held, never what is written).
+
+### Real output of checks
+- `uv sync --locked`: ok (`Checked 37 packages`). `uv run ruff check .`: All checks passed. `uv run ruff format --check .`: 450 files already formatted (`uv run ruff format .` run after every change). `uv run mypy .`: Success, no issues found in 432 source files.
+- `uv run pytest`: **6509 passed, 112 skipped, 39 errors** (6431 before; +78 new tests). The 39 errors are the KNOWN `HANDMADE_small.har` condition (the zip leaves out `*.har`; they pass on the owner's machine). Because they stop the `&&` chain, `uv run python -m fanfeed.tools.samples check` was run separately: "No rule violations".
+- Service: `uv run python -m fanfeed` started, `/health` answered 200 (`"status":"ok"`, scheduler disabled, no database).
+- Samples: SHA-256 of all files of `tests/fixtures/`: 282 files before, 282 after, `diff` empty, no sample differs. The real-sample tests also hash the whole folder around every test.
+- Mutation checks (original restored each time, 78 of 78 pass again): confirm count off by one: 26 tests failed; the empty-list hold made confirmable: 1 failed; expiry ignored: 5 failed; the same-source filter removed: 4 failed; the mass-group same-set check removed: 1 failed (it survived the first version of the test, so the test was strengthened).
+
+### Real data result
+Both sources, finished match Atletico Madrid v Betis (22 events: 11 goals, 2 cards, 9 substitutions): one `insert` per event in source order, all valid, counts per kind right; the same list again gives 22 `no_change`, no duplicate (three times); a restart changes nothing. Live matches (Flashscore 1 event, 365Scores 2 events): same. NO real data ever created a hold or a flag. Every removal, glitch, reinstate and expiry is MADE UP (labeled in the tests); both sources in one store never touch each other.
+
+### What was NOT verified
+- A real disallowed goal, a real event list that changes over time, a real empty or partial list: none exists in the samples. Every correction test is made up.
+- The own-goal / penalty marker check (`goal_marker_mismatch`) is NOT built: `GoalRecord` and `StoredEvent` have no such field (A13: a penalty is an ordinary goal in the record). Nothing was invented. The prompt's "raw kind text kept" is not built for the same reason: neither the record nor the stored event has that field.
+- Flashscore incident id stability over a match (as in step 1). Behavior on the Render host (not measured). The 39 `HANDMADE_small.har` errors on a machine that has the file.
+
+### Decisions and assumptions (every proposed default)
+- The six settings and ranges of step 1 are unchanged (vanish 2, reinstate 2, expiry 300 s, max voided per round 2, max per match 80, empty tolerance 0). The kind change uses `event_vanish_confirm_polls`.
+- Flag renames: `event_reappeared` to `event_reinstated_pending`, `too_many_vanished` to `mass_vanish`; `too_many_events` is now a warning (the prompt calls it a sanity flag that never blocks); new codes `kind_changed`, `minute_impossible`, `empty_list_tolerated`, `hold_restarted`. New count `cleared`.
+- BULK confirmation (my proposal): the same number of agreeing polls as an ordinary vanish, but only while the missing set is identical. The prompt did not say how a mass hold is confirmed; stricter options (more polls, never) are possible.
+- The mass flag is evaluated on the events MISSING in the round (the first poll already carries `mass_vanish`), not on those about to be voided.
+- An event of the kind goal that comes back as another kind while voided gets ONE hold with `event_reinstated_pending` and `kind_changed`; the kind change itself is found again by the next poll.
+- A tolerated empty poll gives `no_change` for each stored valid event (flag `empty_list_tolerated`) and leaves existing holds alone.
+- A stale hold on a key that is not stored is dropped (`hold_cleared`); a stale `hold` on an event whose action no longer fits is replaced with `hold_restarted`.
+- Own-source decisions only: events of the other source are never read, even when equal in meaning (A19 decides).
+
+### Open problems
+- `reinstate` carries no field changes (the A02 decision shape forbids it), so a voided event that comes back with other fields needs one more poll for its `update`. Step 3's property test of idempotence must allow that one case or step 3 must extend the decision shape.
+- Own-goal / penalty markers: they need a field on the records first (parser work), then the check can be added.
+- Bulk confirmation rule and kind-change polls (assumptions above): owner may change them.
+- The empty-list count is per match (step 1 type), not per source.
+
 ## Owner steps for next build
 One step, in cmd, from the project folder:
 ```
-tar -xf "%USERPROFILE%\Downloads\build_42.zip" && uv sync --locked && uv run ruff check . && uv run ruff format --check . && uv run mypy . && uv run pytest && uv run python -m fanfeed.tools.samples check && git add -A && git commit -m "A14 step 1, settings, event identity, types" && git push
+tar -xf "%USERPROFILE%\Downloads\build_42.zip" && uv sync --locked && uv run ruff check . && uv run ruff format --check . && uv run mypy . && uv run pytest && uv run python -m fanfeed.tools.samples check && git add -A && git commit -m "A14 step 2, decide_event_updates and correction flows" && git push
 ```
 (Extract the zip over the project folder first; if `uv run pytest` stops the chain with the known `HANDMADE_small.har` errors on your machine, tell the next chat.)

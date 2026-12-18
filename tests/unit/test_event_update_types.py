@@ -219,13 +219,15 @@ def test_every_flag_code_has_a_rule_and_a_short_safe_message() -> None:
 
 
 def test_the_suspicious_codes_are_the_five_hold_codes() -> None:
+    # Step 2 renamed two codes (reappeared, too_many_vanished), added `kind_changed` and made
+    # `too_many_events` an information code (a sanity flag that never blocks).
     holds = {code for code in EventFlagCode if EventFlag(code).creates_hold}
     assert holds == {
         EventFlagCode.EVENT_VANISHED,
-        EventFlagCode.EVENT_REAPPEARED,
-        EventFlagCode.TOO_MANY_VANISHED,
-        EventFlagCode.TOO_MANY_EVENTS,
+        EventFlagCode.EVENT_REINSTATED_PENDING,
+        EventFlagCode.MASS_VANISH,
         EventFlagCode.EMPTY_EVENT_LIST,
+        EventFlagCode.KIND_CHANGED,
     }
 
 

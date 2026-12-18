@@ -381,7 +381,8 @@ class GoalConsistencyReport:
 
 @dataclass(frozen=True, slots=True)
 class EventUpdateCounts:
-    """How many decisions of each kind. `expired` counts holds dropped for age."""
+    """How many decisions of each kind. `cleared` counts holds dropped because the source is back
+    to normal, `expired` counts holds dropped for age (added in step 2, default 0)."""
 
     inserted: int = 0
     updated: int = 0
@@ -390,6 +391,7 @@ class EventUpdateCounts:
     reinstated: int = 0
     held: int = 0
     expired: int = 0
+    cleared: int = 0
 
     def __post_init__(self) -> None:
         numbers = (
@@ -400,6 +402,7 @@ class EventUpdateCounts:
             self.reinstated,
             self.held,
             self.expired,
+            self.cleared,
         )
         if any(isinstance(n, bool) or n < 0 for n in numbers):
             raise ValueError("a count must be a whole number of 0 or more")
