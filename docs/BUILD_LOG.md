@@ -8251,37 +8251,102 @@ Anything on Render (the service never ran there, and Flashscore was never contac
 4. Should an empty `FANFEED_SCHEDULER_ENABLED` count as "not set"?
 5. The live minute (D65) and the three A12 leftovers (live window, extra request throttle, rescheduled postponed match).
 
+## A14 step 1: settings, event identity, types (build 42)
+
+**Environment.** I could run code, `uv sync --locked`, ruff, mypy, pytest, the samples `check` command and the service (Python 3.13.14 fetched by `uv`). The package index was reachable; the live sites were not accessed. Only the saved samples were read.
+
+**What changed (step 1 of 3 of A14).** Only the PURE parts: settings, the event identity, the types. No decision logic.
+- New `src/fanfeed/config/event_update.py`: `EventUpdateSettings`, `load_event_update_settings`, `PROPOSAL_FIELDS`. Not wired into the service (the events poll job is A14d).
+- New `src/fanfeed/validate/event_identity.py`: `event_dedupe_key`, `event_dedupe_keys` (the list helper that assigns ordinals), `uses_incident_id`, `INCIDENT_ID_FORMS`, `EventIdentityError`, `KEY_VERSION`.
+- New `src/fanfeed/validate/event_update_flags.py`: the flag table (`EventFlagCode`, `EVENT_FLAG_RULES`, `EventFlag`).
+- New `src/fanfeed/validate/event_update_types.py`: `MatchContext`, `StoredEvent`, `EventField`, `EventFieldChange`, `EventAction`, `EventDecision`, `PendingEventHold`, `EmptyListCount`, `EventHoldState`, `GoalConsistencyReport`, `EventUpdateCounts`, `EventUpdateResult`.
+- New tests (125 cases): `test_event_update_settings.py` (22), `test_event_identity.py` (43), `test_event_identity_real_samples.py` (12), `test_event_update_types.py` (48); helper `tests/unit/event_identity_helpers.py`.
+- Edited: `docs/BUILD_LOG.md` only (this section and the owner steps). Not changed: any sample, `tests/contract_kit/runner.py`, `pyproject.toml` or any ruff setting, the lockfile, any dependency, A02 to A13c behavior (no change was needed), `.env.example`, any foundation doc, `CLAUDE.md`. The A02 `MatchEvent` was not changed: its `dedupe_key` rule is only "not empty after trimming", and the key (67 characters, no space) fits.
+
+### Sample checksums (SHA-256) of `tests/fixtures/`
+Computed with `sha256sum` over every file of `tests/fixtures/` (the Flashscore, Rubiscore and 365Scores samples, the polling files, `flashscore.zip` and `tool_tests/`) before any work and again at the end. Result: 282 files before, 282 after, `diff` empty, no file differs. The new real-sample test also hashes the whole folder before and after it reads the samples.
+
+### Settings (all PROPOSALS, owner may change)
+Read from `FANFEED_<FIELD>` (for example `FANFEED_EVENT_MAX_PER_MATCH`). A bool, a non-number, a number outside the range, `nan` and `inf` fail with a `SettingsError` that names the variable and not the input body.
+
+| Field | Default | Allowed range | Meaning (used by step 2) |
+|---|---|---|---|
+| `event_vanish_confirm_polls` | 2 | 2 to 10 | polls needed to confirm a vanished event |
+| `event_reinstate_confirm_polls` | 2 | 2 to 10 | polls needed to confirm a reappearing voided event |
+| `event_hold_expiry_seconds` | 300 | 30 to 3600 | a hold expires after this long without confirmation |
+| `event_max_voided_per_round` | 2 | 1 to 20 | most events one round may void; more is held as suspicious |
+| `event_max_per_match` | 80 | 22 to 500 | most events per match accepted before flagging (the real finished match has 22) |
+| `event_empty_polls_tolerated` | 0 | 0 to 10 | empty-list polls tolerated for a match with stored events; 0 means an empty list is always held |
+
+The ranges are my proposals too. Meaning of a value above 0 for the last field is for step 2 to define; the proposal is that an empty list NEVER voids events by itself.
+
+### Event identity: how the key is built
+`v1:` + 64 hex digits of the SHA-256 of a canonical string (67 characters). The canonical string is a list of parts, each written `<length>:<text>` and joined without a separator, encoded UTF-8. The length prefix makes it unambiguous, and nothing depends on platform, locale or Python's `hash()`.
+- Incident form `I`: internal match id, source, source incident id.
+- Natural form `N`: internal match id, source, kind, side (`home` or `away`, from the exact team name against the `MatchContext`), minute, added time (empty when none), normalized primary player, normalized secondary player, ordinal.
+  Primary player: scorer, carded player, player coming on. Secondary: assist (empty when none), nothing for a card, player going off. Normalized with the A08 `name_key`. An unknown or no-letter name and a missing assist both give an empty part. The ordinal counts identical natural parts in source order from 1 (the helper assigns it). The card colour is NOT in the key (a colour correction is an update of the same event).
+- Which form: the table `INCIDENT_ID_FORMS` (source and kind). A pair not in it uses the natural form and ignores an id the record happens to carry. A pair in it with a record that has no id raises `EventIdentityError` (the source changed; a guess would make a new key). A repeated incident id in one list raises with the two positions.
+- The source is part of every key. Events of different sources are NOT merged here (see the decision below).
+
+### Which form each source and kind uses, with the evidence
+| Source | Kind | Form | Evidence |
+|---|---|---|---|
+| Flashscore | goal, card, substitution | incident id (the lineup incident id; for a substitution the id of the `SubstitutionIn` entry, as in A13b) | `lineups_finished_20261207-105333.json`: independent `json.loads` walk, 41 raw incidents, 41 with a non-empty `incident.id`, 41 distinct ids (11 goal, 10 assist, 2 yellow, 9 in, 9 out); `grep -o '"incident":{'` also gives 41. The 22 events the parser builds (11 goals, 2 cards, 9 substitutions) all carry one: 22 of 22. Live sample `match_detail_live_20261129-164504.json`: 1 incident, 1 id, 1 event (yellow). |
+| 365Scores | goal, card, substitution | natural | `match_detail_finished_20261211-103835.json` (game 4750769): 22 raw events, 0 carry an id-like key (the keys are `competitorId, statusId, stageId, order, num, gameTime, addedTime, gameTimeDisplay, ..., playerId, extraPlayers, isMajor, eventType`); `match_detail_live_20261129-164915.json` (game 4741992): 4 raw events, 0 with an id. A17b already decided that `order` and `num` are positions, not ids, so `source_event_id` is always None. |
+| Rubiscore | any | natural (by default) | No events sample or parser exists. Nothing is claimed. |
+
+Weak evidence on STABILITY of the Flashscore id: the live snapshot (`...164504.json`) and the live update (`...164505-2.json`, a different answer shape that A13 does not read) share one incident id (`lGaQnU7F`), the same yellow card, one second apart. No sample holds two full answers of one match a minute apart. The A13 finding stays: a penalty goal has a different id in the momentum answer; this build uses only the lineup incident id, never the momentum id, so the two cannot mix. Stability over a whole match is UNVERIFIED.
+
+**Known weakness of the natural form.** A source that corrects a minute, or changes a name to another name, makes a new key. The old event then vanishes and a new one appears. The disappearance and reappearance rules of step 2 (vanished, held, voided, a new insert) handle it; a corrected spelling that normalizes to the same name keeps the key. A second weakness: an unknown player and a missing assist look the same (empty part).
+
+### The golden keys (10 fixed inputs, pinned in `test_event_identity.py`)
+Match context: internal id `match-1`, home "Home FC", away "Away United". Changing any of them means a data migration of the stored keys.
+1. Flashscore goal, id `tlsZW4uT`: `v1:f6f5053ce2c1a92a091c112751cd0600afeb2d99e53cbab9f5141865618d8a18`
+2. Flashscore card, id `abc123`: `v1:3949f0d81ca6014707bea340ec423570d24095338ba4eb55b3584bc8524d7b8d`
+3. Flashscore substitution, id `xyz789`: `v1:243c6618fe4d9b0ce29e23f2228e23df3f23ff1a4b3160c2081b65b0270a92b1`
+4. 365Scores goal 6', assist Lee Kang-In: `v1:0828c3f0f8881b8a2164d8969fc7af1c480560214fab7f464fb96b890db32168`
+5. 365Scores away goal 81', no assist: `v1:cdbeb7421a6145b8996a8e84d417393510e3b910851fa5c8fa97c523aef7dd05`
+6. 365Scores card 90+5', name with an accent: `v1:c3cc1b21b4ba35c90e7ab5cbbdf4c6fd3ad9da97857ce6c69b42a4db1405df21`
+7. 365Scores substitution 73': `v1:9031fe25bc81bdc49d6665927a2107d65cac874a9bdfeb39954c6b930bbc8d02`
+8. 365Scores goal by an unknown player (`?`, empty part): `v1:37ab0c13cb88f922ff4fc059222db14ae34dae108fa7decb8c1b12259afabb88`
+9. Two identical goals, ordinals 1 and 2: `v1:f3872aa0b9e329fc70b8151303e5fb35150a79f2f89ac5efeda3a80ea1076cb7` and `v1:7d3cd765bfdfbb32c635200b8f4f0e6c58019b10e19978d8466c6c5f8326b3e2`
+10. 365Scores away substitution 45+2': `v1:d7f40d1f37a92f281a39494c6f82c6afb043e547a0ee0ab3272cc6b574f7a3fb`
+Two of them (1 and 4) are also rebuilt in the test from the documented canonical string with plain `hashlib`, so the algorithm text and the code agree.
+
+### The types
+All frozen dataclasses with `__post_init__` validation (clear messages that never hold a name or other body text).
+- `MatchContext`: internal match id, both team ids, both team names as the source writes them, the match score from the live pipeline (both or none). `side_of` and `team_id_of` compare the name exactly.
+- `StoredEvent`: key, kind, status (valid or voided), minute, added time, team id, source, player, assist, colour, player on, player off; fields that do not fit the kind must be empty (`from_event` builds one from an A02 model).
+- `EventDecision`: action `insert`, `update`, `no_change`, `void`, `reinstate`, `hold`; the key; `changes` (an insert lists exactly the fields of its kind, an update only the changed ones, both in the fixed order; `None` is a real value); flags (code, severity, fixed message); `held_action` for a hold, which also needs at least one suspicious flag.
+- `EventHoldState`: pending holds per match and key (since, agreeing polls, source, held action, changes) and the empty-list poll counts; sorted, no repeats. Lost at any time is SAFE: nothing held was written.
+- `EventUpdateResult`: decisions in source order, the new hold state, `EventUpdateCounts`, poll flags, and a slot `consistency` for step 3. The shape of `GoalConsistencyReport` (valid goals per side against the match score) is my proposal; step 3 may extend it.
+- Flag codes (PROPOSALS, step 2 may add): hold codes `event_vanished`, `event_reappeared`, `too_many_vanished`, `too_many_events`, `empty_event_list`; information codes `hold_pending`, `hold_cleared`, `hold_expired`, `event_corrected`.
+
+### Design decision (for the decisions log in step 3)
+Events of DIFFERENT sources are NOT merged in A14. The source is part of every key. **Open question for A19:** how the events of the fallback source are combined with those of the primary: show both, replace the primary's events by the fallback's when the primary is blocked, or match events across sources (needs A16 player matching, and the 365Scores events have assists while the A02 notes say the backup source has none). Until A19 decides, a match shows the events of one source at a time.
+
+### Real output of checks
+- `uv sync --locked`: `Resolved 39 packages ... Checked 37 packages`, ok.
+- `uv run ruff check .`: All checks passed. `uv run ruff format --check .`: 445 files already formatted (`uv run ruff format .` was run after every change). `uv run mypy .`: Success, no issues found in 427 source files.
+- `uv run pytest`: **6431 passed, 112 skipped, 39 errors**. The 39 errors are the KNOWN condition (the input zip leaves out `tests/fixtures/tool_tests/HANDMADE_small.har`; `FileNotFoundError` in `test_samples_*`); they were there before any change (baseline run, same 39 files) and are not new failures. Because of them the `&&` chain stops at pytest on this machine, so I ran `samples check` separately: "No rule violations".
+- Service: `uv run python -m fanfeed` started and `/health` answered 200 (`"status":"ok"`, scheduler disabled, no database).
+- Mutation checks (original restored after each, 43 of 43 passed again): key version `v1` to `v2` made 14 golden and rule tests fail; counting ordinals as 0 made 14 fail.
+
+### What was NOT verified
+Whether Flashscore incident ids stay the same during a whole live match (no sample has two full answers of one match; one id repeats across two answers one second apart). Own goals, red cards, second yellows, VAR cancellations, and any Rubiscore events (no sample, no parser): the key rules cover them only by the general form. Behavior on the Render host (512 MB, 0.15 CPU): a key costs one SHA-256 over under 200 bytes, not measured on the host. The 39 `HANDMADE_small.har` errors on a machine that has that file (they pass on the owner's machine).
+
+### Decisions and assumptions (PROPOSALS)
+All six settings above and their ranges. The flag codes and the shape of `GoalConsistencyReport`. A SHA-256 over a length-prefixed canonical string, the full 64 digits kept. The ordinal counts only within identical natural parts (source included). The key never uses the card colour. A team name that is neither side raises `EventIdentityError` (no guess). A pair not in `INCIDENT_ID_FORMS` is natural, even for Rubiscore, with no evidence either way. `name_key` (written for team names in A08) is used for player names as the prompt asks; it leaves letters like the stroked o as they are.
+
+### Open problems
+- A19: how events of two sources are combined (above).
+- Stability of the Flashscore incident id over a match (above); one more live capture with two polls would settle it.
+- The A02 and A06b notes say 365Scores has no assists, but its real finished sample has assists for 10 of 11 goals (A17b). Not changed here; the natural key includes the assist, so an assist added or removed later makes a new key (the known weakness).
+- Step 2 needs no answer from the owner to start.
+
 ## Owner steps for next build
-Two parts, in cmd, in order. Do NOT do Part B until the setup chat says go.
-
-### PART A (safe, do first): the scheduler stays OFF
-1. Extract `build_41.zip` over the project folder (Windows 10 and later have `tar`; Explorer's "Extract all" also works). In cmd, from the project folder:
+One step, in cmd, from the project folder:
 ```
-tar -xf "%USERPROFILE%\Downloads\build_41.zip"
+tar -xf "%USERPROFILE%\Downloads\build_42.zip" && uv sync --locked && uv run ruff check . && uv run ruff format --check . && uv run mypy . && uv run pytest && uv run python -m fanfeed.tools.samples check && git add -A && git commit -m "A14 step 1, settings, event identity, types" && git push
 ```
-2. Run the full check, then push:
-```
-uv sync --locked && uv run ruff check . && uv run ruff format --check . && uv run mypy . && uv run pytest && uv run python -m fanfeed.tools.samples check
-git add -A && git commit -m "A12a step 3, render.yaml scheduler switch (off), docs" && git push
-```
-3. Optional but recommended (I could not run Docker), with Docker Desktop running: the Docker commands in the README section "Run the scheduler inside the service, locally" (scheduler on without database gives `not_configured`; scheduler off gives `enabled: false`; both answer 200). Paste back the two `/health` bodies.
-4. Render redeploys with the scheduler OFF. Open your service's `/health` address in the browser (`https://YOUR-SERVICE.onrender.com/health`). It must show `"status": "ok"`, `"environment": "production"`, the database as before, and a new `"scheduler"` object with `"enabled": false` and `"state": "disabled"`. Paste the JSON back to the setup chat. (If the Render dashboard Environment tab shows `FANFEED_SCHEDULER_ENABLED` as `false`, say so too: that shows the file's variables are applied.)
-
-### PART B (switch on): only after Part A looked right AND the setup chat says go
-1. Open the file in Notepad from the project folder:
-```
-notepad render.yaml
-```
-Find the line `value: "false"` right under `- key: FANFEED_SCHEDULER_ENABLED`, change `false` to `true` (keep the quote marks in the FILE), save and close. Then:
-```
-git add render.yaml && git commit -m "Switch the scheduler on" && git push
-```
-2. Only if the setup chat (or the Render documentation note in "A12a step 1") says a plain `value:` variable is not applied to your existing service: set `FANFEED_SCHEDULER_ENABLED` in the Render dashboard instead, with the value `true`, NO quote marks and NOT empty (a quoted or empty value makes the service refuse to start). The setup chat guides this.
-3. Open `/health` and paste the JSON back: right after the deploy (the scheduler starts about 10 seconds after the server; if `state` says `starting`, reload after a minute), again after 10 minutes, and again after one hour.
-4. On the next Premier League matchday (the setup chat says when), paste the JSON during a live match.
-5. What to read (full tables above: "What to compare on Render" and "What a block looks like"): `scheduler.state` should be `running` with `restarts: 0`; `memory_mb` about 65 to 100 (a problem above 350); the CPU rate from two pastes, `(cpu_seconds later - cpu_seconds earlier) / (uptime_seconds later - uptime_seconds earlier) x 60`, about 0.1 CPU seconds per minute idle (a problem above 2.0, or above 4.5 during a match); `jobs.fixtures_refresh.ok` 1; during a match `jobs.live_poll.started` growing by 3 to 4 a minute with `failed` staying 0. A BLOCK looks like `sources.flashscore.blocked` above 0, `last_error: "blocked"`, then `breaker: "open"`; a crashed runner is `state: "restarting"` with `restarts` above 0. If you see either, paste the JSON and stop; do not change anything else.
-6. To switch the scheduler OFF again quickly: `notepad render.yaml`, put `"false"` back on that line, save, then
-```
-git add render.yaml && git commit -m "Switch the scheduler off" && git push
-```
-(or set the dashboard variable to `false` if you used the dashboard in step 2). Render redeploys; `/health` then shows `enabled: false`.
+(Extract the zip over the project folder first; if `uv run pytest` stops the chain with the known `HANDMADE_small.har` errors on your machine, tell the next chat.)
