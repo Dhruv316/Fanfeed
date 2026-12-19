@@ -62,6 +62,11 @@ SANITY FLAGS (information only, never blocking): `too_many_events` (poll flag: m
 `MAX_PLAUSIBLE_MINUTE`, the bound the parsers already use). The own-goal / penalty marker check
 is NOT built, because no record has such a field.
 
+GOAL CONSISTENCY (step 3). The result carries a `GoalConsistencyReport`: the valid goals of
+`source` per side, as they will be AFTER this round's decisions are applied (a confirmed void
+counts at once, a held one does not), against the match score of the `MatchContext`. It is
+information only and changes no decision.
+
 STATE. Everything the rules need between polls is in the stored events and the returned
 `EventHoldState`, which the caller keeps in memory. If it is lost (a restart) nothing wrong can be
 written: an empty state only means that holds start again, so a void or a reinstate comes after
@@ -105,6 +110,7 @@ from fanfeed.validate.event_update_types import (
     PendingEventHold,
     StoredEvent,
 )
+from fanfeed.validate.goal_consistency import goals_after_decisions
 
 _CODE_ORDER = {code: position for position, code in enumerate(EventFlagCode)}
 _VANISH = (EventFlagCode.EVENT_VANISHED,)
@@ -446,4 +452,5 @@ def decide_event_updates(
         ),
         counts=counts,
         flags=_flags(poll_codes),
+        consistency=goals_after_decisions(context, mine, decisions),
     )

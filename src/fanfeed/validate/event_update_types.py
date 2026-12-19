@@ -14,13 +14,16 @@ body text.
   when, how many polls agreed, and how many polls in a row gave an empty list. The CALLER keeps it
   in memory. If it is lost that is SAFE: nothing held was ever written, so the next polls simply
   hold and confirm again.
-- `GoalConsistencyReport`: the slot for step 3 (valid goals per side against the match score).
+- `GoalConsistencyReport`: valid goals per side against the match score, with the information flags
+  `goals_vs_score_mismatch` and `score_unknown` (step 3, built by `check_goal_consistency`).
 - `EventUpdateResult`: the decisions in source order, the new hold state, the counts.
 """
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime
 from enum import StrEnum
+from types import MappingProxyType
 from typing import Final, Literal, Self
 
 from fanfeed.domain.common import check_added_time, same_name
@@ -355,18 +358,46 @@ class EventHoldState:
         return 0
 
 
+class GoalConsistencyFlag(StrEnum):
+    """The two information flags of a goal consistency report (never a hold, never blocking)."""
+
+    GOALS_VS_SCORE_MISMATCH = "goals_vs_score_mismatch"
+    SCORE_UNKNOWN = "score_unknown"
+
+
+# The fixed text of each flag. No name, id or value ever goes into it.
+GOAL_CONSISTENCY_MESSAGES: Final[Mapping[GoalConsistencyFlag, str]] = MappingProxyType(
+    {
+        GoalConsistencyFlag.GOALS_VS_SCORE_MISMATCH: (
+            "the valid goal events of this source do not add up to the match score; for a few "
+            "polls this is normal while the match is live, because the score and the events "
+            "come from different requests; only a mismatch that lasts longer than a few polls "
+            "is a problem"
+        ),
+        GoalConsistencyFlag.SCORE_UNKNOWN: (
+            "the match score is not known, so the goal events cannot be checked against it"
+        ),
+    }
+)
+
+
 @dataclass(frozen=True, slots=True)
 class GoalConsistencyReport:
-    """Valid goal events per side against the match score. Step 3 fills it; this step only
-    fixes the slot and its shape. A score of None means the live pipeline does not know it."""
+    """The VALID goal events of ONE source, counted per side, against the match score (A14 step 3).
+
+    `other_goals` counts valid goals whose team is neither side of the match (a stored data error;
+    normally 0). A score of None means the live pipeline does not know it. It is INFORMATION only:
+    the report never blocks anything and never changes a decision.
+    """
 
     home_goals: int
     away_goals: int
     home_score: int | None
     away_score: int | None
+    other_goals: int = 0
 
     def __post_init__(self) -> None:
-        if min(self.home_goals, self.away_goals) < 0:
+        if min(self.home_goals, self.away_goals, self.other_goals) < 0:
             raise ValueError("a goal count cannot be negative")
         if (self.home_score is None) != (self.away_score is None):
             raise ValueError("home_score and away_score must both be set or both be empty")
@@ -376,7 +407,22 @@ class GoalConsistencyReport:
         """True or False when the score is known, None when it is not."""
         if self.home_score is None:
             return None
-        return (self.home_goals, self.away_goals) == (self.home_score, self.away_score)
+        counts = (self.home_goals, self.away_goals)
+        return counts == (self.home_score, self.away_score) and self.other_goals == 0
+
+    @property
+    def flag(self) -> GoalConsistencyFlag | None:
+        """`score_unknown`, `goals_vs_score_mismatch`, or None when the goals match the score."""
+        verdict = self.consistent
+        if verdict is None:
+            return GoalConsistencyFlag.SCORE_UNKNOWN
+        return None if verdict else GoalConsistencyFlag.GOALS_VS_SCORE_MISMATCH
+
+    @property
+    def message(self) -> str | None:
+        """The fixed text of `flag`, or None when there is no flag."""
+        flag = self.flag
+        return None if flag is None else GOAL_CONSISTENCY_MESSAGES[flag]
 
 
 @dataclass(frozen=True, slots=True)
@@ -411,7 +457,8 @@ class EventUpdateCounts:
 @dataclass(frozen=True, slots=True)
 class EventUpdateResult:
     """What one call decided: the decisions in source order, the new hold state to keep in
-    memory, the counts, the flags of the whole poll and the goal consistency report (step 3)."""
+    memory, the counts, the flags of the whole poll and the goal consistency report (step 3: the
+    valid goals of the source as they are AFTER this round's decisions are applied)."""
 
     decisions: tuple[EventDecision, ...]
     hold_state: EventHoldState

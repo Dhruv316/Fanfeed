@@ -8424,9 +8424,125 @@ Both sources, finished match Atletico Madrid v Betis (22 events: 11 goals, 2 car
 - Bulk confirmation rule and kind-change polls (assumptions above): owner may change them.
 - The empty-list count is per match (step 1 type), not per source.
 
+## A14 step 3: goal consistency, property test, speed (build 42)
+
+**Environment.** I could run code, `uv sync --locked`, ruff, mypy, pytest, the samples `check` command and the service (Python 3.13). The package index was reachable; the live sites were not accessed. Only the saved samples were read.
+
+**What changed (step 3 of 3 of A14).** Pure logic only: no database, network, clock read, scheduler.
+- New `src/fanfeed/validate/goal_consistency.py`: `check_goal_consistency(context, events, *, source)` (the report for stored events) and `goals_after_decisions(context, mine, decisions)` (the report for the events AFTER the decisions of one round are applied; used by `decide_event_updates`).
+- Edited `event_update_types.py`: `GoalConsistencyReport` got `other_goals` (default 0) and the derived properties `flag` and `message`; new `GoalConsistencyFlag` (`goals_vs_score_mismatch`, `score_unknown`) and the fixed texts `GOAL_CONSISTENCY_MESSAGES`. The old four fields, their order and `consistent` are unchanged.
+- Edited `event_update.py`: the result now carries `consistency=goals_after_decisions(context, mine, decisions)` (the place step 1 left) and the module text says so. No other behavior of `decide_event_updates` changed (the whole step 2 suite passes unedited).
+- New tests (35): `test_goal_consistency.py` (23), `test_event_update_property.py` (3), `test_event_update_purity.py` (9).
+- Edited docs: `docs/04_ARCHITECTURE.md`, `docs/07_ROADMAP_AND_BUILD_PLAN.md`, `docs/08_DECISIONS_LOG.md`, this file (list below).
+- Not changed: any sample, `runner.py`, `pyproject.toml` or any ruff setting, the lockfile, dependencies, settings, the event identity (keys), parsers, the step 1 and 2 tests (none edited), any other foundation file, `CLAUDE.md`. No real bug was found in the step 1 and 2 rules.
+
+### Sample checksums (SHA-256) of `tests/fixtures/`
+`sha256sum` over every file of `tests/fixtures/` (Flashscore, Rubiscore, 365Scores, the polling files, `flashscore.zip`, `tool_tests/`) before any work and after the last test run: **282 files before, 282 after, `diff` empty, no sample differs.** (Checksum of the list itself: `09228012...e8485`, same both times.) Both new real-data test files also hash the whole folder around every test.
+
+### The goal consistency report: rules
+- Inputs: a `MatchContext` (its `home_score` and `away_score`, which may be unknown) and the stored events of ONE `source`. Output: `GoalConsistencyReport(home_goals, away_goals, home_score, away_score, other_goals)` with `consistent` (True, False, or None when the score is unknown), `flag` and `message`. No I/O, no clock, inputs never changed.
+- Counted: VALID events of kind goal, per team id of the event. A **penalty** goal is an ordinary goal and counts (A13: the record has no penalty marker). A **voided** goal never counts. An **own goal** counts for the team on the event, but it is UNOBSERVED: the A13b parsers skip and count an own goal (or any goal with an unknown reason) and build no record, so it is counted for no team and the count can be lower than the score. No field says "own goal", so nothing was invented. Events of other sources and other kinds are not counted.
+- `other_goals`: valid goals of a team that is neither side of the match (a stored data error, normally 0). They are never hidden: `consistent` is False when it is above 0.
+- Flags (information only, never a hold, never blocking): `goals_vs_score_mismatch` (the two counts and the two score values are in the report) and `score_unknown`. Fixed texts, no body text. The mismatch text says that a mismatch for a few polls is normal while a match is live, because the score (live state request) and the events (match detail request) come from different requests, and that only a lasting mismatch is a problem.
+- **A14d must report a mismatch as a problem only when it lasts longer than a few polls** (proposal: the same number of polls as the live absence report; the owner decides). A11/A12 live matches: the score may be 1-0 one poll before the goal event is there.
+- In `decide_event_updates` the goals are counted from the events as they will be AFTER this round's decisions: an insert adds, an update changes kind or team, a confirmed `void` counts at once, a `reinstate` counts at once, a `hold` changes nothing (a held void does not count). A kind change goal to card that is confirmed removes the goal from the count.
+
+### Real-data result per source (finished match Atletico Madrid v Real Betis)
+Parsed by the real parsers from the real samples; internal ids are made up. **Final score 5 and 6 is an EXTERNAL HINT** (the owner's); the 365Scores sample also holds its own score, read from the raw file: `homeCompetitor.score` 5.0, `awayCompetitor.score` 6.0.
+| Source | Goal records | Per team (home, away) | Score used | Report |
+|---|---|---|---|---|
+| Flashscore (`lineups_finished_20261207-105333.json`) | 11 | 5 and 6 (independent count by team name, then the report) | 5 and 6 (hint) | consistent, no flag |
+| 365Scores (`match_detail_finished_20261211-103835.json`) | 11 | 5 and 6 | 5 and 6 (hint, and the sample's own 5.0 and 6.0) | consistent, no flag |
+No mismatch, so none had to be explained by own goals (no own goal is in any sample). MADE UP variations built from the real records: score 5-5 gives `goals_vs_score_mismatch` with counts 5 and 6; an unknown score gives `score_unknown` with counts 5 and 6; one real away goal left out (the shape of a skipped own goal) gives 5 and 5 against 5 and 6; a voided goal does not count; a goal by a player of the other club counts for the team on the event. Through `decide_event_updates`: the 22 inserts already give `5, 6`; a made up removal of a real home goal is held (report still 5, 6) and then voided (report 4, 6 at once, flag mismatch), and when the goal comes back (held, then reinstated) it is 5, 6 again. The same on both sources.
+
+### Property test (`test_event_update_property.py`)
+- **Seed 20261218. 3000 sequences** (27,026 calls of `decide_event_updates`, plus the repeat and score-variant calls). Run time of the test about 8 s here (the guard test and the repeat test add about 1 s).
+- Each sequence: one match, the events of TWO sources (Flashscore with incident ids, 365Scores with natural keys, one `EventHoldState` per source), made up records built from the real record shapes, 6 to 12 polls, settings drawn at random (confirm polls 2 to 4, reinstate polls 2 or 3, bulk limit 1 to 3, empty tolerance 0 to 2). A poll can repeat the last list, make events appear, vanish and reappear, repeat an identical event (natural key ordinals), correct an event (another assist or colour, another minute), give an empty list, a partial list (`complete=False`), drop several events at once, jump the clock 400 s past the expiry, and restart (both hold states discarded). A voided event is brought back in 80% of the cases so reinstates are really reached.
+- **Invariants after every call:** (1) nothing is ever deleted; (2) keys unique per source; (3) nothing of the other source ever changes; (4) a `void` needs the configured agreeing polls, a complete non-empty list and `event_vanished`, never `empty_event_list` (an oracle written in the test keeps the times of the polls in a row that said absent, since the last restart, and counts those inside the expiry window); (5) a `reinstate` needs the configured polls with the event present (same oracle); (6) a partial list never voids, holds or confirms by absence; (7) an empty list never voids and writes nothing; (8) a restart only delays (the first poll after a restart never voids or reinstates; the oracle restarts its counts); (9) every decision is explained (insert = new key, update = real differences plus `event_corrected`, hold = hold code that fits the stored status, void/reinstate carry the code they confirm, a plain `no_change` only information flags); (10) the same input again after applying the decisions gives no insert and no update and only `no_change` when nothing was held; (11) the consistency report equals an independent count of the valid goals of the source in the store after the decisions, a different match score changes no decision, hold state, count or flag; (12) inputs are never changed (deep copies, every tenth call).
+- **The one allowed repeat in invariant 10** is the step 2 open problem, now documented in the test: a `reinstate` writes no field changes, so a reinstated event whose fields differ gets its `update` in the next poll. Without that exception the test found it in the first run (it is not a new bug; step 3 did not extend the decision shape).
+- A guard test (400 sequences) asserts the generator reaches every action and the flags `event_vanished`, `event_reinstated_pending`, `mass_vanish`, `empty_event_list`, `empty_list_tolerated`, `hold_pending`, `hold_restarted`, `hold_cleared`, `hold_expired`, `event_corrected`, restarts, partial and empty lists. What the 3000 sequences reached: insert 34,043; no_change 93,784; update 376; hold 10,575; void 1,079; reinstate 406; 1,915 restarts; 1,641 partial and 1,657 empty lists. (A first version of the generator reached only 3 reinstates in 400 sequences; the guard caught that and the "comeback" step was added.)
+- **Mutation checks** (done by hand on the code, restored each time, `diff` empty; not part of the suite): confirm count off by one: caught ("too early"); a partial list allowed to hold or void: caught; the report built without this round's decisions: caught; voided goals counted: caught; hold expiry ignored: caught. 5 of 5.
+
+### Purity, no network, no clock (`test_event_update_purity.py`)
+A busy call reaches insert, update, no_change, hold, void, reinstate, expiry and clear at once; the call and `check_goal_consistency` leave the context, stored events, records, hold state and settings equal to their deep copies, the result is equal on a second call and its container is stable; with `socket`, `time.time`, `monotonic`, `perf_counter` and `sleep` patched to fail, both functions still run; the source text of the rule modules (`event_update`, `event_update_fields`, `event_identity`, `goal_consistency`) imports no time, socket, random, os, pathlib, HTTP, database or logging module and calls no `datetime.now`. No test touches the network.
+
+### Speed (`test_event_update_purity.py::measure`, 30 runs, this container, Python 3.13)
+80 stored events, a list with 4 missing (a bulk hold), 3 corrected goals and 1 new event, the consistency report included. The function decides ONE match per call, so 20 matches are 20 calls.
+| Case | best | median | worst |
+|---|---|---|---|
+| 1 match, 80 events | 0.709 ms | 0.771 ms | 1.765 ms |
+| 20 matches, 80 events each (20 calls) | 15.30 ms | 18.06 ms | 23.67 ms |
+Assertions (generous, cannot flake): one call under 0.5 s (about 650 times the median), 20 calls under 5 s (about 280 times), and four times the events must not cost 80 times more. **CPU arithmetic for about 0.15 CPU:** 18.06 ms of CPU takes about 18.06 / 0.15 = 120 ms of wall time on the host; if the host core is twice as slow as this one, about 240 ms; a tick is 15 s, so 240 ms / 15,000 ms = 1.6% of one tick for 20 matches of 80 events (the worst case; the real finished match has 22 events). One match: 0.771 / 0.15 = 5 ms, about 10 ms on a slow core. A realistic evening of about 10 live matches with 22 events each is under 5 ms of CPU. ACCEPTABLE by a wide margin; the cost of a poll is the request and the parse, not these rules. Memory is a few dicts of the size of the list (not measured on the host, UNVERIFIED).
+
+### Docs edits (each one)
+- `docs/04_ARCHITECTURE.md`: under "Match status and corrections", after the disallowed-goal line, two bullets: the event rules (identity includes the source; vanish voided only after confirmation by a second poll and never deleted; an empty list never voids anything; a reappearing voided event reinstated after confirmation; different sources not merged in this phase) and one line on the goal consistency report. Nothing else changed.
+- `docs/07_ROADMAP_AND_BUILD_PLAN.md`: A14 row rewritten to "Events pipeline part 1: event identity (dedupe keys), update rules with voiding and confirmation, consistency flags (pure logic)", needs unchanged (A12a, A13c), done when tests pass for the real events, a vanished goal, a glitch, an empty list and the property test; new rows A14c ("`match_events` migration and repository", needs A14) and A14d ("events poll job and handler, scheduler wiring, health", needs A14c and A12a) after A14b; A14c and A14d added to the Part A list of inserted steps (the intro line and the Part A heading); A16 now needs A14d (was A14); A19 now needs A14d (was A14). A14a and A14b rows: no change needed.
+- `docs/08_DECISIONS_LOG.md`: D70 to D76 appended: D70 identity includes the source and uses the incident id (Flashscore goal, card, substitution); D71 never deleted, vanished voided only after a confirming poll; D72 an empty list never voids anything; D73 a reappearing voided event reinstated only after confirmation; D74 different sources not merged (A19 decides); D75 every number is a setting; D76 (added by me, not asked) the consistency report is information only. No earlier decision changed.
+- `docs/BUILD_LOG.md`: this section, "A14 summary", and the owner steps.
+
+### Real output of checks (Linux, Python 3.13, uv; `uv run ruff format .` was run after every code change)
+```
+== uv sync --locked
+Resolved 39 packages in 1ms
+Checked 37 packages in 0.29ms
+== uv run ruff check .
+All checks passed!
+== uv run ruff format --check .
+454 files already formatted
+== uv run mypy .
+Success: no issues found in 436 source files
+== uv run pytest
+6544 passed, 112 skipped, 39 errors in 139.26s (0:02:19)
+== uv run python -m fanfeed.tools.samples check (run alone)
+No rule violations. Missing items are only a report, not an error.
+```
+pytest before this step: 6509 passed, 112 skipped, 39 errors; now 6544 passed (6509 + 35 new), 112 skipped (unchanged; none of the new tests skipped here), 39 errors. The 39 errors are the KNOWN missing `tests/fixtures/tool_tests/HANDMADE_small.har` (`FileNotFoundError`: `test_samples_save` 22, `test_samples_inspect` 8, `test_samples_request_and_check` 8, `test_samples_poll` 1); the zip rule leaves `*.har` out and the file exists on the owner's machine. They stop the `&&` chain at `pytest` here, so `samples check` was run alone. The service started with `uv run python -m fanfeed` (port 8765) and `/health` answered 200 (`"status":"ok"`, database `not_configured`, scheduler disabled).
+
+### What was NOT verified
+- A real disallowed goal and a real event list that changes over time: none exists. Every void, reinstate, expiry, restart and correction here is made up (and labeled).
+- Own goals: no sample has one, the parsers skip them, so no real report with an own goal exists. The own goal count rule is "the team on the event" plus the skipped-goal behavior; it is not seen on real data.
+- Whether a real live match shows a mismatch for a few polls, and for how many (arithmetic and the source split only).
+- Flashscore incident id stability over a match (step 1 evidence stands). The final score of the finished match for Flashscore is the external hint only (its events file holds no score).
+- Behavior and memory on the Render host (512 MB, 0.15 CPU): arithmetic only. The Windows run. The 39 `HANDMADE_small.har` errors on a machine that has the file.
+
+### Decisions and assumptions (every proposed default; all PROPOSALS)
+Settings unchanged from step 1 and 2: vanish confirm polls 2, reinstate confirm polls 2, hold expiry 300 s, most voided per round 2, most events per match 80, empty polls tolerated 0. New in step 3: the report counts by team id of the event; `other_goals` is reported, not dropped; the report is computed after the decisions of the round; a held change is not counted; a confirmed kind change goal to card removes the goal from the count; the mismatch is "a problem" only after a few polls (the number is for A14d to propose as a setting, my proposal: the same as the live absence report); the flag texts are fixed sentences; the property test accepts the documented reinstate-then-update repeat; a seventh decision D76 was added to the log.
+
+### Open problems
+- `reinstate` carries no field changes (A02 decision shape): a reinstated event with other fields needs one more poll. Open for A14c (the repository applies it as it is) or a later change of the decision shape.
+- Own goals and penalties have no marker field on the records or stored events; a check of the goal kind against the source's own words needs parser work first.
+- The empty-list count is per match (step 1 type); the caller should keep one `EventHoldState` per source (A14d).
+
+## A14 summary
+
+**What A14 built (three steps, build 42): the PURE rules for the events of a match.** No database, no network, no clock read, no scheduler (A14c is the table and repository, A14d the poll job).
+- Step 1: the settings (`config/event_update.py`), the event identity (`event_identity.py`: deterministic dedupe keys) with golden tests, the types and the flag table.
+- Step 2: `decide_event_updates(context, stored, records, *, source, complete, hold_state, now, settings) -> EventUpdateResult` with the hold flow for vanished and reappearing events, bulk and empty-list protection, restart safety and the sanity flags.
+- Step 3: `check_goal_consistency` and the report in the result container, the property test (3000 sequences), the speed test and the docs.
+
+**Settings and defaults (PROPOSALS, `FANFEED_<NAME>`):** `event_vanish_confirm_polls` 2 (2 to 10), `event_reinstate_confirm_polls` 2 (2 to 10), `event_hold_expiry_seconds` 300 (30 to 3600), `event_max_voided_per_round` 2 (1 to 20), `event_max_per_match` 80 (22 to 500), `event_empty_polls_tolerated` 0 (0 to 10).
+
+**Key forms per source and kind.** Key = `v1:` + SHA-256 (64 hex digits) of a length-prefixed canonical string. Flashscore goal, card, substitution: incident form (internal match id, source, source incident id; evidence 41 of 41 real incidents have a distinct id). 365Scores goal, card, substitution: natural form (internal match id, source, kind, side, minute, added time, normalized primary and secondary player, ordinal; no id in 26 of 26 real events). Rubiscore: natural by default, no events sample. The colour is not in the key; the source is in every key.
+
+**The golden keys** (context `match-1`, "Home FC", "Away United"; pinned in `test_event_identity.py`; changing the algorithm is a data migration): 1 Flashscore goal `tlsZW4uT` `v1:f6f5053c...8a18`; 2 Flashscore card `abc123` `v1:3949f0d8...7b8d`; 3 Flashscore substitution `xyz789` `v1:243c6618...92b1`; 4 365Scores goal 6' `v1:0828c3f0...2168`; 5 365Scores away goal 81' `v1:cdbeb742...dd05`; 6 365Scores card 90+5' with an accent `v1:c3cc1b21...df21`; 7 365Scores substitution 73' `v1:9031fe25...8d02`; 8 goal by an unknown player `v1:37ab0c13...bb88`; 9 two identical goals, ordinals 1 and 2 `v1:f3872aa0...6cb7` and `v1:7d3cd765...b3e2`; 10 365Scores away substitution 45+2' `v1:d7f40d1f...a3fb`. The full 67-character keys are in "A14 step 1".
+
+**The final flag table (13 codes in `EVENT_FLAG_RULES`, plus 2 report flags).** Holds (error): `event_vanished`, `event_reinstated_pending`, `mass_vanish`, `empty_event_list`, `kind_changed`. Information (warning): `too_many_events`, `minute_impossible`, `empty_list_tolerated`, `hold_pending`, `hold_restarted`, `hold_cleared`, `hold_expired`, `event_corrected`. Report flags (on `GoalConsistencyReport`, never on a decision): `goals_vs_score_mismatch`, `score_unknown`.
+
+**The hold flow.** New key: insert. Same fields: no_change. Other fields: update (`event_corrected`). Another kind: held, written after the vanish-confirm polls with the same pending value. Vanished from a complete list: hold, void after `event_vanish_confirm_polls` agreeing polls, never deleted; back: cleared. More than `event_max_voided_per_round` missing at once: one group, confirmed only while the same set stays missing. Empty list: after the tolerance every valid event is held with `empty_event_list` and such a hold is NEVER confirmed. Partial or unknown list: never voids, holds or clears by absence. Voided event back: held, `reinstate` after `event_reinstate_confirm_polls` polls. A hold older than the expiry is dropped first and the poll is judged fresh. Events of the other source are never read.
+
+**Restart safety.** The hold state is memory only. Lost, a void, reinstate or kind change comes after the configured polls COUNTED FROM THE RESTART, never earlier, and nothing wrong is written (inserts and updates only copy what the source says now). Tested for confirm counts 2 to 4 in the step 2 tests and in the property test (the oracle restarts at every restart).
+
+**The consistency report.** Valid goals of one source per team against the match score, computed after this round's decisions; flags `goals_vs_score_mismatch` and `score_unknown`; information only; a short mismatch is normal while live (the score and the events are different requests) and A14d reports it only when it lasts longer than a few polls. Real result: 5 and 6 on both sources, consistent with the final score hint.
+
+**What was NOT verified (above all): no real disallowed goal and no real changing event list exist, so every correction test is made up.** Also: own goals (no sample, parsers skip them), red cards, second yellows, VAR (no sample), the stability of Flashscore incident ids over a match, any Rubiscore events, a real live mismatch, the host's speed and memory (arithmetic only), the Windows run, the 39 `HANDMADE_small.har` tests here.
+
+**Everything still UNVERIFIED:** every default above (all proposals), the incident id stability, the bulk confirmation rule and the kind change polls (step 2 assumptions), the number of polls after which a goal mismatch is a problem, the per-source hold state in the caller, and the owner's confirmation of the flag names.
+
+**Open questions for A14c (the `match_events` table and repository):** (1) Unique key: `(match_id, source, dedupe_key)`, or `dedupe_key` alone (it already holds the match and source)? (2) Does a `reinstate` have to carry the field changes (needs a change of the A02 decision shape) or may the repository keep applying them one poll later? (3) Should `match_events` store a raw kind or an own goal / penalty marker (the records have none; parser work first)? (4) Is a `voided` event shown by the API (and how), or hidden? (5) What is stored per row as "source of last update" and when (write only on change). **Open questions for A19:** how the events of the fallback source are combined with the primary's (show one source at a time, replace when the primary is blocked, or match across sources with A16 player matching; 365Scores has assists, the old A02 notes say it has none).
+
 ## Owner steps for next build
 One step, in cmd, from the project folder:
 ```
-tar -xf "%USERPROFILE%\Downloads\build_42.zip" && uv sync --locked && uv run ruff check . && uv run ruff format --check . && uv run mypy . && uv run pytest && uv run python -m fanfeed.tools.samples check && git add -A && git commit -m "A14 step 2, decide_event_updates and correction flows" && git push
+tar -xf "%USERPROFILE%\Downloads\build_42.zip" && uv sync --locked && uv run ruff check . && uv run ruff format --check . && uv run mypy . && uv run pytest && uv run python -m fanfeed.tools.samples check && git add -A && git commit -m "A14 step 3, goal consistency, property test, speed, docs" && git push
 ```
-(Extract the zip over the project folder first; if `uv run pytest` stops the chain with the known `HANDMADE_small.har` errors on your machine, tell the next chat.)
+(Extract the zip over the project folder first. The check line is the one from the formatting rules. If `uv run pytest` stops the chain, tell the next chat what it printed.)

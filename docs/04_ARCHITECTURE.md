@@ -103,6 +103,8 @@ The same match and the same player have different ids and spellings on each site
 - The pending value lives in memory only (the caller passes it in and gets it back). If the service restarts it is lost, and that is safe: the next polls hold and confirm again, so a restart only delays and nothing is written wrongly.
 - Absence from a feed is never evidence: a live match missing from a poll gets no decision about its state, only a count and, after a few polls in a row, a report. An empty feed changes nothing.
 - A disallowed goal marks its event as `voided`. Events are never deleted.
+- Event rules (A14): an event's identity includes the source (the same real event seen by two sources has two keys; events of different sources are not merged in this phase, A19 decides). An event that vanishes from a complete list is voided only after confirmation by a second poll, and is never deleted. An empty list never voids anything. A voided event that reappears is reinstated only after confirmation.
+- Goal events are counted per team against the match score as information only (`goals_vs_score_mismatch`, `score_unknown`); a mismatch for a few polls is normal while a match is live, because the score and the events come from different requests.
 - A repeated scrape of the same data changes nothing (idempotent upserts with deterministic keys).
 
 ## Polling design (proposed, tune after measuring)

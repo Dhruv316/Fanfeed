@@ -5,7 +5,7 @@ The project has two parts, built one after the other:
 - **Part A: data source and pipeline.** Setup, first deployment, database, scrapers, matching, validation, scheduling, fallback.
 - **Part B: API infrastructure.** REST API, access rules, Realtime, load testing, app contract, hand-off.
 
-Part A is A01 to A20 plus the inserted steps A02a, A05a, A06a, A06b, A07a to A07c, A08a, A08b, A09a, A10a, A10b, A12a, A13a, A13b, A13c, A14a, A14b, A15a, A15b, A17a, A17b, A17c and A17d. Part B is B01 to B20 plus B06a. The count is a plan, not a cap. Inserted steps use letter suffixes and existing IDs never change.
+Part A is A01 to A20 plus the inserted steps A02a, A05a, A06a, A06b, A07a to A07c, A08a, A08b, A09a, A10a, A10b, A12a, A13a, A13b, A13c, A14a, A14b, A14c, A14d, A15a, A15b, A17a, A17b, A17c and A17d. Part B is B01 to B20 plus B06a. The count is a plan, not a cap. Inserted steps use letter suffixes and existing IDs never change.
 
 Why two parts and not "all parts growing together": the builder does one kind of work at a time, which keeps quality high. The owner decided this and it replaced the earlier vertical-slice idea.
 
@@ -18,7 +18,7 @@ Rules for the planned prompts:
 
 P0 is the owner saving real samples (06_SAMPLE_COLLECTION_GUIDE.md). It runs in parallel with A01 to A06. The helper tool built in A05 makes P0 small for the owner.
 
-## Part A: Data source and pipeline (A01 to A20 plus A02a, A05a, A06a, A06b, A07a, A07b, A07c, A08a, A08b, A09a, A10a, A10b, A12a, A13a, A13b, A13c, A14a, A14b, A15a, A15b, A17a, A17b, A17c, A17d)
+## Part A: Data source and pipeline (A01 to A20 plus A02a, A05a, A06a, A06b, A07a, A07b, A07c, A08a, A08b, A09a, A10a, A10b, A12a, A13a, A13b, A13c, A14a, A14b, A14c, A14d, A15a, A15b, A17a, A17b, A17c, A17d)
 | ID | Step | Needs | Done when |
 |---|---|---|---|
 | A01 | Project skeleton and tooling: pyproject, lockfile, ruff, mypy, pytest, folder structure, settings loader, logging | none | Install, lint, typecheck and tests pass, with real output |
@@ -50,20 +50,22 @@ P0 is the owner saving real samples (06_SAMPLE_COLLECTION_GUIDE.md). It runs in 
 | A13b | Flashscore match detail part 2: raw incidents to event records (goal, assist, card, substitution; minute with added time; team side; players) | A13 | Offline tests pass on the real samples with hand-checked events and the goal counts match the score |
 | A13c | Flashscore match detail part 3: parser hardening, contract kit, adapter, registry, smoke test | A13b | Error and truncation tests and the contract kit pass and the smoke test returns events |
 | A13a | Flashscore lineups adapter: starting 11 and bench per team, with shirt number and position if present | A06, A06b, A13, P0 (lineup samples) | Offline tests pass on every saved lineup sample including the not-yet-published case |
-| A14 | Events pipeline: `match_events` (substitutions required), dedupe keys, voided goals and corrections | A12a, A13c | Tests pass incl. a disallowed goal. Score and goal events stay consistent. Duplicates rejected |
+| A14 | Events pipeline part 1: event identity (dedupe keys), update rules with voiding and confirmation, consistency flags (pure logic) | A12a, A13c | Tests pass for the real events, a vanished goal, a glitch, an empty list and the property test |
 | A14a | Lineups storage: migration for `match_lineups`, dedupe, handling lineup changes before kickoff | A13a, A14 | Real samples land in the database, repeat runs create no duplicates and a changed lineup updates correctly |
 | A14b | Lineup polling window in the scheduler, wired to the pipeline | A12, A14a | Tests pass for the window, no overlapping polls and a simulated restart |
+| A14c | Events pipeline part 2: `match_events` migration and repository (idempotent, write only on change) | A14 | Integration tests pass on a real PostgreSQL and a second run writes nothing |
+| A14d | Events pipeline part 3: events poll job and handler, scheduler wiring, health | A14c, A12a | A replayed real match fills the events table correctly, a made-up disallowed goal is voided and a second run writes nothing |
 | A15 | Rubiscore ratings part 1: sample study, request configuration, raw ratings reader | A06, A06b, P0 (Rubiscore samples, live and full time) | Offline tests pass on the real samples: the raw rating entries equal an independent count and hand-checked players match the sample |
 | A15a | Rubiscore ratings part 2: raw entries to rating records (rating scale check, team side, players) | A15 | Offline tests pass on the real samples with hand-checked ratings and the observed range is recorded |
 | A15b | Rubiscore ratings part 3: parser hardening, contract kit, adapter, registry, smoke test | A15a | Error and truncation tests and the contract kit pass and the smoke test returns ratings |
-| A16 | Player matching and ratings pipeline: `player_ratings`, save; uses lineup shirt numbers if the samples show them | A14, A14a, A15b | Real samples link to the right players. Unmatched players flagged, never guessed |
+| A16 | Player matching and ratings pipeline: `player_ratings`, save; uses lineup shirt numbers if the samples show them | A14d, A14a, A15b | Real samples link to the right players. Unmatched players flagged, never guessed |
 | A17 | 365Scores adapter part 1: sample study, request configuration, raw readers | A06, A06b, P0 (365Scores samples) | Offline tests pass on real samples |
 | A17a | 365Scores adapter part 2: fixtures and live state records (status mapping, UTC kickoff, scores, minute) | A17 | Offline tests pass on the real samples with hand-checked records |
 | A17b | 365Scores adapter part 3: events and lineups records (goal, card, substitution, assists empty if absent; lineups starter and bench) | A17a | Offline tests pass with hand-checked records and goal counts matching the score |
 | A17c | 365Scores adapter part 4: hardening of the four parsers and the contract kit | A17b | Error, truncation and sanity tests and the contract kit pass for all four parsers |
 | A17d | 365Scores adapter part 5: adapters for fixtures, live state, events and lineups, registry entry, smoke test | A17c | Adapter tests pass and the smoke test returns data |
 | A18 | Cross-source match linking, `source_mappings`, 365Scores normalized into the same format | A08b, A17d | Real samples link the same match across sources. Unknowns flagged |
-| A19 | Source health and fallback: switching to 365Scores (assists empty) and back (lineups and substitutions only if the 365Scores samples show them) | A14, A18 | A simulated main-source failure switches and recovers |
+| A19 | Source health and fallback: switching to 365Scores (assists empty) and back (lineups and substitutions only if the 365Scores samples show them) | A14d, A18 | A simulated main-source failure switches and recovers |
 | A20 | Pipeline hardening: stale-data and zero-result detection, `scrape_runs`, structured logs, restart recovery, full pipeline run on a real match, lineups included in the real-match comparison | A16, A19 | Real match compared with reality. Restart recovery and stale-data alert proven |
 
 ## Part B: API infrastructure (B01 to B20 plus B06a)
