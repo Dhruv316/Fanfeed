@@ -8637,10 +8637,88 @@ Integration tests for real, on PostgreSQL 16.16, with `TEST_DATABASE_URL` set: `
 4. A14 question 4 (does the API show a `voided` event, and how) and question 5 (what is stored as "source of last update") are answered here only as far as the table goes: `status`/`voided_at` and `source` plus `updated_at`. The API decision belongs to Part B.
 5. Nothing blocks step 2 (the repository), except that the answers to 1 to 3 are welcome.
 
-## Owner steps for next build
-One step, in cmd, from the project folder. Extract the zip over the project folder first, run the full check line, then push. The new migration is NOT applied to Supabase yet: that happens in step 4 of A14c. Do not run `fanfeed.db.migrate` against Supabase now.
+## A14c step 2: the events repository (build 43)
+
+**Environment.** I could run code, `uv sync --locked`, ruff 0.17.6, mypy, pytest, the samples `check` command and the service (Python 3.13.14). The package index was reachable (internet: yes, PyPI and the Ubuntu mirror only; no source site was touched). A local PostgreSQL 16.16 was available (installed with apt, a throw-away cluster in `/tmp`, port 54329, database `fanfeed_test`, stopped after the work), so the integration tests were run for real. No Docker. The 39 `HANDMADE_small.har` errors are the KNOWN condition (below).
+
+**Samples.** SHA-256 of every file under `tests/fixtures/` before and after the work: 282 files each time, the two lists are identical (`cmp` found no difference). No sample was edited, renamed, reformatted, deleted or added. The new integration module also hashes the folder before and after its tests and fails if one file differs.
+
+**What changed.**
+- New `src/fanfeed/db/match_events.py`: the repository (read, apply, the small typed row and write classes, four fixed SQL texts and one read text). It imports nothing from `fanfeed.validate`, so no import cycle can appear; the save step of step 3 will convert A14 decisions into its classes.
+- New `tests/unit/test_match_events_repository.py` (60 tests, offline) and `tests/fakes/transaction_connection.py` (the A08b recording fake plus a recorded `transaction()`).
+- New `tests/integration/test_match_events_repository_integration.py` (41 tests, real PostgreSQL after all four migrations).
+- `docs/BUILD_LOG.md` only (this section and the owner steps). Not changed: the migration, any A02 to A14c step 1 behavior or test, `tests/contract_kit/runner.py`, `pyproject.toml` or any ruff setting, the lockfile, any dependency, any sample, `CLAUDE.md`, any foundation doc. It reuses `_fetch_rows` and `_iso` of `repositories.py` (the A12 `live_matches.py` does the same) and the existing `translating_errors`.
+
+### The two operations
+**Read: `get_stored_events(conn, source, match_ids) -> dict[str, tuple[StoredEventRow, ...]]`.** ONE query: the events of ONE source for every match id in the list, rows of both statuses (a decision about a voided event must see it). Keyed by the internal match id; a match without events of that source is absent. Order inside a match is the app's order (minute, added time with none first, id). A repeated id is asked once. An empty list returns `{}` with NO query. A row carries id, match id, dedupe key, kind, status, `voided_at` (always UTC), minute, added time, team id, player, assist, colour, player on, player off, source incident id, raw kind text and source.
+
+**Apply: `apply_event_writes(conn, writes) -> EventApplyCounts`.** The writes are four small frozen classes (checked when built: a match id and a key, timezone-aware times, whole numbers; what the TABLE can judge, such as a negative minute, is left to the table so that the table's typed error shows):
+- `EventInsert`: all fields of a new event; stored with status `valid`. In words: insert every row of the batch; if the pair (match, key) already exists, do nothing for that row (`ON CONFLICT (match_id, dedupe_key) DO NOTHING`). A repeated insert, a concurrent one, or the same key with another source incident id creates nothing and raises nothing; the stored row stays as it is.
+- `EventUpdate`: the event is found by match id, dedupe key and source; only the listed columns are set (`type`, `minute`, `added_time`, `team_id`, `player_name`, `assist_player_name`, `colour`, `player_on_name`, `player_off_name`; `None` is a real value, an assist cleared). In words: for each row, set the listed columns, but only when at least one listed column really differs (`IS DISTINCT FROM`, so empty against empty is equal); then `updated_at` moves to the time given.
+- `EventVoid`: status `voided`, `voided_at` and `updated_at` become `at`; only when the status is not `voided` yet.
+- `EventReinstate`: status `valid`, `voided_at` cleared, `updated_at` becomes `at`; only when the status is not `valid` yet.
+No statement ever sets the key, the source, the match, the id or `created_at`.
+
+**Counts** (`EventApplyCounts`): `inserted`, `updated`, `voided`, `reinstated` (rows really written), `unchanged` (a write that found its row, or for an insert found the event stored, and changed nothing) and `not_found` (an update, void or reinstate whose target row does not exist). Every write is counted once, so `total` equals the number of writes. The counts come from the database inside the same statement (`sent`, `found`, `changed`), nothing is estimated.
+
+### Queries and statements per call (constant)
+- Read: **1 query**, whatever the number of matches (measured: 1 for 1 match, 1 for 10 matches; 0 for none).
+- Apply: **at most 4 data statements** in ONE transaction, one per KIND of write that is in the batch, run in the fixed order inserts, voids, reinstates, updates. All rows of a kind travel in ONE JSON parameter read with `jsonb_to_recordset` (the A08b and A12 style), so the number of statements does not depend on the number of events or matches. A kind that is not in the batch is skipped; an empty batch runs 0 statements and opens no transaction. Measured on PostgreSQL 16.16 with a counting cursor, a batch holding all four kinds: **4 statements for 5 events in 1 match and 4 statements for 80 inserts + 80 voids + 80 reinstates + 80 updates over 10 matches**. A batch of one kind: 1. The driver's own BEGIN and COMMIT (a SAVEPOINT and RELEASE when the caller already has a transaction open) do not go through a cursor and are not in that count.
+- Why the update, void and reinstate statements are one statement each: each is a data-modifying `WITH` (the batch as a table, the `UPDATE ... FROM` it, and a final `SELECT` of the three counts), so the "found" count comes from the same snapshot as the write.
+
+### Which clock
+The A04 convention: the time comes from the CALLER as a timezone-aware value and is written as UTC. `updated_at` of an insert or update is the `updated_at` field of the write; for a void or reinstate, `voided_at` and `updated_at` are the one value `at` (a reinstate clears `voided_at`). The repository never reads the database clock for them (a unit test checks that no statement contains `now()` or a clock function). Only `created_at` is the database's `now()` (its default, step 1). A row that is not really changed keeps its old `updated_at` and `voided_at`: the repeated void with a later time left `voided_at` at the FIRST time (tested). The repository does not check that `at` is later than the stored `updated_at`: that is the save step's clock.
+
+### Races, atomicity, no removal
+- **Races.** A target row that is not there is counted in `not_found` and is not an error. Two sessions that insert the same key: the second waits for the first transaction (unique index), then does nothing. Tested with two real connections (the second task stayed pending while the first transaction was open, then returned `unchanged=1`, the stored row kept the first incident id).
+- **Atomicity.** `apply_event_writes` runs inside `conn.transaction()`: a failing statement rolls the whole batch back and leaves as the existing typed `DatabaseError` (a `DatabaseConstraintError` for data the table refuses, with the constraint name and no row value). Proven four ways: a batch whose LAST statement fails (an update to minute -1 after an insert, a void and a reinstate) leaves the table identical (every column, `xmin` included); a bad insert and a bad update each undo the rest; on a plain autocommit connection (no outer transaction) the same holds and the connection is idle afterwards; and after a failed batch the same open transaction can run another batch (the inner transaction is a savepoint, so the caller is not left aborted).
+- **No removal.** The module contains no statement and no function that removes rows; a unit test scans the source text for the two words and the names and SQL constants for the rest.
+- **Same event twice in one batch** (same match id and key, in any two writes) is a `ValueError` before any query: the order of two writes on one row would be unclear. See open question 1.
+
+### Real output of checks (Linux, Python 3.13.14, ruff 0.17.6; the owner's rule 4 line, piece by piece)
 ```
-tar -xf "%USERPROFILE%\Downloads\build_43.zip" && uv sync --locked && uv run ruff check . && uv run ruff format --check . && uv run mypy . && uv run pytest && uv run python -m fanfeed.tools.samples check && git add -A && git commit -m "A14c step 1, match_events migration" && git push
+uv sync --locked               Checked 37 packages
+uv run ruff check .            All checks passed!
+uv run ruff format --check .   460 files already formatted
+uv run mypy .                  Success: no issues found in 442 source files
+uv run pytest                  6634 passed, 201 skipped, 39 errors (without TEST_DATABASE_URL)
+uv run python -m fanfeed.tools.samples check   No rule violations. Missing items are only a report, not an error.
+```
+The 39 pytest errors are all the KNOWN missing `HANDMADE_small.har` (`FileNotFoundError` for `tests/fixtures/tool_tests/HANDMADE_small.har`, the zip rule leaves `*.har` out; they pass on the owner's machine): no other error and no failure. They stop the `&&` chain, so `samples check` was run separately. The 201 skipped are the database tests and the opt-in smoke tests without `TEST_DATABASE_URL` (160 before, plus the 41 new integration tests).
+
+Integration tests for real, on PostgreSQL 16.16, with `TEST_DATABASE_URL` set: `uv run pytest tests/integration` gave **188 passed, 6 skipped** (the 6 are the opt-in network smoke tests; 147 before, 41 new). The query-count test printed `QUERY COUNTS {'apply 5 events, 1 match': 4, 'apply 80 events, 10 matches': 4, 'read 1 match': 1, 'read 10 matches': 1}`. The second-batch-writes-nothing proof: the second identical batch returned `EventApplyCounts(unchanged=3)` (and `unchanged=44` for the 44 real events) and the whole table, `xmin` and `updated_at` of every row included, was equal to the table before it (a later `updated_at` was passed on purpose). The service started and answered `GET /health` with 200.
+
+**Mutation checks** (the original restored after each, 41 of 41 passed again): without the `IS DISTINCT FROM` guard of the void statement 1 test failed; without `DO NOTHING` 5 failed (including the concurrent one and the real 44 events); without the change filter of the update statement 3 failed; without the inner `conn.transaction()` 2 failed (the savepoint test and the autocommit atomicity test); with the void writing `now()` instead of `at` 2 failed.
+
+### What the tests cover (the prompt's letters)
+(a) insert and the same batch again (3 made-up rows shaped like the real 6' goal with assist, the 90+5' yellow card and the 73' substitution; and all 44 real events of both sources with their real A14 keys, 22 + 22, read back field by field); (b) update, only that column and `updated_at`, a repeat writes nothing, clearing a column, equal values write nothing, a kind change in one statement; (c) void, the row stays, a repeat writes nothing, other rows and other sources untouched; (d) reinstate, and reinstating a valid row; (e) not found alone and next to real changes (exact counts); (f) atomicity; (g) the read: requested source and matches only, every field, order; (h) query counts 4 and 1 at 5 and 80 events, 1 and 10 matches; (i) bad data: a second incident id under the same key makes no second row, nine inserts and six updates the table refuses each raise the typed error with the constraint name (minute, added time, player, colour, assist, players differ, text, both foreign keys, a required value emptied) and write nothing.
+
+### What was NOT verified
+- Supabase: its PostgreSQL version, the session pooler and the real latency were not reached; nothing was applied there (step 4). Windows was not run. The tests ran on PostgreSQL 16.16 from Ubuntu, not the Docker image.
+- Speed and memory with real event volumes and the Render host (512 MB, 0.15 CPU) were not measured (step 4). Only the statement COUNT was measured.
+- Real Realtime messages were not observed: "no new row version" (`xmin` unchanged) is the proof used, as in A04.
+- The driver's BEGIN, COMMIT and SAVEPOINT commands are not counted (they do not go through a cursor); the server log was not read.
+- Real disallowed goals, own goals, red cards and second yellows do not exist in the samples; no such event was written.
+
+### Decisions and assumptions
+1. The repository owns its transaction (`conn.transaction()`), unlike the single-statement A12 update, because it needs up to four statements to be one unit. Nested in a caller's transaction it is a savepoint.
+2. One statement per KIND of write, with JSON arrays (`jsonb_to_recordset`), the existing house style; `unnest` arrays were not needed.
+3. The fixed order inserts, voids, reinstates, updates. It does not change any result, because one event cannot be in the batch twice.
+4. An insert that finds the event already stored is counted as `unchanged`; it is not a race and not an error.
+5. The update does not change `source` (the prompt says never): the row is found by it, and the key already contains the source, so the stored `source` of an event never differs from the writer's. `source_event_id` and `raw_kind` cannot be updated (nothing fills `raw_kind`; the incident id is part of the key for Flashscore).
+6. `voided_at` is read back in UTC. The classes `StoredEventRow`, `EventInsert`, `EventUpdate`, `EventVoid`, `EventReinstate`, `EventColumnChange`, `EventApplyCounts` and the enum `EventColumn` are my names; step 3 may rename them.
+7. No store class (like `DatabaseLiveStore`) was added: that wiring belongs to the save step.
+
+### Open problems and questions for step 3
+1. **Reinstate together with an update (A14 question 2).** A14 gives a `reinstate` no field changes, so a reinstated event whose fields also differ needs one more poll. If you want it in ONE poll, the repository would have to accept a reinstate and an update of the same event in one batch (the fixed order makes that well defined: reinstate first, update after). Today that is refused with a `ValueError`. Your decision, please.
+2. A decision of A14 that is a `hold` or `no_change` writes nothing: the save step simply does not pass it. Nothing is needed here.
+3. Still open from step 1: `raw_kind` stays NULL until a parser fills it; the database does not check that `team_id` is one of the match's teams; the API view of `voided` events belongs to Part B.
+4. Nothing blocks step 3 except question 1.
+
+## Owner steps for next build
+One step, in cmd, from the project folder. Extract the zip over the project folder first, run the full check line, then push. The `match_events` migration is still NOT applied to Supabase: that happens in step 4 of A14c. Do not run `fanfeed.db.migrate` against Supabase now.
+```
+tar -xf "%USERPROFILE%\Downloads\build_43.zip" && uv sync --locked && uv run ruff check . && uv run ruff format --check . && uv run mypy . && uv run pytest && uv run python -m fanfeed.tools.samples check && git add -A && git commit -m "A14c step 2, events repository" && git push
 ```
 (If `uv run pytest` stops the chain, tell the next chat what it printed.)
 
