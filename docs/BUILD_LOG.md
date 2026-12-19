@@ -8715,10 +8715,106 @@ Integration tests for real, on PostgreSQL 16.16, with `TEST_DATABASE_URL` set: `
 3. Still open from step 1: `raw_kind` stays NULL until a parser fills it; the database does not check that `team_id` is one of the match's teams; the API view of `voided` events belongs to Part B.
 4. Nothing blocks step 3 except question 1.
 
+## A14c step 3: the save step and the real-events tests (build 43)
+
+**Environment.** I could run code, `uv sync --locked`, ruff 0.17.6, mypy, pytest, the samples `check` command and the service (Python 3.13.18). The package index was reachable (internet: yes; no source site was touched, the real pages were only replayed from the saved samples). A local PostgreSQL 16 was available (Ubuntu package, a throw-away cluster outside the project, port 54329, database `fanfeed_test`, stopped after the work), so the integration tests were run for real. Docker was installed but not used. The 39 `HANDMADE_small.har` errors are the KNOWN condition (below).
+
+**Samples.** SHA-256 of every file under `tests/fixtures/` before and after the work: 282 files each time, the two lists are identical (`cmp` found no difference). No sample was edited, renamed, reformatted, deleted or added. The new integration module also hashes the folder before and after its tests and fails if one file differs.
+
+**What changed.**
+- New `src/fanfeed/pipeline/save_events.py`: the save step, the read function, the `EventStore` protocol, `EventSaveReport`, `EventSaveError`, and the pure planner `plan_event_writes`.
+- New `src/fanfeed/db/event_store.py`: `DatabaseEventStore`, the real store. It only passes the two calls to `get_stored_events` and `apply_event_writes` (the step 2 repository is NOT changed).
+- New `tests/fakes/event_store.py` (the fake repository), `tests/unit/test_save_events.py` (25 tests, offline) and `tests/integration/test_save_events_integration.py` (10 tests, real PostgreSQL after all four migrations).
+- `docs/BUILD_LOG.md` only (this section and the owner steps). Not changed: the migration, the repository, any A02 to A14c step 2 behavior or test, `tests/contract_kit/runner.py`, `pyproject.toml` or any ruff setting, the lockfile, any dependency, any sample, `CLAUDE.md`, any foundation doc. No bug was found in steps 1 or 2.
+
+### The save step
+Three lines of a poll (the poll job itself is A14d):
+```
+stored = await read_stored_events(store, source, context)
+result = decide_event_updates(context, stored, records, source=source, complete=True, ...)
+report = await save_event_decisions(store, result.decisions, context=context, source=source, now=now, records=records)
+```
+**How each decision becomes a write.**
+
+| Decision | Becomes | Details |
+| --- | --- | --- |
+| `insert` | `EventInsert` | every field of the decision, status `valid` (set by the repository), the given source, the match id of the context, the dedupe key, `updated_at` = `now`; `source_event_id` from the optional `records`; `raw_kind` empty |
+| `update` | `EventUpdate` | exactly the changed fields (`None` is a real value), found by match, key and source, `updated_at` = `now`; no changed field: nothing is written, counted as `skipped_noop` |
+| `void` | `EventVoid` | at `now` (`voided_at` and `updated_at`) |
+| `reinstate` | `EventReinstate` | at `now` (`voided_at` cleared) |
+| `hold` | nothing | counted, with its flag codes |
+| `no_change` | nothing | counted |
+
+**Rules built and tested.**
+- One source and one match per call; the writes carry the given source, and the repository finds rows by match, key and source, so another source's rows are never touched.
+- The whole save is ONE `apply_writes` call (one repository batch, one transaction). Nothing to write means no call at all.
+- Before any write, every team id an insert or update carries must be one of the two teams of the `MatchContext`, else `EventSaveError` (fixed text, no name, no id). The decisions of A14 already hold the internal team id (the rules turned the source's team name into an id), so the check is "a team of this match", not a second lookup.
+- A write whose row is gone is counted by the repository as `not_found`; the report shows it, nothing is invented.
+- The report (`EventSaveReport`) holds only integers, the held flag codes with their counts, and the elapsed time. Every decision is counted exactly once (checked when the report is built): `received` = inserted + updated + voided + reinstated + unchanged + not_found + no_change + held + skipped_noop. The test searches its text for player names, team names, ids, keys, URLs and secrets.
+- No delete path: a unit test scans both new modules for removal words.
+
+**The read function.** `read_stored_events(store, source, context)` runs the repository's batch read for the one match and source (1 query) and returns the A14 `StoredEvent` objects (both statuses, in the app's order). The incident id and raw kind of a row are not part of `StoredEvent` and are dropped.
+
+### The real events, on a real PostgreSQL
+The match and its teams are built by the real A08b `load_fixtures` replaying the real La Liga fixtures page (`fixtures_na_20261130-202219.html`, which holds the finished Atletico Madrid v Real Betis match as a not-started fixture, Flashscore id `tUkaf7Sj`) into the database with the real seed; no row was made up. Both sources' events are filed under that one internal match (the 365Scores match has no mapping, as in step 2). The names given to the Flashscore parser are the A13 ones (`Atl. Madrid`, `Betis`); 365Scores' names come from its own sample.
+
+| | Flashscore | 365Scores |
+| --- | --- | --- |
+| rows after the first run (= events parsed) | 22 | 22 |
+| goals / cards / substitutions | 11 / 2 / 9 | 11 / 2 / 9 |
+| status, source | all `valid`, `flashscore` | all `valid`, `scores365` |
+| valid goals on the home team (Atletico Madrid) / away (Betis) / any other team | 5 / 6 / 0 | 5 / 6 / 0 |
+| second identical run: rows written | 0 | 0 |
+
+- **Goals against the score.** The stored match row holds no score (the fixtures page is older than the match), so the check uses the EXTERNAL HINT (Atletico Madrid 5, Real Betis 6, marked as a hint in the test): the stored goals per team are 5 and 6 in both sources. No own goal exists in the samples (A13b), so no mismatch had to be explained.
+- **Second run writes nothing, proof.** The whole table, every column, `xmin` and `updated_at` of every row included, was equal before and after, with a later `now` on purpose. The report said `no_change=22, written=0`; the batch was not even sent.
+- **Both sources together.** The 365Scores run added 22 separate rows (44 rows, 44 different keys, one match). The 22 Flashscore rows were equal before and after (`xmin` included). A second identical run of each source wrote nothing and left the whole table equal.
+- **Round trip.** For each source the events read back through the read function equal the parsed events on all nine A14 fields, and the stored incident id equals the record's (set for all Flashscore rows, empty for all 365Scores rows); `raw_kind` is empty.
+- **Made-up hold, derived from a real goal.** After the first save, the first real goal is missing from the list on the next poll: one `hold` (`event_vanished`, held action `void`), nothing written, the table identical (every column and `xmin`), 21 `no_change`. Both sources.
+- **Queries per run** (counted on the connection's cursors in the test; the driver's BEGIN and COMMIT are not counted): first run **1 read + 1 write statement** (only inserts, one kind), second identical run **1 read + 0 writes**, the hold run 1 read + 0 writes, the 365Scores run beside Flashscore 1 + 1. The step 2 bound (1 read, at most 4 write statements, one per kind of write) held. A batch with all four kinds (5 statements in all) is proven by the step 2 tests, not repeated here.
+
+### Real output of checks (Linux, Python 3.13.18, ruff 0.17.6; the owner's rule 4 line, piece by piece)
+```
+uv sync --locked               Checked 37 packages
+uv run ruff check .            All checks passed!
+uv run ruff format --check .   465 files already formatted
+uv run mypy .                  Success: no issues found in 447 source files
+uv run pytest                  6659 passed, 211 skipped, 39 errors in 139.03s (without TEST_DATABASE_URL)
+uv run python -m fanfeed.tools.samples check   No rule violations. Missing items are only a report, not an error.
+```
+The 39 pytest errors are all the KNOWN missing `HANDMADE_small.har` (`FileNotFoundError` for `tests/fixtures/tool_tests/HANDMADE_small.har`, the zip rule leaves `*.har` out; they pass on the owner's machine): 39 errors, no other error and no failure. They stop the `&&` chain, so `samples check` was run separately. The 211 skipped are the database tests and the opt-in smoke tests without `TEST_DATABASE_URL` (201 before, plus the 10 new integration tests).
+
+Integration tests for real, on PostgreSQL 16, with `TEST_DATABASE_URL` set: `uv run pytest tests/integration` gave **198 passed, 6 skipped** (the 6 are the opt-in network smoke tests; 188 before, 10 new). The service started and answered `GET /health` with 200.
+
+**Mutation checks** (the original restored after each, all 35 new tests passed again): a hold that also wrote a void made 5 tests fail; without the team check 2 failed; inserts written with a fixed wrong source 10 failed; sending an empty batch to the repository 4 failed.
+
+### What was NOT verified
+- Supabase: nothing was applied there (step 4); its PostgreSQL version, the session pooler and the real latency were not reached. Windows was not run. The tests ran on PostgreSQL 16 from Ubuntu, not the Docker image.
+- Speed and memory with real volumes on the Render host (step 4). The VAR flow (a hold confirmed by a second poll, the void, the reinstate) and the update flows end to end on a database (step 4): here only the conversion of those decisions is unit tested with the fake repository, and the repository side was proven in step 2.
+- A save of events that carry a red card, an own goal or a second yellow (none exists in the samples).
+- That the fixtures page has the match as `not_started` and no score: the stored match row was not used for the score check (external hint instead).
+- The 365Scores match has no mapping in the database, so linking its events to the internal match through a mapping was not exercised (A14d).
+
+### Decisions and assumptions
+1. A small `EventStore` protocol with a database implementation, like A12's `LiveStore`, rather than functions taking a connection: the unit tests use a fake repository and the poll job can hand over either.
+2. `save_event_decisions` has an OPTIONAL `records` argument (the list the rules were given). A decision does not carry the source's incident id, and the column needs it, so the caller passes the records and the save step recomputes the keys (`event_dedupe_keys`) to find the id of each new event. Without `records` the incident id stays empty.
+3. `raw_kind` is never written (no record holds a raw kind; open since A13).
+4. The prompt's "team side cannot be resolved" is implemented as "the team id of a decision is not a team of the match": the decisions already carry the internal id.
+5. The save step does not read; read and save are separate calls, so a poll may read, decide, then save in separate transactions. A race is covered by the repository (`not_found`, `unchanged`).
+6. `now` is both `updated_at` and `voided_at`, written only on a real change.
+7. The report counts the A14 `no_change` decisions (`no_change`) apart from the repository's `unchanged` (a write that found its row identical).
+8. The hold test stops at the first hold: its confirmation and the void are the VAR flow of step 4.
+
+### Open problems and questions for step 4
+1. **Reinstate together with an update (A14 question 2, still open).** A decision is one action per key, so the save step never sends both for one event; a reinstated event whose fields also differ needs one more poll. Your decision, please.
+2. The stored match row of the real match has no score. For the goal-consistency report of A14 (`MatchContext` scores) step 4 or A14d will have to give the live score. Which source of the score do you want?
+3. Still open from steps 1 and 2: `raw_kind` stays NULL; the database does not check that `team_id` is a team of the match (the save step now checks it before writing); the API view of `voided` events belongs to Part B.
+4. Nothing blocks step 4 except question 1.
+
 ## Owner steps for next build
 One step, in cmd, from the project folder. Extract the zip over the project folder first, run the full check line, then push. The `match_events` migration is still NOT applied to Supabase: that happens in step 4 of A14c. Do not run `fanfeed.db.migrate` against Supabase now.
 ```
-tar -xf "%USERPROFILE%\Downloads\build_43.zip" && uv sync --locked && uv run ruff check . && uv run ruff format --check . && uv run mypy . && uv run pytest && uv run python -m fanfeed.tools.samples check && git add -A && git commit -m "A14c step 2, events repository" && git push
+tar -xf "%USERPROFILE%\Downloads\build_43.zip" && uv sync --locked && uv run ruff check . && uv run ruff format --check . && uv run mypy . && uv run pytest && uv run python -m fanfeed.tools.samples check && git add -A && git commit -m "A14c step 3, events save step" && git push
 ```
 (If `uv run pytest` stops the chain, tell the next chat what it printed.)
 
