@@ -9064,10 +9064,50 @@ The 39 errors are the known `HANDMADE_small.har` condition. Samples: 282 files, 
 
 **Open problems / questions for step 2.** (1) Finished phase: should the budget be 80 % of the finished interval? (2) Is every second run (30 to 40 s) acceptable for 10 live matches? (3) Step 2 must pass `events_settings` in the service wiring and `run` command. A14c questions 1 and 5 remain for steps 2 and 3 (hold state proposed in memory only, per job, like A12).
 
+## A14d step 2: the events handler core (build 44)
+
+**What changed (all new files; nothing registered).**
+- `src/fanfeed/db/events_poll_matches.py`: `list_matches_to_poll` (ONE read-only SELECT) and `PollMatch`.
+- `src/fanfeed/scheduler/events_round_robin.py`: the pure round-robin order and position.
+- `src/fanfeed/scheduler/events_job.py`: the handler `EventsPoll`, its stores, `build_events_poll_handler` (the factory). NOT registered: no service wiring, no `run` command, no runner change. A test scans `src/` and finds no other user of the module.
+- Tests: `tests/unit/test_events_handler.py` (26 handler tests), `tests/unit/test_events_poll_matches.py` (8), fakes `tests/fakes/events_poll_fakes.py`. 34 new tests, no earlier test changed.
+- No change to A02 to A14d step 1 code, to the A14 rules, the A14c table, the repository or the save step. They are only used: `read_events` (batch read), `plan_event_writes`, `stored_event_of`, `apply_writes`.
+
+**The run, steps (a) to (h).**
+(a) One query: matches live, half time, or finished with `updated_at >= now - window_grace_seconds` (the planner's grace) that have a Flashscore `match` mapping, with ids, source id, team ids, team names and the stored score. (b) One query: the stored events of all of them (none when no match is due). (c) Order: live and half time first, then finished-in-grace, each group in round-robin order, at most `events_max_matches_per_run`. (d) One request per match, one at a time, no retry; a new request starts only while the budget is not used up (checked with the injected clock). (e) `decide_event_updates` per match with `complete=True`, the match hold state and `now` (the runner's moment). (f) The writes of all matches (from `plan_event_writes`, which also checks the teams) go to the repository in ONE `apply_writes` call; no write when nothing changed. (g) After the save: new hold state (only matches still in the read list) and new position. (h) Summary of counts and flag codes.
+
+**Team names: the OFFICIAL name (`teams.name`), not an alias.** The adapter passes the names to the parser, which raises `SourceFormatError` when the answer names a team differently. D28: official names are Flashscore's spelling, and the real events sample (`Atl. Madrid`, `Betis`) agrees with the fixtures feed. The alias table can hold several Flashscore spellings per team (the study found `Newcastle` and `Newcastle Utd`), and nothing observed says which one the events answer uses, so picking an alias would be a guess; the names also come in the same single query (a join on `teams`), where aliases would need another. A test passes made-up names and checks they reach the adapter unchanged. RISK: a team whose events answer uses a different spelling fails the check; today that fails the run (see TEMPORARY); step 3 isolates it. Needs a live look (not verified).
+
+**Round-robin and budget.** The position is the id of the last match served in each group (a cursor, "after this id", wrapping). A run stopped by cap or budget leaves the next run to continue after the last served match, so over several runs every match of a group is served (tested: 5 matches, cap 2, each served twice in 5 runs). A match that left the read list loses its cursor (when the run served nobody in that group) and its hold state. A match that is still due but was not polled keeps its hold (holds expire by age, A14). Budget = `events_run_budget_fraction` (0.8) x live base interval (15 s) = 12 s, for BOTH phases (open question 1 of step 1: assumed, not decided by the owner). The first request is always made, so a slow read cannot leave a run with no progress. Live matches are served before finished ones, so with more live matches than the cap the finished ones wait.
+
+**Queries per run (counted with the fakes, printed by the test).** 2 matches: matches read 1, events read 1, write transactions 1. 12 matches: 1, 1, 1. A run in which nothing changed: 1, 1, 0. No match due: 1, 0, 0. The database connection is closed before the first request and opened again only for the save; it is never held while a request waits.
+
+**TEMPORARY, replaced in step 3.** Any error from the adapter for a match, and any other error of the run (database included), propagates unchanged. Nothing is written (the save is at the end); hold state and position are left as they were, so the next run starts at the same match again. One permanently failing match therefore stops the whole poll until step 3 adds error isolation. Not built here: isolation, mismatch counter, extra log line, health, dev switch, registration.
+
+**Summary keys (counts only).** `due`, `polled`, `requests`, `skipped_cap`, `skipped_budget`, `inserted`, `updated`, `voided`, `reinstated`, `unchanged` (writes that found nothing to change, as in the A14c report), `not_found`, `no_change` (decisions that need no write), `held`, `write_transactions`, and `flag_<code>`.
+
+**Real output of checks (this build, Linux, Python 3.13, ruff 0.17.6).**
+```
+uv sync --locked          ok
+ruff check .              All checks passed!
+ruff format --check .     480 files already formatted
+mypy .                    Success: no issues found in 462 source files
+pytest                    6773 passed, 233 skipped, 39 errors (build 44: 6739 passed, 233 skipped, 39 errors)
+samples check             No rule violations.
+```
+The 39 errors are the known `HANDMADE_small.har` condition (the file is left out of the zip; 39 of 39 error lines name it). `uv run pytest` ended with that exit code, so the `&&` chain stops there: `samples check` was run separately. Samples: 282 files, sha256 before and after identical. The service started and `/health` answered 200 with the same body shape as before (scheduler disabled, no events job).
+SQL check (NOT a project test, scratch only): the SELECT was run on a real PostgreSQL (a throwaway local server, the four migrations applied, 8 made-up matches). It returned exactly the live, half-time and in-grace finished mapped matches: a finished match 16 minutes old, a not-started one and an unmapped live one were left out, one exactly at the grace limit was included, and a match with two mappings gave the smaller source id. Step 4 must make this a committed integration test.
+
+**NOT verified.** Anything live (the real events answer for every team spelling, request duration); the SQL inside the project's own integration tests (step 4); the Render host; a Windows cmd run; memory and CPU of the handler on the host; behavior when the database changes between the reads and the save (the repository ignores a repeated insert and counts a missing row as `not_found`).
+
+**Decisions and assumptions.** Official team names (above). Budget the same in both phases. `complete=True` always (the parser returns the whole list or raises). `now` of the decisions is the runner's moment. DB errors propagate too (temporary). The fakes mirror the SQL rule; the SQL is checked only as described above.
+
+**Open problems / questions for step 3.** (1) Confirm or change the budget for the finished phase. (2) How should a name mismatch (`SourceFormatError` "team name does not match") be treated: like any typed error for one match, or flagged separately so the owner sees it? (3) Which errors stop the rest of the run (blocked, cool-down) and which only skip one match: the step 1 text proposes blocked and cool-down stop the run. (4) The registration point and the dev switch. (5) Where the mismatch counter lives (private state like the hold state, proposed).
+
 ## Owner steps for next build
 
-One step. Extract the zip over the project folder, run the full check, push (nothing visible changes: there is no events handler yet):
+One step. Extract the zip over the project folder, run the full check, push. Nothing visible changes: the events handler is built but NOT registered, so no events are polled and the service behaves exactly as after build 44:
 ```
-tar -xf "%USERPROFILE%\Downloads\build_44.zip" && uv sync --locked && uv run ruff check . && uv run ruff format --check . && uv run mypy . && uv run pytest && uv run python -m fanfeed.tools.samples check && git add -A && git commit -m "A14d step 1, events poll settings and planner" && git push
+tar -xf "%USERPROFILE%\Downloads\build_44.zip" && uv sync --locked && uv run ruff check . && uv run ruff format --check . && uv run mypy . && uv run pytest && uv run python -m fanfeed.tools.samples check && git add -A && git commit -m "A14d step 2, events handler core" && git push
 ```
 (39 `HANDMADE_small.har` errors are known; if they stop the chain, run `uv run python -m fanfeed.tools.samples check` on its own.)
