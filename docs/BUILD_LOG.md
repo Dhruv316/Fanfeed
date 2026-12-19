@@ -8835,3 +8835,179 @@ set TEST_DATABASE_URL=
 docker stop fanfeed-pg & docker rm fanfeed-pg
 ```
 Paste the pytest summary line back to the next chat.
+
+
+## A14c step 4: VAR and update flows, measurements (build 43)
+
+Step 4 of 4 of A14c. Only tests, helpers and docs were added. NO runtime code, migration, repository, save step, decision rule, setting or scheduler wiring was changed (no bug was found in steps 1 to 3). No new dependency. No file under `tests/fixtures/` was added or changed.
+
+**Environment of this build.** Code and ruff could run (ruff 0.17.6, Python 3.13.14). A local PostgreSQL 16 (apt, throw-away cluster, UTF8, session time zone Etc/UTC) was available, so the integration tests REALLY ran. Internet was available (PyPI and the Ubuntu mirror only); no test touches the network.
+
+### What changed
+- `tests/flows/__init__.py`, `tests/flows/kit.py`: pure helpers. Parse the 22 real events of each source with the real parsers, make-up helpers (`without`, `corrected`), the poll clock (30 s apart, inside the 300 s hold expiry) and `run_loop` (read, decide, save, nothing else; the poll job is A14d), sample hashing.
+- `tests/flows/db_kit.py`: loads the real La Liga page with the real `load_fixtures`, table snapshots with `xmin`, a statement counter, and `DbLoop` (one source's loop with its own `EventHoldState`; after every poll it asserts the row count never went down).
+- `tests/unit/test_event_flows_offline.py` (22 tests): the flows on the in-memory repository with the real events. They also hold two things the database tests do not: the pure double check that the void poll's report follows the score it is given (new score: consistent, old score: mismatch), and the 365Scores natural-key observation below.
+- `tests/integration/test_event_flows_integration.py` (20 tests, skipped unless TEST_DATABASE_URL is set): the flows on real PostgreSQL.
+- `tests/integration/test_event_loop_measurements_integration.py` (2 tests): the measurements. They assert counts, never times.
+- Docs: see "Docs edits" below.
+
+### The flows (real events of Atletico Madrid v Real Betis, 22 per source; every change over time is MADE UP)
+The final score 5-6 is an EXTERNAL HINT passed to the decision function; after a made-up void the test passes the matching made-up score (4-6 or 5-5). Run for both sources and for a home and an away goal. "Nothing written" is proven by an equal table (every column, `xmin`, `updated_at`).
+
+| Flow | Poll | What was written |
+|---|---|---|
+| VAR | 1 real list | 22 rows inserted (1 read, 1 write statement) |
+| VAR | 2 goal missing (made up) | HELD (`event_vanished`); nothing written; table equal |
+| VAR | 3 still missing | VOID: that row `voided`, `voided_at` and `updated_at` set; only that row changed; valid goals of the team down by one |
+| VAR | 4 identical | nothing |
+| VAR | 5 goal back (made up) | HELD (`event_reinstated_pending`); nothing |
+| VAR | 6 goal still there | REINSTATE: `valid`, `voided_at` cleared, only that row changed |
+| VAR | 7 identical | nothing; no hold left |
+| Glitch | goal missing one poll, then back | held, then cleared (`hold_cleared`); nothing ever written; a later vanishing starts a NEW hold |
+| Empty list | `[]` (made up), 6 repeats, one 20 minutes later (holds expired) | all 22 held (`empty_event_list`), nothing ever voided or written; a normal list clears the hold |
+| Update (Flashscore, incident id) | assist appears on the real 81' goal | 1 update: only `assist_player_name` and `updated_at` change; same poll again writes nothing |
+| Update (Flashscore) | player name corrected (made up) under the same incident id | 1 update: only `player_name`; key and incident id kept |
+| Update (Flashscore) | assist withdrawn | 1 update; empty is a real value |
+| Update (both sources) | card colour yellow to red (made up) | 1 update: only `colour` |
+| Restart (confirm polls 2 and 3) | hold state discarded in the middle of a hold | nothing voided early; the count starts again; voided at the configured number of polls after the restart; table equal until then |
+| Restart (reinstate) | discarded in the middle of a reinstate hold | held again from the start, reinstated after the full count |
+| Both sources | removal in one source, the other source polled in between | the other source's 22 rows keep their `xmin` at every step (both directions) |
+
+Goal consistency: after every step of the VAR and both-source flows the stored VALID goals per team equal the score passed in, and the consistency report agrees (consistent, no flag). Events are never deleted: the row count never decreased at any step (asserted after every poll).
+
+Update flow source: Flashscore, because it keys events by the source's own incident id (the real sample gives one for all 22 events). 365Scores has no incident id, so a changed player or assist changes its key (see the observation below); a card colour is not in either key, so that update runs for both.
+
+**Observation (made up change, 365Scores).** 365Scores keys a goal by its players, the assist included. When an assist appears, the old key vanishes and a new key is inserted: for ONE confirming poll the goal exists twice as valid (the report says `goals_vs_score_mismatch`), then the old row is voided. It is correct by the rules (D70, D71) but shows a short double count. Reported for A14d and A19.
+
+### Query counts (measured by me on real PostgreSQL, statements of the repository, driver BEGIN/COMMIT not counted)
+| Poll | Read | Write statements (one transaction) |
+|---|---|---|
+| no change | 1 | 0 |
+| hold (nothing written) | 1 | 0 |
+| insert all 22 events | 1 | 1 |
+| void one | 1 | 1 |
+| reinstate one | 1 | 1 |
+| insert + update + void + reinstate in one poll | 1 | 4 |
+
+So a poll is one read plus at most one transaction of at most four statements (one per kind).
+
+### Measurements (measured by me; local PostgreSQL 16, so NO network round trip to Supabase is inside; 9 repeats after one warm-up run; wall clock and process CPU of the Python process; made up events shaped like real ones)
+| Case | Statements | Wall (median, min to max) | Process CPU (median) |
+|---|---|---|---|
+| 80 events into an EMPTY table | 1 read + 1 write, 80 rows written | 6.1 ms (5.9 to 6.6) | 3.4 ms |
+| the SAME 80 events again | 1 read + 0 writes, 0 rows written | 3.3 ms (3.2 to 3.5) | 2.9 ms |
+| one no-change round, 20 matches x 10 events, one after the other | 20 reads, 0 writes (table identical after) | 20.5 ms in total (1.03 ms per match) | 16.3 ms in total (0.82 ms per match) |
+
+CPU arithmetic: 0.15 CPU is 150 ms of CPU per second. Take the heavier case, 2.9 ms of CPU per 80-event loop, and 20 matches live at once, each polled every 30 s (the faster of the 30 to 60 s range): 20 / 30 = 0.67 loops per second, 0.67 x 2.9 ms = 1.9 ms per second, that is 1.3% of 150 ms. With the measured 10-event loops (0.82 ms): 0.67 x 0.82 = 0.55 ms per second, 0.4%. The events loop is acceptable for 0.15 CPU. This is only the loop: fetching, parsing, TLS, logging and the scheduler are NOT included, and this machine is faster than a Render free instance (by an unknown factor, NOT measured), so only the order of magnitude carries over. Wall time on Supabase will be longer by the round trip of each statement (NOT measured; the pooler is far away): it costs waiting, not CPU, and 20 matches x about 2 round trips stay far below 30 s unless a round trip is above about 700 ms.
+
+### Real output of the checks (rule 4 line, without TEST_DATABASE_URL)
+- `uv sync --locked`: checked 37 packages.
+- `ruff check .`: All checks passed.
+- `ruff format --check .`: 471 files already formatted (no format change was needed at the end).
+- `mypy .`: Success, no issues in 453 source files.
+- `pytest`: 6681 passed, 233 skipped (the 22 + 211 database tests need TEST_DATABASE_URL), 39 errors. All 39 are the KNOWN `FileNotFoundError` for `tests/fixtures/tool_tests/HANDMADE_small.har` (left out of the zip by the `*.har` rule; they pass on the owner's machine). Not new failures.
+- `python -m fanfeed.tools.samples check`: No rule violations (run separately; the known errors stop the `&&` chain).
+- With TEST_DATABASE_URL set (local PostgreSQL 16): `pytest tests/integration`: 220 passed, 6 skipped (the 6 skips are the smoke tests that make real requests and only run with a `FANFEED_SMOKE_*` variable set). Includes every second-poll-writes-nothing proof and the VAR flow.
+- Mutation check (to prove the new tests can fail; each change undone, file restored byte for byte): a hold that also writes a void made 36 new tests fail; dropping reinstate writes, 15; dropping update writes, 7.
+- Service start: `python -m fanfeed` with no database answered `/health` with HTTP 200 (database `not_configured`, scheduler `disabled`).
+- Samples: the SHA-256 of every file in `tests/fixtures/` was computed before and after (see the report; the tests also hash them before and after the integration module).
+
+### Finding: the test database password `test` breaks two OLD tests
+With `POSTGRES_PASSWORD=test` (the password of the Docker command of the earlier owner steps) two older tests (`test_load_fixtures_command_integration.py`, both "command" tests) FAIL: the secret redaction of the command output masks the text `test` everywhere, so the word "latest" prints as `la***` and the comparison with the database line fails. It is the redaction working, not a bug in the code. The failure appeared with my first local password `test` and disappeared with `localpw7391`. The owner steps below therefore use another password. Not fixed in code (the redaction is a safety feature and out of scope).
+
+### What was NOT verified
+- No REAL disallowed goal and no REAL changing event list exist: every VAR, update, glitch, empty-list and restart flow is MADE UP from real records. A real source may behave differently (for example a different order, partial lists or a changed incident id).
+- Nothing was run on Supabase or through the session pooler: no round-trip time, no pooler behaviour. The migration is NOT applied to Supabase yet (owner Part B).
+- Time and CPU on a Render free instance (0.15 CPU) were not measured, and fetching and parsing are not in the figures.
+- The score of a match comes from the test (external hint); which source supplies the live score to the report in A14d is open.
+- Own goals are not parsed (A13b), so a count can be lower than the score.
+- The integration tests ran on PostgreSQL 16 only.
+
+### Decisions and assumptions
+- D77 to D81 added (unique key, no delete path, insert and update rule, held never written, RLS without policies).
+- The hold state is per source (each `DbLoop` keeps its own `EventHoldState`); A14d must do the same.
+- The test polls are 30 s apart; no hold expires unless a test asks for it.
+- The two open questions at the end of A14c step 3 are STILL OPEN and did not block this step: (1) a reinstated event whose fields also differ is fixed in the NEXT poll (D73), not in the reinstating poll; (2) the score for the report comes from the caller.
+- The Docker password in the owner steps was changed from `test` (see the finding).
+
+### Docs edits
+- `docs/04_ARCHITECTURE.md`: the `match_events` line now lists the final columns (including `voided_at`, the source incident id, the raw kind text, `created_at`, `updated_at`) and its unique key; one new line: events are never deleted and a vanished event is voided only after a confirming poll. Nothing else.
+- `docs/07_ROADMAP_AND_BUILD_PLAN.md`: the A14c row text now names the save step, the read function and the VAR and update flows. A14d already needs A14c and A12a: no change needed there.
+- `docs/08_DECISIONS_LOG.md`: D77 to D81 added; no earlier decision changed.
+- `docs/BUILD_LOG.md`: this section, "A14c summary" and "Owner steps for next build".
+- No other foundation file and not CLAUDE.md.
+
+### Open problems
+- A near-term nuisance: the 365Scores double count for one poll when an assist appears (above).
+- The open questions for A14d are in "A14c summary".
+
+
+## A14c summary
+
+**What A14c built (steps 1 to 4).** Step 1: the `match_events` migration and the repository. Step 2: the repository operations and the real-events results. Step 3: the save step (decisions to one repository batch) and the read function (stored rows to A14 `StoredEvent` objects). Step 4: the flows end to end on a real PostgreSQL, the measurements and the docs. Nothing fetches, parses, runs as a job or touches the scheduler; that is A14d.
+
+**Final columns.** `id`, `match_id`, `type` (goal, card, substitution), `minute`, `added_time`, `team_id`, `player_name`, `assist_player_name`, `colour` (yellow, red), `player_on_name`, `player_off_name`, `status` (valid, voided), `voided_at`, `source`, `dedupe_key`, `source_event_id`, `raw_kind`, `created_at`, `updated_at`.
+
+**Constraints.** Primary key `id`; foreign keys to `matches` and `teams`; UNIQUE (`match_id`, `dedupe_key`); checks for type, status, source, colour, minute not negative, added time at least 1, `status = 'voided'` exactly when `voided_at` is set, the key and the texts trimmed and not empty. Row Level Security enabled, no policy until B09.
+
+**Repository operations and queries.** Read the stored events of one match and source; insert (`ON CONFLICT (match_id, dedupe_key) DO NOTHING`); update (only when a value differs); void; reinstate; counts. One poll is one read plus at most one transaction of at most four statements: no change 1 + 0, insert all 1 + 1, void 1 + 1, all four kinds 1 + 4.
+
+**Save step and read function.** The read function loads the stored rows as A14 `StoredEvent` objects. The save step turns the decisions (insert, update, void, reinstate) into one batch and never writes a held or no-change decision; a second identical poll writes nothing.
+
+**How a vanished event is voided and reinstated.** A complete list without a stored valid event: poll 1 HOLD (nothing written), at `event_vanish_confirm_polls` (2) VOID (`status` voided, `voided_at` set, row kept). The event back in the list: HOLD, then at `event_reinstate_confirm_polls` (2) REINSTATE (`valid`, `voided_at` cleared). One poll with the goal back clears a pending hold. An empty list never voids. A restart loses the hold state, which can only delay a void.
+
+**Measurements.** 80 events into an empty table: 6.1 ms wall, 3.4 ms CPU; the same again: 3.3 ms wall, 2.9 ms CPU, nothing written; 20 matches x 10 events no change: 20.5 ms wall in total, 16.3 ms CPU. About 1.3% of 0.15 CPU for 20 live matches at 30 s (local database, events loop only).
+
+**Still UNVERIFIED.** A real disallowed goal and a real changing event list; behaviour on Supabase through the pooler and its round-trip time; CPU on a Render free instance; fetching and parsing cost; own goals; anything other than PostgreSQL 16.
+
+**Open questions for A14d.**
+1. Should a reinstated event whose fields also differ be fixed in the reinstating poll (today: the next poll)?
+2. Which source supplies the live score to the goal consistency report?
+3. Should the hold state be kept in memory only (a restart delays a void by the full count) or be persisted?
+4. How long may a goal mismatch last before health reports a problem (the 365Scores double count lasts one poll)?
+5. One `EventHoldState` per source and match must be kept by the job; confirm where it lives.
+
+
+## Owner steps for next build
+
+Two parts. Do Part A now. Do Part B only after Part A looked right AND the setup chat says go. All commands are for cmd (Command Prompt), from the project folder, one command per line.
+
+### PART A (safe, do first)
+Extract the zip over the project folder, run the full check line, then push:
+```
+tar -xf "%USERPROFILE%\Downloads\build_43.zip" && uv sync --locked && uv run ruff check . && uv run ruff format --check . && uv run mypy . && uv run pytest && uv run python -m fanfeed.tools.samples check && git add -A && git commit -m "A14c step 4, VAR and update flows" && git push
+```
+(`uv run pytest` shows 39 errors about `HANDMADE_small.har` if that file is missing on your machine: they are known. If they stop the chain, run `uv run python -m fanfeed.tools.samples check` on its own and paste what it printed.)
+
+OPTIONAL but recommended, with Docker Desktop running, so that the database tests really run. Use this password, NOT `test` (the word "test" is hidden by the output redaction and makes two older tests fail). Each line is its own command:
+```
+docker run -d --name fanfeed-pg -e POSTGRES_PASSWORD=localpw7391 -e POSTGRES_DB=fanfeed_test -p 54329:5432 postgres:16
+```
+```
+set TEST_DATABASE_URL=postgresql://postgres:localpw7391@localhost:54329/fanfeed_test
+```
+```
+uv run pytest tests\integration
+```
+```
+set TEST_DATABASE_URL=
+```
+```
+docker stop fanfeed-pg & docker rm fanfeed-pg
+```
+Paste the pytest summary line back to the next chat (expected: about 220 passed, 6 skipped, none failed).
+
+### PART B (apply the new migration to Supabase; only after Part A and the setup chat's go)
+The method is the one the project already has for migrations: the migration runner `fanfeed.db.migrate` (README), reading the connection string from `DATABASE_URL`. The secret is typed only in YOUR OWN window and is NEVER pasted into any chat. Each line is its own command:
+```
+set DATABASE_URL=<the Supabase connection string, typed here only>
+```
+```
+uv run python -m fanfeed.db.migrate
+```
+```
+set DATABASE_URL=
+```
+Paste back ONLY what the migrate command printed (it never prints the connection string). A good result lists the new migration `20261219120000_create_match_events` as applied (a line "Applying ... done" and "Applied 1 migration(s)"). Run the migrate command a second time before clearing the variable: a good second result says that there is nothing to apply. A problem looks like an error line (a connection or authentication error, or a migration that stops with an SQL message): do not repeat it many times, paste the printed output and wait.
+
+Applying the migration changes NOTHING in the running service: nothing reads or writes the `match_events` table until A14d, so it is safe to do before A14d.
