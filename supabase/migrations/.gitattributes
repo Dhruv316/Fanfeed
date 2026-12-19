@@ -5,3 +5,5 @@
 20261205120000_seed_teams_and_aliases.sql -text
 # Same rule for the source_mappings migration (A08a part 2): byte-exact, LF only.
 20261205150000_create_source_mappings.sql -text
+# Same rule for the match_events migration (A14c step 1): byte-exact, LF only.
+20261219120000_create_match_events.sql -text

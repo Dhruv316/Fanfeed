@@ -8540,9 +8540,124 @@ Settings unchanged from step 1 and 2: vanish confirm polls 2, reinstate confirm 
 
 **Open questions for A14c (the `match_events` table and repository):** (1) Unique key: `(match_id, source, dedupe_key)`, or `dedupe_key` alone (it already holds the match and source)? (2) Does a `reinstate` have to carry the field changes (needs a change of the A02 decision shape) or may the repository keep applying them one poll later? (3) Should `match_events` store a raw kind or an own goal / penalty marker (the records have none; parser work first)? (4) Is a `voided` event shown by the API (and how), or hidden? (5) What is stored per row as "source of last update" and when (write only on change). **Open questions for A19:** how the events of the fallback source are combined with the primary's (show one source at a time, replace when the primary is blocked, or match across sources with A16 player matching; 365Scores has assists, the old A02 notes say it has none).
 
+## A14c step 1: the match_events migration (build 43)
+
+**Environment.** I could run code, `uv sync --locked`, ruff 0.17.6, mypy, pytest, the samples `check` command and the service (Python 3.13.14). The package index was reachable (internet: yes). A local PostgreSQL 16.16 was available (installed with apt, a throw-away cluster outside the project, database `fanfeed_test`, UTF8, stopped after the work), so the integration tests were run for real. No Docker. The 39 `HANDMADE_small.har` errors are the KNOWN condition (below).
+
+**Samples.** SHA-256 of every file under `tests/fixtures/` before and after the work: 282 files each time, the two lists are identical (`cmp` found no difference). No sample was edited, renamed, reformatted or deleted, and none was added. The new integration tests also hash the folder before and after the module and fail if one file differs.
+
+**What changed.**
+- New `supabase/migrations/20261219120000_create_match_events.sql` (migration 4): the table, the constraints, two indexes, Row Level Security enabled, no policy, no delete or truncate.
+- `supabase/migrations/.gitattributes`: one `-text` line for the new file (byte-exact, LF only, as for the two files before it).
+- New `tests/unit/test_match_events_migration.py` (30 tests) and `tests/integration/test_match_events_integration.py` (48 tests).
+- Existing tests that had to change because the file list grew from three to four (each only EXTENDED, none weakened or deleted): `tests/unit/test_matching_team_seed_sql.py` (3 tests: the expected file list and names, and the unpacking of `discover_migrations`), `tests/unit/test_source_mappings_migration.py` (3 tests: the expected list, the names, the unpacking; two test names now say "third in order" and "four files"), `tests/integration/conftest.py` (the clean-up drops `public.match_events` first; without it a stale `match_events` would survive `DROP TABLE matches ... CASCADE` and the migration would skip it), `tests/integration/test_migrations_integration.py` (`TABLES` gains `match_events`; the "only the known tables" and "RLS on every table, zero policies" tests now cover it).
+- No runtime dependency, no change to `pyproject.toml`, no change to A02 to A14 behavior, no other docs file.
+
+**The final column list** (`public.match_events`):
+
+| Column | Type | Null? | Meaning |
+| --- | --- | --- | --- |
+| `id` | text, primary key, default `gen_random_uuid()::text` | no | opaque internal id, text like every other table; the database makes it when none is given |
+| `match_id` | text, FK `matches(id)` | no | the internal match |
+| `type` | text | no | `goal`, `card` or `substitution` (the A02 field is called `type`) |
+| `minute` | integer | no | the minute, 0 or more |
+| `added_time` | integer | yes | the 2 of 45+2, 1 or more when set |
+| `team_id` | text, FK `teams(id)` | no | the internal team of the event |
+| `player_name` | text | yes | scorer or carded player, exactly as the source writes it; empty for a substitution |
+| `assist_player_name` | text | yes | the assist, goals only |
+| `colour` | text | yes | `yellow` or `red`, cards only |
+| `player_on_name` | text | yes | the player coming on, substitutions only |
+| `player_off_name` | text | yes | the player going off, substitutions only |
+| `status` | text, default `valid` | no | `valid` or `voided` |
+| `voided_at` | timestamptz | yes | set when voided, cleared on reinstate |
+| `source` | text | no | `flashscore`, `rubiscore` or `scores365`: the source of the last content change |
+| `dedupe_key` | text | no | the A14 key (`v1:` and 64 hex digits, 67 characters) |
+| `source_event_id` | text | yes | the source's own incident id |
+| `raw_kind` | text | yes | the source's own kind text, for audit (see open problems: nothing fills it yet) |
+| `created_at` | timestamptz, default `now()` | no | when the row was first written |
+| `updated_at` | timestamptz | no | the last CONTENT change; no default, the application sets it and only when the content changes |
+
+**Constraints and what each rejects** (each is named, and every rejection test asserts the name):
+
+| Constraint | Rejects |
+| --- | --- |
+| `match_events_match_key_unique` (match_id, dedupe_key) | the same event twice in one match (R9); the same key in another match is fine |
+| `match_events_match_id_fkey`, `match_events_team_id_fkey` | an event for a match or team that does not exist (no cascade: a match or team with events cannot be deleted) |
+| `match_events_type_valid`, `_status_valid`, `_source_valid`, `_colour_valid` | an unknown kind, status, source or card colour |
+| `match_events_minute_not_negative` | a minute below 0 |
+| `match_events_added_time_positive` | an added time below 1 (A02: `ge=1`, so 0 is refused too) |
+| `match_events_voided_at_matches_status` | a voided event without `voided_at`; a valid event with `voided_at` |
+| `match_events_dedupe_key_clean` | a key that is empty or has spaces at the ends (A02: not empty after trimming) |
+| `match_events_text_clean` | a player name, incident id or raw kind that is empty, only spaces, or has spaces at the ends |
+| `match_events_player_by_type` | a goal or card without a player; a substitution with one |
+| `match_events_assist_only_goal` | an assist on a card or substitution |
+| `match_events_colour_by_type` | a colour on a goal or substitution; a card without a colour |
+| `match_events_player_on_by_type`, `_player_off_by_type` | a substitution without the player on or off; those fields on a goal or card |
+| `match_events_assist_not_scorer` | a player assisting their own goal (compared with `lower()`) |
+| `match_events_players_differ` | a substitution whose player on and player off are the same (compared with `lower()`) |
+
+**Indexes and why.** `match_events_match_order_idx (match_id, minute, added_time NULLS FIRST, id)`: the app's read of one match in order (45' comes before 45+1', `id` makes the order stable); a test shows the planner uses it for that exact query. `match_events_match_source_idx (match_id, source)`: the save step's batch read (stored events of one match and one source). The unique constraint adds the lookup by (match, key).
+
+**How the A02 rules were mirrored.** `Field(ge=0)` on the minute is `_minute_not_negative`; `Field(ge=1)` on the added time is `_added_time_positive`; the `EventStatus` voided/valid pair with `voided_at` is `_voided_at_matches_status`; `NonEmptyStr` (stripped, not empty) is `_text_clean` and `_dedupe_key_clean`; `GoalEvent` (player, optional assist, no colour, no players on or off) is `_player_by_type`, `_assist_only_goal`, `_colour_by_type`; "a player cannot assist their own goal" is `_assist_not_scorer`; `CardEvent` (player and colour) is `_player_by_type` and `_colour_by_type`; `SubstitutionEvent` (both players, different) is `_player_on_by_type`, `_player_off_by_type`, `_players_differ`. The enums `EventType`, `EventStatus`, `Source` and `CardColour` are compared with the CHECK values by a unit test, so a new enum member without a new migration fails a test.
+
+**The key fits.** The A02 rule for `dedupe_key` is only "not empty after trimming". An A14 key is 67 characters (`v1:` and 64 hex digits). The column is plain `text`, so there is no length limit to hit; a test builds a key with `event_dedupe_key` and checks the format. A02 was not changed.
+
+**Two sources in one match.** Checked in code and on the database: `event_dedupe_key` puts the source into both key forms (`I`: match, source, incident id; `N`: match, source, kind, side, ...). The same made-up goal seen by Flashscore and 365Scores gets two different keys and both rows are accepted; the same key from either source is refused. On the real match, all 44 keys (22 Flashscore, 22 365Scores, both filed under one internal match) are distinct.
+
+**Real output of checks** (Linux, Python 3.13.14, ruff 0.17.6; the owner's rule 4 line, piece by piece):
+```
+uv sync --locked          Checked 37 packages
+uv run ruff check .       All checks passed!
+uv run ruff format --check .   456 files already formatted
+uv run mypy .             Success: no issues found in 438 source files
+uv run pytest             6574 passed, 160 skipped, 39 errors in 114.88s
+uv run python -m fanfeed.tools.samples check   No rule violations. Missing items are only a report, not an error.
+```
+The 39 pytest errors are all the KNOWN missing `HANDMADE_small.har` fixture (the zip rule leaves `*.har` out; they pass on the owner's machine): 39 errors, each shows the `HANDMADE_small.har` message, no other error and no failure. They stop the `&&` chain, so the `samples check` was run separately. The 160 skipped tests are the database tests and opt-in smoke tests without `TEST_DATABASE_URL`.
+
+Integration tests for real, on PostgreSQL 16.16, with `TEST_DATABASE_URL` set: `uv run pytest tests/integration` gave **147 passed, 6 skipped** (the 6 are the opt-in network smoke tests). The 48 new ones all passed; all four migrations were applied twice (the second time applied 0) and the `match_events` SQL itself was run twice more on a filled table without error. A mutation check proved the tests can fail: with two constraints removed from a copy of the file, 6 of the new tests failed, and with the real file again all 48 passed. The service started and answered `GET /health` with 200.
+
+**What was NOT verified.** The migration was NOT applied to Supabase (step 4). Supabase's PostgreSQL version and pooler were not reached; the file uses only built-in PostgreSQL 13+ features. Windows was not run. Speed and memory with real event volumes were not measured (step 4). The tests ran on PostgreSQL 16.16 from Ubuntu, not the Docker image. No real disallowed goal, red card, own goal or second yellow exists, so no such event shape was inserted. The `lower()` comparison is not Python's `casefold()`: a pair such as "Strasse" and "STRASSE" is refused by both, but a pair that only `casefold` treats as equal (German sharp s against "SS") is accepted by the database and refused by the models, which run first.
+
+**Decisions and assumptions.**
+1. Unique key `(match_id, dedupe_key)` (answers the A14 question 1 as the prompt gave it; `source` is already inside the key, and `(match_id, source)` has its own index).
+2. The column is called `type`, as the A02 field and the A14 `EventField` are.
+3. `added_time` must be 1 or more, as A02 says, although the prompt said "not negative": 0 is refused. A `minute` of 0 is allowed.
+4. `id` is text with a database default, so the save step does not have to invent ids. Ids stay opaque text like the other tables.
+5. `updated_at` has no default and `created_at` does: the application sets `updated_at` only on a content change.
+6. `voided_at`, `source_event_id` and `raw_kind` are the three columns beyond the A02 fields, because the prompt and the A14 decisions need them. `source_event_id` is real (the event records carry it: always for Flashscore, never for 365Scores).
+7. Texts are stored trimmed, as the models strip them; the database refuses an untrimmed or empty text.
+8. The foreign keys use the default NO ACTION, like `source_mappings`: a match or team with events cannot be deleted.
+9. The CHECKs are in one table definition so a second run of the file does nothing; to change a CHECK later, a new migration drops and adds it.
+
+**Open problems and questions for step 2.**
+1. `raw_kind` is created because the prompt lists it, but no record or stored event has a raw kind (A14 question 3 and the A13 question are still unanswered), so the column stays NULL until parser work adds it. If you do not want an empty column, a later migration can drop it; nothing reads it.
+2. The database does not check that `team_id` is one of the two teams of the match (that would need a trigger or a composite foreign key; the A14 `MatchContext` already maps every event to a side). Do you want it in the database as well?
+3. A14 question 2 (a `reinstate` carries no field changes): the repository will apply it as it is, so a reinstated event whose fields also differ needs one more poll. Still open.
+4. A14 question 4 (does the API show a `voided` event, and how) and question 5 (what is stored as "source of last update") are answered here only as far as the table goes: `status`/`voided_at` and `source` plus `updated_at`. The API decision belongs to Part B.
+5. Nothing blocks step 2 (the repository), except that the answers to 1 to 3 are welcome.
+
 ## Owner steps for next build
-One step, in cmd, from the project folder:
+One step, in cmd, from the project folder. Extract the zip over the project folder first, run the full check line, then push. The new migration is NOT applied to Supabase yet: that happens in step 4 of A14c. Do not run `fanfeed.db.migrate` against Supabase now.
 ```
-tar -xf "%USERPROFILE%\Downloads\build_42.zip" && uv sync --locked && uv run ruff check . && uv run ruff format --check . && uv run mypy . && uv run pytest && uv run python -m fanfeed.tools.samples check && git add -A && git commit -m "A14 step 3, goal consistency, property test, speed, docs" && git push
+tar -xf "%USERPROFILE%\Downloads\build_43.zip" && uv sync --locked && uv run ruff check . && uv run ruff format --check . && uv run mypy . && uv run pytest && uv run python -m fanfeed.tools.samples check && git add -A && git commit -m "A14c step 1, match_events migration" && git push
 ```
-(Extract the zip over the project folder first. The check line is the one from the formatting rules. If `uv run pytest` stops the chain, tell the next chat what it printed.)
+(If `uv run pytest` stops the chain, tell the next chat what it printed.)
+
+OPTIONAL but recommended, with Docker Desktop running, so that the database tests really run. Each line is its own command:
+```
+docker run -d --name fanfeed-pg -e POSTGRES_PASSWORD=test -e POSTGRES_DB=fanfeed_test -p 54329:5432 postgres:16
+```
+```
+set TEST_DATABASE_URL=postgresql://postgres:test@localhost:54329/fanfeed_test
+```
+```
+uv run pytest tests\integration
+```
+```
+set TEST_DATABASE_URL=
+```
+```
+docker stop fanfeed-pg & docker rm fanfeed-pg
+```
+Paste the pytest summary line back to the next chat.

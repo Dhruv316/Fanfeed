@@ -22,6 +22,7 @@ FIRST_NAME = "20261128120000_create_core_tables.sql"
 SEED_NAME = "20261205120000_seed_teams_and_aliases.sql"
 NEW_NAME = "20261205150000_create_source_mappings.sql"
 NEW_PATH = MIGRATIONS / NEW_NAME
+EVENTS_NAME = "20261219120000_create_match_events.sql"  # A14c step 1
 # SHA-256 of the two earlier migrations as they were before this build. They must never change.
 EARLIER_SHA256 = {
     FIRST_NAME: "469f78ba9b007b9b7f425ecf2d4ebad54c75d97cf7629f69f1bfa9999f136919",
@@ -70,29 +71,35 @@ def test_git_keeps_the_file_byte_exact() -> None:
 # ---- file name, order, earlier files ---------------------------------------------------------
 
 
-def test_the_file_name_follows_the_numbering_and_is_the_last_in_order() -> None:
+def test_the_file_name_follows_the_numbering_and_is_the_third_in_order() -> None:
     assert FILE_NAME.match(NEW_NAME) is not None
     names = sorted(path.name for path in MIGRATIONS.glob("*.sql"))
-    assert names == [FIRST_NAME, SEED_NAME, NEW_NAME]
-    assert names[-1] == NEW_NAME
+    assert names == [FIRST_NAME, SEED_NAME, NEW_NAME, EVENTS_NAME]
+    assert names[2] == NEW_NAME
 
 
-def test_the_runner_lists_the_three_files_in_the_right_order() -> None:
+def test_the_runner_lists_the_four_files_in_the_right_order() -> None:
     found = discover_migrations(MIGRATIONS)
-    assert [migration.path.name for migration in found] == [FIRST_NAME, SEED_NAME, NEW_NAME]
+    assert [migration.path.name for migration in found] == [
+        FIRST_NAME,
+        SEED_NAME,
+        NEW_NAME,
+        EVENTS_NAME,
+    ]
     assert [migration.name for migration in found] == [
         "create_core_tables",
         "seed_teams_and_aliases",
         "create_source_mappings",
+        "create_match_events",
     ]
     versions = [migration.version for migration in found]
     assert versions == sorted(set(versions))
-    assert found[-1].version == NEW_NAME.split("_", 1)[0]
-    assert found[-1].checksum == compute_checksum(NEW_PATH.read_bytes())
+    assert found[2].version == NEW_NAME.split("_", 1)[0]
+    assert found[2].checksum == compute_checksum(NEW_PATH.read_bytes())
 
 
 def test_the_runner_plans_only_the_new_file_when_the_earlier_two_are_applied() -> None:
-    first, seed, new = discover_migrations(MIGRATIONS)
+    first, seed, new, _events = discover_migrations(MIGRATIONS)
     everything = [first, seed, new]
     assert plan_migrations(everything, {}) == everything
     applied = {first.version: first.checksum, seed.version: seed.checksum}

@@ -77,7 +77,7 @@ def conn(test_database_url: str) -> Iterator[psycopg.Connection[Any]]:
     with psycopg.connect(test_database_url, autocommit=True) as connection:
         connection.execute("DROP SCHEMA IF EXISTS fanfeed_internal CASCADE")
         connection.execute(
-            "DROP TABLE IF EXISTS public.source_mappings, public.matches, "
+            "DROP TABLE IF EXISTS public.match_events, public.source_mappings, public.matches, "
             "public.team_aliases, public.teams, public.leagues CASCADE"
         )
         yield connection
