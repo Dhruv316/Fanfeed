@@ -9011,3 +9011,63 @@ set DATABASE_URL=
 Paste back ONLY what the migrate command printed (it never prints the connection string). A good result lists the new migration `20261219120000_create_match_events` as applied (a line "Applying ... done" and "Applied 1 migration(s)"). Run the migrate command a second time before clearing the variable: a good second result says that there is nothing to apply. A problem looks like an error line (a connection or authentication error, or a migration that stops with an SQL message): do not repeat it many times, paste the printed output and wait.
 
 Applying the migration changes NOTHING in the running service: nothing reads or writes the `match_events` table until A14d, so it is safe to do before A14d.
+
+
+## How the events poll works (written for A14d step 1, build 44)
+
+**One job, one request per match.** The Flashscore events answer (`dlie2`) holds the events of ONE match, so `events_poll` is a source-level job (key: kind plus source, no match id), like `live_poll`. One run polls the due matches in turn, one request at a time, which serializes the requests and prevents bursts.
+
+**Design decisions (PROPOSALS where marked).**
+(a) Source-level key. (b) Live interval (A09 live base 15 s plus up to 5 s jitter, reused, not copied) while any mapped match is live or at half time; 60 s (PROPOSAL) while the only open windows are mapped finished matches inside the A09 grace time (15 min). (c) Not-started matches are never polled for events. (d) Each run polls each due match at most once, round-robin: if the time budget runs out, the next run continues where it stopped.
+
+**Numbers.**
+- Requests per run: one per polled match. A06a Flashscore defaults: 2.0 s minimum between request starts, 2 at a time, 3 attempts, 20 s deadline.
+- Bytes per request (obs): 51,531 (live sample) and 68,182 (finished sample). Wire size not observed.
+- Parse time (measured here, this machine): 0.71 ms live, 1.13 ms finished (A13c recorded 1.22 and 1.71 ms).
+- Rows read: the stored events of one match and source (22 for the real finished match, at most 80 by setting). Rows written: only real changes, usually 0.
+- Queries (A14c): per match 1 read plus at most one transaction of at most 4 statements. Step 2 will add about 1 read of the poll set per run (estimate, not built).
+- Planner cost: about 0.02 ms per call with 10 live matches (measured).
+
+**Worst case, ten live matches at the live interval.** Ten requests need at least 9 x 2.0 = 18 s between the first and last start, about 19 s with the last request (duration unobserved, assumed about 1 s), and the live poll takes a slot of the same spacing. That does NOT reliably fit one run inside a 15 to 20 s interval. The run budget (80 % of 15 s = 12 s) allows starts at 0, 2, ..., 10 s: 6 requests, 5 when the live poll's request shares the period. Remedy (smallest, already decision (d)): round-robin with the budget; on a ten-match day each match is polled every second run, about 30 to 40 s. With 4 live matches (the real feed had 4) every run serves all of them. A06a defaults are NOT changed. If the owner wants every one of ten matches every run: a longer events interval (about 30 s) or a smaller A06a spacing; both are owner decisions. The cap of 12 matches per run is not the binding limit at default spacing; the budget is.
+- Traffic: 10 per run = 515,310 B (86 % of one day feed), 1,800 to 2,400 requests/h = 92.8 to 123.7 MB/h; with 6 per run 1,080 to 1,440 requests/h = 55.7 to 74.2 MB/h (arithmetic).
+- CPU (arithmetic): about 14 ms per request cycle (parse 0.7 to 1.1, save logic about 0.8 per match from A14c, rest about 12 ms borrowed from the A12a derived 30 ms per live poll minus its 18 ms parse; NOT measured for events). Ten matches about 140 ms per run, 6 percent of the 2,250 ms budget (0.15 CPU x 15 s); with the live poll about 7 to 8 percent. Fits.
+- Finished phase: 10 finished matches in grace at 60 s: spacing needs about 19 s, fits the interval, but the 12 s budget serves 6 per run (all ten in 2 runs).
+
+**Error rules the handler will follow (steps 2 and 3).** A typed error for one match writes nothing for it and does not stop the others. A blocked or cool-down error stops the rest of the run. A database error fails the run with a safe message.
+
+## A14d step 1: write-up, settings, planner change (build 44)
+
+**What changed.**
+- New `src/fanfeed/config/events_poll.py`: `EventsPollSettings` (all PROPOSALS): `events_enabled` true; `events_finished_interval_seconds` 60 (10 to 3600); `events_run_budget_fraction` 0.8 (0.1 to 1.0) of the live base interval, so 12 s at defaults; `events_max_matches_per_run` 12 (1 to 50); `events_mismatch_polls` 3 (1 to 100). Variables `FANFEED_EVENTS_...`. No live-interval field: helpers read the A09 settings.
+- `scheduler/due_jobs.py`: `JobKind.EVENTS_POLL`, `EventsPlanning` (settings plus ids of matches with a Flashscore mapping), `events_phase`, optional `events` argument of `plan_due_jobs`. The planner's input did not carry the mapping, so this is the smallest added field. Without `events` the kind is never planned.
+- `scheduler/runner.py`: optional `events_settings`, and the ids of mapped matches kept from the match list read, passed to the planner. No handler, registration, service wiring or health change.
+- `tests/fakes/runner_fakes.py`: `make_runner` takes `events_settings`.
+- When the phase turns live, a key that is more than one longest live step away is moved to now plus that step (no random draw). With `events` given the events key sorts first and takes the first random draw, so the phases of other keys differ from a call without it; the plans are otherwise the same.
+
+**Tests changed (reason).** `tests/unit/test_runner_jobs.py::test_a_kind_without_a_handler_is_ignored_with_one_log_line` and `::test_snapshot_is_plain_data_that_json_can_write`: both list every job kind, and the new kind `events_poll` now appears (no handler). Only the expected lists grew; nothing weakened. No A09 or A12 planner test changed.
+**New tests:** `test_events_poll_settings.py` (28), `test_events_poll_planner.py` (30: planner, runner overlap guard and snapshot, fixture hashes before and after).
+
+**Real output of checks (this build, Linux, Python 3.13, ruff 0.17.6).**
+```
+uv sync --locked          ok
+ruff check .              All checks passed!
+ruff format --check .     474 files already formatted
+mypy .                    Success: no issues found in 456 source files
+pytest                    6739 passed, 233 skipped, 39 errors (build 43: 6681 passed, 233 skipped, 39 errors)
+samples check             No rule violations.
+```
+The 39 errors are the known `HANDMADE_small.har` condition. Samples: 282 files, sha256 before and after identical. The service started and `/health` answered 200 with the same job list as build 43.
+
+**NOT verified.** Anything live; PostgreSQL (none here); Render CPU and memory; request duration and wire size of the events request; Windows cmd run; the CPU figure for events (arithmetic only).
+
+**Decisions and assumptions.** Every setting default above is a PROPOSAL. Finished phase has no jitter. The run budget uses the live base interval in both phases.
+
+**Open problems / questions for step 2.** (1) Finished phase: should the budget be 80 % of the finished interval? (2) Is every second run (30 to 40 s) acceptable for 10 live matches? (3) Step 2 must pass `events_settings` in the service wiring and `run` command. A14c questions 1 and 5 remain for steps 2 and 3 (hold state proposed in memory only, per job, like A12).
+
+## Owner steps for next build
+
+One step. Extract the zip over the project folder, run the full check, push (nothing visible changes: there is no events handler yet):
+```
+tar -xf "%USERPROFILE%\Downloads\build_44.zip" && uv sync --locked && uv run ruff check . && uv run ruff format --check . && uv run mypy . && uv run pytest && uv run python -m fanfeed.tools.samples check && git add -A && git commit -m "A14d step 1, events poll settings and planner" && git push
+```
+(39 `HANDMADE_small.har` errors are known; if they stop the chain, run `uv run python -m fanfeed.tools.samples check` on its own.)

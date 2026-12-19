@@ -48,6 +48,7 @@ from typing import Any, Protocol
 
 import structlog
 
+from fanfeed.config.events_poll import EventsPollSettings
 from fanfeed.config.runner import RunnerSettings
 from fanfeed.config.scheduler import SchedulerSettings
 from fanfeed.db.planning_matches import PlanningMatch
@@ -57,6 +58,7 @@ from fanfeed.domain.models import Match
 from fanfeed.scheduler.clock import RunnerClock
 from fanfeed.scheduler.due_jobs import (
     DueJob,
+    EventsPlanning,
     JobKey,
     JobKind,
     RandomSource,
@@ -138,8 +140,10 @@ class Runner:
         rng: RandomSource,
         fetcher_closers: Sequence[Closer] = (),
         secrets: Sequence[str] = (),
+        events_settings: EventsPollSettings | None = None,
     ) -> None:
         self._settings = settings
+        self._events_settings = events_settings
         self._runner = runner_settings
         self._handlers = handlers
         self._enabled = handlers.kinds()
@@ -158,6 +162,7 @@ class Runner:
 
         self._schedule = ScheduleState()
         self._matches: tuple[Match, ...] = ()
+        self._mapped_ids: frozenset[str] = frozenset()
         self._live_matches = 0
         self._windows_open = 0
         self._running: dict[JobKey, asyncio.Task[None]] = {}
@@ -222,6 +227,9 @@ class Runner:
 
     def _read_ok(self, started: datetime, planning: Sequence[PlanningMatch]) -> None:
         self._matches = tuple(item.match for item in planning)
+        self._mapped_ids = frozenset(
+            item.match.id for item in planning if item.flashscore_match_id is not None
+        )
         self._live_matches = sum(1 for match in self._matches if match.status in _LIVE)
         self._last_read_at = started
         self._reads_ok += 1
@@ -301,7 +309,14 @@ class Runner:
         self._maybe_start_read(now)
         windows = plan_watch_windows(self._matches, self._settings, now=now)
         self._windows_open = sum(1 for window in windows if window.is_open)
-        plan = plan_due_jobs(now, windows, self._settings, self._schedule, self._rng, self._enabled)
+        events = (
+            None
+            if self._events_settings is None
+            else EventsPlanning(self._events_settings, self._mapped_ids)
+        )
+        plan = plan_due_jobs(
+            now, windows, self._settings, self._schedule, self._rng, self._enabled, events
+        )
         self._schedule = plan.state
         self._limit = plan.max_concurrent_jobs
         planned = {job.key for job in plan.state.jobs}

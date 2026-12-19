@@ -35,17 +35,30 @@ THE RULES
 - Output order: sorted by due time, then by job key (kind, match id, source).
 - Enabled kinds (A09a): the optional `enabled_kinds` parameter limits the plan to the kinds that
   have a handler. Without it (the default) every kind is planned, as in A09.
+- `events_poll` (A14d step 1, Flashscore, ONE per source, no match id, like `live_poll`): the
+  events of each match are one request each, so one run polls the matches in turn (the handler is
+  step 2). It exists only when the optional `events` input is given (the events settings and the
+  ids of the matches that have a Flashscore mapping) AND `events_enabled` is true AND an open
+  window of a MAPPED match is live or half time (phase LIVE) or finished inside the grace time
+  (phase FINISHED). A not-started window never counts. Its step is the live step (base plus up to
+  the jitter, the A09 live settings) in phase LIVE and the finished interval (no jitter, no draw)
+  in phase FINISHED. A key that is more than one longest live step away when the phase turns to
+  LIVE is moved to `now` plus that longest step (no draw), so a match going live is not kept
+  waiting for a slow finished-phase step. Without `events` (the default) the kind is never
+  planned: every plan of A09 and A12 stays exactly as it was.
 """
 
 from collections.abc import Collection, Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from enum import StrEnum
 from typing import TYPE_CHECKING, Protocol
 
 from fanfeed.domain.enums import Source
+from fanfeed.scheduler.windows import WindowReason
 
 if TYPE_CHECKING:
+    from fanfeed.config.events_poll import EventsPollSettings
     from fanfeed.config.scheduler import SchedulerSettings
     from fanfeed.scheduler.windows import WatchWindow
 
@@ -56,6 +69,7 @@ class JobKind(StrEnum):
     FIXTURES_REFRESH = "fixtures_refresh"
     LIVE_POLL = "live_poll"
     RATINGS_POLL = "ratings_poll"
+    EVENTS_POLL = "events_poll"
 
 
 # The source each kind reads from (A09 prompt: Flashscore for fixtures and live, Rubiscore ratings).
@@ -63,6 +77,7 @@ JOB_SOURCE: dict[JobKind, Source] = {
     JobKind.FIXTURES_REFRESH: Source.FLASHSCORE,
     JobKind.LIVE_POLL: Source.FLASHSCORE,
     JobKind.RATINGS_POLL: Source.RUBISCORE,
+    JobKind.EVENTS_POLL: Source.FLASHSCORE,
 }
 
 
@@ -125,6 +140,48 @@ class ScheduleState:
 
 
 @dataclass(frozen=True, slots=True)
+class EventsPlanning:
+    """What the planner needs to plan `events_poll` (A14d step 1).
+
+    `mapped_match_ids` holds the internal ids of the matches that have a Flashscore mapping (the
+    window carries no mapping, so the runner passes it from the match list read).
+    """
+
+    settings: "EventsPollSettings"
+    mapped_match_ids: frozenset[str]
+
+
+class EventsPhase(StrEnum):
+    """Which interval the events poll follows: live (any live or half time match) or finished."""
+
+    LIVE = "live"
+    FINISHED = "finished"
+
+
+_EVENTS_LIVE_REASONS = frozenset({WindowReason.LIVE, WindowReason.LIVE_PAST_CAP})
+
+
+def events_phase(
+    windows: Iterable["WatchWindow"], mapped_match_ids: Collection[str]
+) -> EventsPhase | None:
+    """The phase of the events poll, or None when it has no work (pure).
+
+    Only OPEN windows of matches with a Flashscore mapping count. LIVE: one of them is live or at
+    half time (also past the cap). FINISHED: none is live but one is finished inside the grace
+    time. A not-started window never counts.
+    """
+    finished = False
+    for window in windows:
+        if not window.is_open or window.match_id not in mapped_match_ids:
+            continue
+        if window.reason in _EVENTS_LIVE_REASONS:
+            return EventsPhase.LIVE
+        if window.reason is WindowReason.FINISHED_IN_GRACE:
+            finished = True
+    return EventsPhase.FINISHED if finished else None
+
+
+@dataclass(frozen=True, slots=True)
 class DueJob:
     """A job that is due now. `due_at` is the moment it was scheduled for (not later than now)."""
 
@@ -154,7 +211,9 @@ def _draw(rng: RandomSource) -> float:
 
 
 def _desired_keys(
-    windows: Iterable["WatchWindow"], enabled_kinds: frozenset[JobKind] | None
+    windows: Iterable["WatchWindow"],
+    enabled_kinds: frozenset[JobKind] | None,
+    events_phase_now: EventsPhase | None = None,
 ) -> set[JobKey]:
     """The keys that should exist. A kind that is not enabled gets no key (None: all enabled)."""
 
@@ -176,11 +235,21 @@ def _desired_keys(
     if any_open and wanted(JobKind.LIVE_POLL):
         # One job for the whole source: no match id (the day feed covers every match).
         keys.add(JobKey.of(JobKind.LIVE_POLL, None, JOB_SOURCE[JobKind.LIVE_POLL]))
+    if events_phase_now is not None and wanted(JobKind.EVENTS_POLL):
+        # One job for the whole source: no match id (one run polls the matches in turn).
+        keys.add(JobKey.of(JobKind.EVENTS_POLL, None, JOB_SOURCE[JobKind.EVENTS_POLL]))
     return keys
 
 
-def _max_step_seconds(kind: str, settings: "SchedulerSettings") -> float:
+def _max_step_seconds(
+    kind: str,
+    settings: "SchedulerSettings",
+    events: EventsPlanning | None = None,
+    phase: EventsPhase | None = None,
+) -> float:
     """The longest step of a kind: the span the first-due phase is spread over."""
+    if kind == JobKind.EVENTS_POLL.value:
+        return _events_max_step(settings, events, phase)
     if kind == JobKind.LIVE_POLL.value:
         return settings.live_poll_base_seconds + settings.live_poll_jitter_seconds
     if kind == JobKind.RATINGS_POLL.value:
@@ -188,7 +257,25 @@ def _max_step_seconds(kind: str, settings: "SchedulerSettings") -> float:
     return settings.fixtures_refresh_interval_seconds
 
 
-def _step_seconds(kind: str, settings: "SchedulerSettings", rng: RandomSource) -> float:
+def _events_max_step(
+    settings: "SchedulerSettings", events: EventsPlanning | None, phase: EventsPhase | None
+) -> float:
+    if phase is EventsPhase.FINISHED and events is not None:
+        return events.settings.events_finished_interval_seconds
+    return settings.live_poll_base_seconds + settings.live_poll_jitter_seconds
+
+
+def _step_seconds(
+    kind: str,
+    settings: "SchedulerSettings",
+    rng: RandomSource,
+    events: EventsPlanning | None = None,
+    phase: EventsPhase | None = None,
+) -> float:
+    if kind == JobKind.EVENTS_POLL.value:
+        if phase is EventsPhase.FINISHED and events is not None:
+            return events.settings.events_finished_interval_seconds
+        return settings.live_poll_base_seconds + _draw(rng) * settings.live_poll_jitter_seconds
     if kind == JobKind.LIVE_POLL.value:
         return settings.live_poll_base_seconds + _draw(rng) * settings.live_poll_jitter_seconds
     if kind == JobKind.RATINGS_POLL.value:
@@ -204,6 +291,7 @@ def plan_due_jobs(
     state: ScheduleState,
     rng: RandomSource,
     enabled_kinds: Collection[JobKind] | None = None,
+    events: EventsPlanning | None = None,
 ) -> DuePlan:
     """The jobs due at `now` and the updated state. See the module text for the rules.
 
@@ -215,7 +303,11 @@ def plan_due_jobs(
     """
     _require_aware(now)
     enabled = None if enabled_kinds is None else frozenset(enabled_kinds)
-    desired = _desired_keys(windows, enabled)
+    window_list = tuple(windows)
+    phase: EventsPhase | None = None
+    if events is not None and events.settings.events_enabled:
+        phase = events_phase(window_list, events.mapped_match_ids)
+    desired = _desired_keys(window_list, enabled, phase)
     known = {job.key: job for job in state.jobs}
 
     due: list[DueJob] = []
@@ -226,14 +318,19 @@ def plan_due_jobs(
             if key.kind == JobKind.FIXTURES_REFRESH.value:
                 first_due = now
             else:
-                phase = _draw(rng) * _max_step_seconds(key.kind, settings)
-                first_due = now + timedelta(seconds=phase)
+                spread = _max_step_seconds(key.kind, settings, events, phase)
+                first_due = now + timedelta(seconds=_draw(rng) * spread)
             entry = JobState(key=key, last_due_at=None, next_due_at=first_due)
+        elif key.kind == JobKind.EVENTS_POLL.value and phase is EventsPhase.LIVE:
+            # The phase turned to live: do not wait for a slow finished-phase step.
+            latest = now + timedelta(seconds=_events_max_step(settings, events, phase))
+            if entry.next_due_at > latest:
+                entry = replace(entry, next_due_at=latest)
         if entry.next_due_at > now:
             new_jobs.append(entry)
             continue
         due_at = entry.next_due_at
-        step = timedelta(seconds=_step_seconds(key.kind, settings, rng))
+        step = timedelta(seconds=_step_seconds(key.kind, settings, rng, events, phase))
         next_due = due_at + step
         if next_due <= now:
             next_due = now + step

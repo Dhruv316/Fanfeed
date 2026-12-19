@@ -16,6 +16,7 @@ import random
 from collections.abc import Awaitable, Callable, Sequence
 from datetime import UTC, datetime, timedelta
 
+from fanfeed.config.events_poll import EventsPollSettings
 from fanfeed.config.runner import RunnerSettings, load_runner_settings
 from fanfeed.config.scheduler import SchedulerSettings, load_scheduler_settings
 from fanfeed.db.planning_matches import PlanningMatch
@@ -205,6 +206,7 @@ def make_runner(
     reader: FakeReader | None = None,
     events: list[str] | None = None,
     secrets: Sequence[str] = (),
+    events_settings: EventsPollSettings | None = None,
 ) -> Setup:
     shared = events if events is not None else []
     the_clock = clock if clock is not None else FakeClock()
@@ -220,5 +222,6 @@ def make_runner(
         rng=rng if rng is not None else random.Random(7),
         fetcher_closers=[recording_closer(shared, "fetcher.close")],
         secrets=secrets,
+        events_settings=events_settings,
     )
     return Setup(runner, the_clock, the_reader, database, shared)

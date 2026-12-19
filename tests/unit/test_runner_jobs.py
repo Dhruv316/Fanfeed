@@ -221,8 +221,14 @@ async def test_a_kind_without_a_handler_is_ignored_with_one_log_line() -> None:
         await setup.ticks(100)
         await setup.runner.shutdown()
     ignored = log_events(logs, "job_kind_ignored")
-    assert sorted(str(entry["kind"]) for entry in ignored) == ["fixtures_refresh", "ratings_poll"]
+    # A14d step 1: the new kind `events_poll` has no handler yet either, so it is ignored too.
+    assert sorted(str(entry["kind"]) for entry in ignored) == [
+        "events_poll",
+        "fixtures_refresh",
+        "ratings_poll",
+    ]
     jobs = setup.runner.snapshot()["jobs"]
+    assert jobs["events_poll"]["started"] == 0
     assert jobs["ratings_poll"]["started"] == 0  # never planned, never a failure
     assert jobs["fixtures_refresh"]["started"] == 0
     assert jobs["ratings_poll"]["failed"] == 0
@@ -321,7 +327,8 @@ async def test_snapshot_is_plain_data_that_json_can_write() -> None:
     assert data["matches_cached"] == 1
     assert data["database_reachable"] is True
     assert data["last_database_error_at"] is None
-    assert set(data["jobs"]) == {"fixtures_refresh", "live_poll", "ratings_poll"}
+    # A14d step 1: the snapshot lists every job kind, so `events_poll` is there (no handler yet).
+    assert set(data["jobs"]) == {"events_poll", "fixtures_refresh", "live_poll", "ratings_poll"}
     for stats in data["jobs"].values():
         assert {"started", "ok", "failed", "skipped_overlap", "timed_out"} <= set(stats)
         assert {"last_outcome", "last_finished_at"} <= set(stats)
