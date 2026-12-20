@@ -9163,10 +9163,131 @@ The 39 errors are the known `HANDMADE_small.har` condition (117 lines name that 
 
 **Open problems.** (1) A permanently failing match (for example a team spelling) makes an error log line on every run (about every 15 s); the spec asks for a line on every error, so it was kept; a repeat limit can follow if the logs get noisy. (2) Real-database integration tests, the measurements and the docs/04, 07, 08 and README updates are step 4. (3) The three live looks above.
 
+## A14d step 4: integration tests and measurements (build 44)
+
+**What changed.** No code under `src/` (no bug was found by the new tests). Tests, docs and measurements only.
+
+**Files.**
+- New: `tests/flows/events_handler_kit.py` (made-up world builder, `ScriptedEvents`, `ProbeDatabase` that counts statements and transactions of every connection, handler helpers); `tests/integration/test_events_handler_integration.py` (16 tests); `tests/integration/test_events_wired_service_integration.py` (2 tests); `tests/unit/test_events_handler_measurements.py` (2 tests, CPU with fakes).
+- Changed: `tests/integration/conftest.py` (one new fixture `migrated_twice`: ALL migrations applied twice, the second applies none). Nothing else in an earlier test.
+- Docs, each edit: `docs/04_ARCHITECTURE.md` (one bullet in "Polling design": events are polled by one source-level job, matches in turn, one request at a time, slower interval after full time, a mismatch is reported only when it lasts); `docs/07_ROADMAP_AND_BUILD_PLAN.md` (no change needed: the A14d row still matches what was built, and A16 and A19 already list A14d as a dependency); `docs/08_DECISIONS_LOG.md` (D82 to D86 added, no earlier decision touched); `docs/09_OPEN_ITEMS.md` (see below); `README.md` (the five `FANFEED_EVENTS_...` settings and how to switch events off); this file.
+- `docs/09_OPEN_ITEMS.md`: CHANGED one item: "Which team names A14 passes to the events adapter" is answered for the one real match (the 22 events were stored with the names of the fixtures page), so it was replaced by a narrower item (other teams' spellings unverified). ADDED five items: the real event list never shrinking or shrinking, the real request volume and the shared 2.0 s spacing (with the owner question about 30 to 40 s per match), the A19 merge, the error log line on every run for a permanently failing match, and that nothing ran against the real site. The live-minute item stays as it was (not touched by A14d).
+
+**Test setup (all on a real PostgreSQL 16, empty database, ALL migrations applied twice).** The real La Liga fixtures page is loaded with the A08b replay (`load_fixtures`); the real match Atletico Madrid v Real Betis IS in it (source match id `tUkaf7Sj`). TEST SETUP by a direct statement: that match row is set to finished, 5-6 (EXTERNAL HINT), last update 5 minutes before the run (the fixtures page holds only the plan of the match). Made-up matches (labeled made up in the code) reuse the two real teams so that the real events fit: not started (mapped), live without a mapping, finished two hours ago, and live ones for the order and error tests. The events of the finished match are the 22 real ones (11 goals, 9 substitutions, 2 cards) served by `ReplayFetcher` through the real Flashscore adapter and parser; it serves that one event id only, any other id is an error. The made-up VAR, glitch, empty-list, error and mismatch sequences are served by `ScriptedEvents` as LISTS built from the real list (`ReplayFetcher` serves saved files only; a raw made-up body would be a hand-built sample that proves nothing).
+
+**Result of each group (real PostgreSQL 16, Linux).**
+
+| Group | Tests | Result |
+|---|---|---|
+| Real events, second run writes nothing | 1 | 22 rows, kinds 11/9/2, valid, flashscore, right team ids, goals 5 and 6, no mismatch. Run 1: 1 read of matches, 1 read of events, 1 write transaction (1 write statement, 2 connections). Run 2: 1, 1, 0; every row, `xmin`, `updated_at` unchanged; `matches` row unchanged; requests only for the real id |
+| Not polled | 2 | not started, unmapped and old-finished never requested; real match outside grace (one second past) not requested, 1 query only; exactly at the end of the grace time still polled |
+| VAR flow (home goal, away goal) | 2 | 1 insert 22; 2 hold, nothing written; 3 void (row kept, `voided`, `voided_at`, `updated_at`, other rows untouched); 4 nothing; 5 hold; 6 reinstate (`valid`, `voided_at` cleared); 7 nothing; rows never below 22; valid goals follow (with the matching score set, no consistency problem) |
+| Glitch, empty list | 2 | one-run vanish writes nothing; empty list held for 10 runs and 20 minutes, never voids, normal list clears the hold |
+| Restart | 1 | new handler in the middle of a hold: hold again, nothing voided early, voided one run later |
+| Error isolation | 4 | typed error of the first match: second saved, first rows untouched; blocked second match: stops the run, next run asks it FIRST, then the first match; blocked first match: nothing written, run failed; changed-format error isolated |
+| Mismatch | 1 | wrong stored score 4-6: counted in every run, reported in run 3 only, table unchanged |
+| Summary holds no name, URL or secret | 1 | passed |
+| Queries for 2 and 12 matches | 2 | see Measurements |
+| Wired service | 2 | `local`, samples, scheduler and events on, fake clock, lifespan: `events_poll` planned and run 3 times, 22 real events landed, later cycles wrote nothing, `/health` 200 with the `events_poll` entry, no name, URL, secret, event id or player name in the payload, state `stopping` then pool closed (only the test connection left). With events OFF: no `events_poll` key, no rows |
+
+The made-up clock of the wired test starts two hours after the real kickoff (found by the test: the planner reads only matches near their kickoff, so a clock far from it never opens the window of the finished match). In that test the live poll also turns 3 sample matches live; their events requests get the dev switch's typed empty-result error (6 of 7 requests, `errors_empty`), isolated per match as designed. Real sample hashes were compared before and after each module.
+
+**Measurements** (this Linux container, local PostgreSQL 16 on the same host; NOT Render; no network).
+
+| What | Value | Marked |
+|---|---|---|
+| CPU of one handler run, 2 matches, fakes, each request parses the real 68,182-byte events response (22 events), network excluded | first run (all inserted) 4.6 to 5.2 ms; later run (nothing to write) 3.5 to 3.9 ms (3 repeats) | measured |
+| Same, 12 matches | first run 22.2 to 25.4 ms; later run 18.4 to 22.2 ms | measured |
+| Queries per run, 2 and 12 matches, real database | first run: 1 read of matches, 1 read of events, 1 write transaction (1 write statement, 2 connections); later run: 1, 1, 0. The same for 2 and 12 matches | measured |
+| Queries per run, fakes | the same 1, 1, 1 and 1, 1, 0 | measured |
+| Time of the integration folder | 27.5 s for 238 passed, 6 skipped (the 18 new tests: 4.3 s); the whole pytest with the database 159.7 s | measured |
+| Real request duration, wire time, Render CPU and memory | | NOT measured |
+
+CPU arithmetic (0.15 CPU is 150 ms of CPU per second). Events, 12 matches, worst run 25.4 ms at the fastest interval 15 s: 0.0254 / 15 = 0.17% of one CPU = 1.1% of 0.15 CPU. Ten live matches cost less than 12 (about 10/12 of it). The live poll, whole-process, was derived in A12a at about 30 ms per poll (see the A12a measurements): 0.030 / 15 = 0.2% of one CPU. The two jobs together: (0.0254 + 0.030) / 15 = 0.37% of one CPU = 2.5% of 0.15 CPU per interval. CPU is not the limit.
+
+Requests (arithmetic, NOT measured on a network): the spacing is `flashscore_min_interval_seconds` 2.0 s per source, shared by the live and the events jobs. The events run budget is 0.8 x 15 s = 12 s, so at 2.0 s spacing a run asks at most about 6 matches. One interval of 15 s holds at most 7.5 request starts; the live poll takes 1, so at most about 6.5 are left for events. Ten live matches need 10 requests for one round, which takes two runs: each match is polled about every 30 to 40 s, not every 15 to 20 s. Conclusion: ten simultaneous live matches FIT the CPU (2.5% of 0.15 CPU), and fit the request spacing only with each match polled about every 30 to 40 s (the two jobs together use about 7 of the 7.5 request starts per interval). The real duration of a request is unknown and would lengthen this. Owner question (open item): is 30 to 40 s per match enough?
+
+**Real output of checks (this build, Linux, Python 3.13, ruff 0.17.6).**
+```
+uv sync --locked          Checked 37 packages
+ruff check .              All checks passed!
+ruff format --check .     490 files already formatted
+mypy .                    Success: no issues found in 472 source files
+pytest (no database)      6839 passed, 251 skipped, 39 errors (step 3: 6837 passed, 233 skipped, 39 errors)
+pytest (with database)    7077 passed, 13 skipped, 39 errors
+samples check             No rule violations. Missing items are only a report, not an error.
+```
+The 39 errors are the known `HANDMADE_small.har` condition (117 lines name that file; nothing else). The `&&` chain stops at pytest with that exit code, so `samples check` was run separately. `uv run ruff format .` was run after the last code change. Samples: 282 files in `tests/fixtures/`, sha256 before and after identical (no sample differs). The service starts with the scheduler DISABLED and answers `/health` with 200 as before (covered by the unchanged A03, A04 and A12a health tests, which pass). The 18 skipped difference without a database is the 18 new integration tests.
+
+**NOT verified.** There is NO real example of a disallowed goal or of a changing event list: every VAR, glitch, empty-list and restart flow runs on MADE UP sequences built from the real list. Nothing has run against the real site or from Render. The real request duration, the real spacing behavior with both jobs, Render CPU and memory, a Windows cmd run, and the A14c migration on the owner's Supabase (Part B of the owner steps).
+
+**Decisions and assumptions.** The real match is put into its finished state by a direct statement (the fixtures page has no finished state). The made-up VAR sequences use a scripted adapter (above). When the blocked match is the first one, the order next run is unchanged; when it is a later one, it is asked first (a blocked match and the ones after it keep their turn, as step 3 decided). A password `localpw7391` is used in the owner commands, as in the earlier steps, because the word "test" is hidden by output redaction.
+
+**Open problems.** The five items added to `docs/09_OPEN_ITEMS.md`.
+
+**Fix after the owner's run (same build).** `test_flashscore_live_state_crosschecks.py::test_every_sample_file_is_listed_as_read_or_not_read` failed on the owner's machine because three new real samples (`lineups_lineup_unpublished_20261219-151849.html`, `...151851.json`, `...151852.json`) were in the folder and not in the list. They are now listed in `NOT_READ` ("lineup not published yet"); the test is otherwise unchanged. The three files are NOT in this zip (they were not given to the build); extract the zip OVER the project folder so they stay. The test was checked here with empty placeholder files, which were then removed.
+
+## A14d summary
+
+**What A14d built.** Step 1: the write-up "How the events poll works", the settings, `EVENTS_ENABLED`, the planner job `events_poll`. Step 2: the handler core (the poll list read, round-robin, one request at a time, the A14 rules through the A14c save, in-memory hold state). Step 3: error isolation, the mismatch counter, summary and log additions, the `/health` entry, the dev switch, the registration in the service wiring and the `run` command. Step 4: integration tests on a real PostgreSQL, measurements, docs.
+
+**Settings and defaults** (all PROPOSALS, `FANFEED_` prefix): `EVENTS_ENABLED` true; `EVENTS_FINISHED_INTERVAL_SECONDS` 60 (10 to 3600); `EVENTS_RUN_BUDGET_FRACTION` 0.8 (0.1 to 1.0); `EVENTS_MAX_MATCHES_PER_RUN` 12 (1 to 50); `EVENTS_MISMATCH_POLLS` 3 (1 to 100). The A14 rule settings (D75) are unchanged.
+
+**Planner rules.** One source-level job `events_poll` for Flashscore. Due when at least one mapped match is live or half time, or finished inside the grace time. Live phase: the live interval (15 s base plus jitter); finished phase: the finished interval (60 s). Without the events settings the kind is never planned.
+
+**The handler's run steps.** Read the poll list (one query), choose matches in turn from the saved position within the cap and the time budget, one request per match with no database connection held while it waits, read the stored events (one query), decide with the A14 rules, save all in ONE transaction (none when nothing changed), then change private state (holds, position, counters), write the summary and one log line.
+
+**Error rules.** D85 and the table in step 3: typed errors write nothing for that match; `blocked` and cool-down stop the rest; a database error fails the run.
+
+**Mismatch counter.** D84. **Health entry.** `scheduler.jobs.events_poll`, counts only, no name, URL or secret; absent when events or the scheduler are off. **Dev switch.** `SOURCES_FROM_SAMPLES` (local only, refused in production) serves the real events sample for its own event id and a typed empty-result error for any other. **Registration.** In `build_handlers` (service) and in the `run` command.
+
+**Measurements.** 4.6 to 5.2 ms (2 matches) and 22 to 25 ms (12 matches) CPU per run with the parse of the real response; 1 read of matches, 1 read of events, at most 1 write transaction per run, whatever the number of matches; about 2.5% of 0.15 CPU for both jobs; ten live matches need about 30 to 40 s per match at the 2.0 s spacing.
+
+**Earlier tests or code changed by A14d.** Step 1: two lists of job kinds in `test_runner_jobs.py` grew by `events_poll`; planner, runner and `make_runner` gained the optional events input. Step 2: none noted beyond new tests. Step 3: three tests changed by design (listed in step 3); `error_code` moved to `source_error_codes.py`; `ReplayFetcher(unrouted="empty_result")`. Step 4: one new fixture in `tests/integration/conftest.py`; no code change.
+
+**Still UNVERIFIED.** Everything live and on Render; a real disallowed goal and a real changing event list; the real request duration and spacing with both jobs; the A14c migration on the owner's database; a Windows cmd run.
+
+**Open questions for the next builds.** Is a poll of each match every 30 to 40 s enough when ten matches are live (owner)? How the fallback source's events are merged (A19)? Does a repeat limit for the error log line of a permanently failing match become necessary (A20)? The real behavior of event lists on a matchday (A20).
+
 ## Owner steps for next build
 
-One step. Extract the zip over the project folder, run the full check, push. The events handler is now REGISTERED, but `SCHEDULER_ENABLED` is still false by default and `render.yaml` still holds false, so a push starts nothing. Events polling will begin only after the scheduler is switched on (A12a Part B) and a match is live:
+Two parts. Part A is safe; do it first.
+
+**PART A (safe, do first).** Extract the zip over the project folder, run the full check, push:
 ```
-tar -xf "%USERPROFILE%\Downloads\build_44.zip" && uv sync --locked && uv run ruff check . && uv run ruff format --check . && uv run mypy . && uv run pytest && uv run python -m fanfeed.tools.samples check && git add -A && git commit -m "A14d step 3, events poll registered" && git push
+tar -xf "%USERPROFILE%\Downloads\build_44.zip" && uv sync --locked && uv run ruff check . && uv run ruff format --check . && uv run mypy . && uv run pytest && uv run python -m fanfeed.tools.samples check && git add -A && git commit -m "A14d step 4, events integration tests and docs" && git push
 ```
 (39 `HANDMADE_small.har` errors are known; if they stop the chain, run `uv run python -m fanfeed.tools.samples check` on its own.)
+
+OPTIONAL but recommended, with Docker Desktop running, so the database tests really run (wait about 5 seconds after the first line; each `set` is on its own line):
+```
+docker run -d --name fanfeed-pg -e POSTGRES_PASSWORD=localpw7391 -e POSTGRES_DB=fanfeed_test -p 54329:5432 postgres:16
+```
+```
+set TEST_DATABASE_URL=postgresql://postgres:localpw7391@localhost:54329/fanfeed_test
+```
+```
+uv run pytest tests\integration
+```
+```
+set TEST_DATABASE_URL=
+```
+```
+docker stop fanfeed-pg & docker rm fanfeed-pg
+```
+Paste back the pytest summary line (about 238 passed, 6 skipped).
+
+**PART B (before switching the scheduler on; the setup chat says when).** Confirm the A14c migration (`create_match_events`) is applied to Supabase, with the method used for the earlier migrations. Type the secret ONLY in your own window and NEVER paste it into any chat:
+```
+set DATABASE_URL=<the Supabase connection string, typed here only>
+```
+```
+uv run python -m fanfeed.db.migrate
+```
+```
+set DATABASE_URL=
+```
+It must report nothing to apply, or apply the migration. Paste back ONLY the printed output, which must not contain the secret.
+
+Events polling starts only when the scheduler is switched on (A12a Part B) AND a match is live (or finished a few minutes ago). On the next matchday, during a live match (the setup chat says when), paste the `/health` JSON. Read `scheduler.jobs.events_poll`: `ok` should grow and `failed` stay 0; in `summary`, `polled` is the matches decided and `requests` the matches asked; `inserted` counts new events (it rises when goals, cards or substitutions happen, then returns to 0); `held` shows a change waiting for confirmation; `voided` and `reinstated` should be rare. A problem looks like: `failed` growing with `last_outcome` "failed"; `errors_blocked` or `errors_cooldown` above 0 (the site blocks us: do not retry, tell the setup chat); `errors_changed_format` above 0 on the same run after run (a team spelling or a changed page); `errors_timeout` often; `mismatch_in_problem` above 0 for many minutes (goals and score differ); `inserted` staying 0 while goals happen. If there is no `events_poll` key, the scheduler or `FANFEED_EVENTS_ENABLED` is off.
+

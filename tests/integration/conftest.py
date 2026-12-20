@@ -95,6 +95,24 @@ def _quiet(_line: str) -> None:
 
 
 @pytest.fixture
+def migrated_twice(
+    conn: psycopg.Connection[Any], test_database_url: str
+) -> psycopg.Connection[Any]:
+    """The empty test database after ALL migrations were applied TWICE (A14d step 4): the
+    first run applies them, the second must find nothing to apply. The session time zone of the
+    returned connection is UTC."""
+    first = apply_migrations(
+        test_database_url, MIGRATIONS_DIR, connect_timeout_seconds=5, say=_quiet
+    )
+    second = apply_migrations(
+        test_database_url, MIGRATIONS_DIR, connect_timeout_seconds=5, say=_quiet
+    )
+    assert first > 0 and second == 0
+    conn.execute("SET TIME ZONE 'UTC'")
+    return conn
+
+
+@pytest.fixture
 def run_with_db(
     migrated: psycopg.Connection[Any], test_database_url: str
 ) -> Callable[[Callable[[Database], Awaitable[None]]], None]:

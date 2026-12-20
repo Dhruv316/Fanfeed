@@ -58,10 +58,17 @@ Environment variables, see `.env.example`:
 | `FANFEED_DB_CONNECT_TIMEOUT_SECONDS` | `5` | Connect timeout, 1 to 30 |
 | `TEST_DATABASE_URL` | not set | Only for the integration tests (a throw-away local PostgreSQL) |
 | `FANFEED_SCHEDULER_ENABLED` | `false` | `true` starts the scheduler (fixtures refresh and live poll) inside the web service. Words: true, false, 1, 0, yes, no, on, off. A missing variable means off. `render.yaml` holds `"false"` until you switch it on on purpose |
+| `FANFEED_EVENTS_ENABLED` | `true` | `false` switches the events poll off (no events requests, no `events_poll` entry in `/health`). It matters only while `FANFEED_SCHEDULER_ENABLED` is `true`; events are polled only while a match is live or just finished |
+| `FANFEED_EVENTS_FINISHED_INTERVAL_SECONDS` | `60` | Seconds between polls of a finished match during its grace time, 10 to 3600 |
+| `FANFEED_EVENTS_RUN_BUDGET_FRACTION` | `0.8` | Share of the live base interval one events run may use for its requests, 0.1 to 1.0 |
+| `FANFEED_EVENTS_MAX_MATCHES_PER_RUN` | `12` | Most matches asked in one events run, 1 to 50 |
+| `FANFEED_EVENTS_MISMATCH_POLLS` | `3` | Polls in a row with goals different from the score before it is reported as a problem, 1 to 100 |
 | `FANFEED_SCHEDULER_START_DELAY_SECONDS` | `10` | Wait after the web server started before the scheduler starts, 0 to 300 |
 | `FANFEED_SOURCES_FROM_SAMPLES` | `false` | Development only: the Flashscore adapters read the saved real samples instead of the network. The service refuses to start with it on when `FANFEED_ENVIRONMENT` is `production`, or when the samples are not found (the Docker image has none) |
 
 An invalid value stops the program with a clear message and exit code 2.
+
+To switch the events poll off on Render, set `FANFEED_EVENTS_ENABLED` to `false` in the service's environment and redeploy. On your own machine (cmd): `set FANFEED_EVENTS_ENABLED=false`. The fixtures refresh and the live poll are not affected.
 
 ## Database migrations (Windows PowerShell)
 
