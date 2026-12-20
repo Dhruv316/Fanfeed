@@ -9361,3 +9361,96 @@ One step, in cmd. Extract the zip over the project folder, run the full check, p
 ```
 tar -xf "%USERPROFILE%\Downloads\build_45.zip" && uv sync --locked && uv run ruff check . && uv run ruff format --check . && uv run mypy . && uv run pytest && uv run python -m fanfeed.tools.samples check && git add -A && git commit -m "A13a, Flashscore lineups part 1" && git push
 ```
+
+
+## A13d: Flashscore lineups part 2 (build 46)
+
+**Environment.** I could run code, `uv sync --locked`, ruff, mypy, pytest and the service. The internet reached only the package hosts; no Flashscore request was made. Only the real samples were read.
+
+### What changed
+- New `src/fanfeed/sources/flashscore/lineups_parser.py`: `parse_lineups(raw, *, match_id, home_team_name, away_team_name)`.
+- New `src/fanfeed/sources/flashscore/lineup_availability.py`: the availability rule as a pure function (`classify_lineup_availability`).
+- New `src/fanfeed/sources/flashscore/lineup_mapping.py`: the group (role) rows and the player role rows (position).
+- New `tests/unit/test_flashscore_lineups_parser.py` (67 test cases, no skip: all samples present).
+- Edited `src/fanfeed/sources/parsing.py` (the only change to earlier code): new enum `LineupAvailability` (`official`, `predicted`, `absent`), new OPTIONAL field `ParseResult.availability` (default `None`) and an optional `availability` argument of `build_result`. A result whose availability is `predicted` or `absent` must have NO records (checked in `__post_init__`). Every existing parser and test is unchanged: they never set it, so it is `None`. The 365Scores lineups parser is NOT changed and still gives `None` (digest of its output on both real samples, computed before the change, is pinned in a test). Aligning it with the availability outcome is a later step.
+- No change to `LineupEntryRecord`: it already has `shirt_number`, `position` and `source_player_id`.
+- No sample touched. No file added under `tests/fixtures`. `docs/07_ROADMAP_AND_BUILD_PLAN.md`: the A13d row still matches, not edited.
+
+### The availability rule (A13a rule, implemented exactly)
+Per event participant: OFFICIAL when it has a `lineup` object with a non-empty `players` list; else PREDICTED when it has a `predictedLineup` object; else ABSENT (no block, a null block, or a `lineup` block without players). The answer has the state its participants all have. No participant, or participants in different states, raises `SourceFormatError` ("the lineup availability cannot be decided", naming positions and states, never a value). An empty body or HTTP 204 gives an empty result with `absent` (A06b: a lineup may not be published).
+
+| Sample | Result | Evidence |
+|---|---|---|
+| `lineups_not_started_20261220-153544.json` (Arsenal v Manchester Utd) | official, 40 records (20 + 20) | both participants have `lineup.players` (20) |
+| `lineups_finished_20261207-105333.json` (Atletico v Betis) | official, 46 records (23 + 23) | same |
+| `match_detail_live_20261129-164504.json` (Arsenal v Manchester City) | official, 40 records (20 + 20) | same |
+| `lineups_lineup_unpublished_20261219-151852.json` (Liverpool v Tottenham) | predicted, 0 records | both participants have `predictedLineup`, no `lineup` key |
+| `match_detail_live_20261129-164505.json` (missing-players query, `dmpe2`) | absent, 0 records | `lineup` object without `players` |
+| made-up bodies (labelled in the tests) | absent: no lineup key, `lineup: null`, `lineup` without players or with an empty list | no sample shows them |
+
+Decisions inside the rule (no sample shows them): official wins over a `predictedLineup` next to it (the predicted players are left out, counted, with a warning); a predicted block is predicted even with an empty player list (the A13a wording says "sits under `predictedLineup`").
+
+### The mapping tables (`lineup_mapping.py`)
+Role: the `groupType` of the group that lists the player.
+
+| groupType | role | samples |
+|---|---|---|
+| STARTERS | starter | official samples: 11 per team |
+| SUBSTITUTES | bench | O and L 9 per team, F 12 per team |
+| PREDICTED_STARTERS | none (never a record) | P: 11 per team |
+
+A player in no known group, or in groups with two different roles, raises, naming the entry position. A group type no sample shows is never guessed.
+
+Position vocabulary: the data has NO position field. The only position word is the `title` of a `playerRoles` item.
+
+| suffix | title | result |
+|---|---|---|
+| (G) | Goalkeeper | `position` = "Goalkeeper" (raw, exactly) |
+| (C) | Captain | not a position (the captain marker is not carried: the record has no room) |
+| anything else | (not observed) | its raw title is used as the position and a warning names the entry position. UNVERIFIED decision |
+
+Outfield players have `position` None. The formation row (a number) is the only other hint and it is not a word, so it is not carried (question 1 of the report).
+
+Other fields: `player_name` = `listName` as written ("Raya D."), the same as the events; `shirt_number` = `number` as an integer (missing or blank gives None, a text that is not a whole number raises, naming the position); `source_player_id` = the player `id`; `team_name` = the home or away name the caller passes, by `type.side` (the A13b convention); where the payload names a team it must equal the caller's name for that side, else `SourceFormatError` naming the participant position. `match_id` is a parameter too, as for the events (the `dlie2` body has no match id). The player's own `teamName` (national team) is never used.
+
+### Players who came on, and non-players
+Substituted starters stay in STARTERS and players who came on are in SUBSTITUTES (F: Atletico `Alvarez J.` 19 and `Grimaldo A.` 22 came on; `Lee Kang-In` 7 was substituted off). So the live and finished lineups give the roles AS AT KICKOFF: came-on players are `bench`, substituted starters are `starter` (tested with hand-checked players). Coaches (`coaches.players`), missing and unsure missing players, and non-object items are not entries: they are counted in `ParseResult.skipped` (2 per official sample: the two coaches). Every player entry that is not made a record (all of a predicted answer, the players of a `predictedLineup` block next to an official one) is also counted in `skipped`, with a warning. So records + skipped = reader entries + reader's non-player count, always. Starters per team in every official sample: 11, no exception.
+
+### Tests (offline)
+Availability on every sample; predicted gives 0 records; counts per team and role equal an independent text count; records + left out = reader entries; 14 records checked by hand from the official sample (both teams: goalkeepers, outfield starters, captains, a bench goalkeeper, first and last bench player); two came-on players and one substituted starter of F; one test per mapping row; unknown role keeps its raw text; missing name, bad shirt number, no group, two groups, unknown group, unknown side, blank caller values; both team sides, swapped names, payload disagreement; absent and undecidable shapes (made up, labelled); no network (sockets patched to fail) and equal output twice; `ParseResult.availability` default and guard; 365Scores lineups output unchanged (digest); sample hashes unchanged.
+
+### Real output of the checks
+Run in this build (Linux, Python 3.13, ruff and mypy from the lockfile), in the order of the check line:
+```
+uv sync --locked                      -> Checked 37 packages
+uv run ruff check .                   -> All checks passed!
+uv run ruff format --check .          -> 496 files already formatted
+uv run mypy .                         -> Success: no issues found in 478 source files
+uv run pytest                         -> 6974 passed, 251 skipped, 39 errors
+uv run python -m fanfeed.tools.samples check -> No rule violations (exit 0); run on its own, because the chain stops at pytest here
+```
+The 39 pytest errors are the known, old ones: `test_samples_{inspect,poll,request_and_check,save}.py` need `tests/fixtures/tool_tests/HANDMADE_small.har`, which is not in the zip (the zip rule leaves out `*.har`; same note as builds 26 and 27). They are not caused by this build; on the owner's folder the file exists, so the line should show 0 errors (NOT verified here). The 251 skips are the database tests and old skips with a reason. Without those 39 tests this build adds 67 passed (6907 before). Checksums of all 287 files under `tests/fixtures` before and after the test run: identical. The service started with `PORT=18080 uv run python -m fanfeed` and `GET /health` answered 200. NOT run: the owner's cmd chain, the database tests, anything against the live site.
+
+### What was NOT verified
+- The `dlie2` answer when no lineup is published (no sample): the absent outcome of such an answer is a made-up shape and a guess. Same for 204.
+- That Flashscore never sends `lineup` for one team and nothing for the other (that raises here).
+- Any role title other than (G) and (C), any group type other than the three, a shirt number that is not a plain whole number.
+- Whether a `lineup` block ever appears together with `predictedLineup`.
+- The request of the predicted lineup answer (still in no notes entry) and live site behavior.
+- The `HAR` tests (see above).
+
+### Decisions and assumptions
+- `ParseResult.availability` is the smallest extension; the guard "predicted or absent has no records" lives in the result itself.
+- `position` carries only the goalkeeper word. Inventing "Defender" and so on from the formation row would be a guess.
+- Roles come from the lineup AS AT KICKOFF (what the data shows), not from the substitutions.
+- No top-level `errors` key check and no duplicate, starter-count, bench-count or truncation guard: A13e.
+
+### Open problems
+- Position for outfield players is None (question 1 of the report). A13e needs the hardening (duplicates, sizes, `errors` key) and the adapter.
+
+## Owner steps for next build
+
+One step, in cmd. Extract the zip over the project folder, run the full check, push:
+```
+tar -xf "%USERPROFILE%\Downloads\build_46.zip" && uv sync --locked && uv run ruff check . && uv run ruff format --check . && uv run mypy . && uv run pytest && uv run python -m fanfeed.tools.samples check && git add -A && git commit -m "A13d, Flashscore lineups part 2" && git push
+```

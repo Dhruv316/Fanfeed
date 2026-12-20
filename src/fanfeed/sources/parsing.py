@@ -1,5 +1,6 @@
 """The parser contract (A06b-1): what a parse function takes, returns and raises.
-(A07b part 1 added two optional result fields, `skipped` and `warnings`: see `ParseResult`.)
+(A07b part 1 added two optional result fields, `skipped` and `warnings`: see `ParseResult`.
+A13d added one more optional field, `availability`, for lineups: see `LineupAvailability`.)
 
 THE CONTRACT
 A parser is a plain function `parse(raw: RawResponse) -> ParseResult[R]`.
@@ -70,6 +71,21 @@ EMPTY_ANSWER_VALID: Final[Mapping[Capability, bool]] = MappingProxyType(
     }
 )
 
+
+class LineupAvailability(StrEnum):
+    """What a lineup answer holds (A13d). Set only by a parser that can tell; None otherwise.
+
+    - `OFFICIAL`: the confirmed lineup. Only this value comes with lineup records.
+    - `PREDICTED`: a forecast lineup. It must never be stored or shown as official, so a result
+      with this value has NO records.
+    - `ABSENT`: the answer holds no lineup (not published yet). No records either.
+    """
+
+    OFFICIAL = "official"
+    PREDICTED = "predicted"
+    ABSENT = "absent"
+
+
 _SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 
 
@@ -91,6 +107,10 @@ class ParseResult[R: SourceRecord]:
     - `warnings`: one short line per thing the parser did that the caller may want to know (for
       example a duplicate that was dropped). A line may name an id and positions but never holds
       body text. Order is the order of the body.
+
+    `availability` (added in A13d) is optional metadata for lineup parsers: `None` (the default)
+    means "the parser does not say", so every earlier parser and test is unchanged. A result that
+    says `PREDICTED` or `ABSENT` must have no records (a predicted lineup is never a lineup record).
     """
 
     source: Source
@@ -99,6 +119,7 @@ class ParseResult[R: SourceRecord]:
     records: tuple[R, ...]
     skipped: int = 0
     warnings: tuple[str, ...] = ()
+    availability: LineupAvailability | None = None
 
     def __post_init__(self) -> None:
         if self.fetched_at.tzinfo is None or self.fetched_at.utcoffset() is None:
@@ -113,6 +134,13 @@ class ParseResult[R: SourceRecord]:
             isinstance(line, str) for line in self.warnings
         ):
             raise TypeError("warnings must be a tuple of text lines")
+        if self.availability is not None and not isinstance(self.availability, LineupAvailability):
+            raise TypeError("availability must be a LineupAvailability or None")
+        if self.records and self.availability in (
+            LineupAvailability.PREDICTED,
+            LineupAvailability.ABSENT,
+        ):
+            raise ValueError("a predicted or absent lineup must have no records")
         for record in self.records:
             if record.source is not self.source:
                 raise ValueError("every record must have the source of the result")
@@ -133,9 +161,11 @@ def build_result[R: SourceRecord](
     records: Iterable[R],
     skipped: int = 0,
     warnings: Iterable[str] = (),
+    availability: LineupAvailability | None = None,
 ) -> ParseResult[R]:
     """The result for `raw`: its source, its fetched_at, the hash of its body and the records,
-    plus how many entries were skipped and the warnings (both default to nothing)."""
+    plus how many entries were skipped, the warnings and, for lineups, the availability (all
+    default to nothing)."""
     return ParseResult(
         source=raw.source,
         fetched_at=raw.fetched_at,
@@ -143,6 +173,7 @@ def build_result[R: SourceRecord](
         records=tuple(records),
         skipped=skipped,
         warnings=tuple(warnings),
+        availability=availability,
     )
 
 
