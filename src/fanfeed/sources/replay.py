@@ -15,6 +15,9 @@ files it serves:
   `ReplayExhaustedError` (default) or keeps serving the last one (`on_exhausted="repeat_last"`).
 A request is matched to a selection by its exact URL (`routes`), falling back to the default
 selection. The fetcher never guesses a URL: the test says which URL gets which sample.
+A request that matches no route and has no default is a `ReplayError` (a setup mistake), unless
+the fetcher was built with `unrouted="empty_result"` (A14d step 3, for the dev sample switch):
+then it raises the typed `SourceEmptyResultError`, as a source that has nothing for that request.
 
 WHAT THE RESPONSE LOOKS LIKE
 `RawResponse(source, url=<the request URL>, status=200, headers={"content-type": <from the file
@@ -35,11 +38,12 @@ from pathlib import Path
 from typing import Final, Literal
 
 from fanfeed.domain.enums import Source
-from fanfeed.domain.errors import FanFeedError
+from fanfeed.domain.errors import FanFeedError, SourceEmptyResultError
 from fanfeed.sources.fetch.models import FetchRequest, RawResponse
 from fanfeed.sources.sample_listing import SampleFile, list_samples, parse_sample_name
 
 OnExhausted = Literal["error", "repeat_last"]
+OnUnrouted = Literal["error", "empty_result"]
 _DEFAULT_KEY: Final = None  # the key of the default selection in the cursors
 
 
@@ -134,11 +138,15 @@ class ReplayFetcher:
         *,
         routes: Mapping[str, ReplaySelection] | None = None,
         on_exhausted: OnExhausted = "error",
+        unrouted: OnUnrouted = "error",
     ) -> None:
         if selection is None and not routes:
             raise ValueError("give a default selection, routes, or both")
         if on_exhausted not in ("error", "repeat_last"):
             raise ValueError('on_exhausted must be "error" or "repeat_last"')
+        if unrouted not in ("error", "empty_result"):
+            raise ValueError('unrouted must be "error" or "empty_result"')
+        self._unrouted = unrouted
         self._source = source
         self._on_exhausted = on_exhausted
         self._plans: dict[str | None, tuple[ReplaySelection, tuple[SampleFile, ...]]] = {}
@@ -174,6 +182,10 @@ class ReplayFetcher:
         key: str | None = request.url if request.url in self._plans else _DEFAULT_KEY
         plan = self._plans.get(key)
         if plan is None:
+            if self._unrouted == "empty_result":
+                raise SourceEmptyResultError(
+                    self._source, "no saved sample belongs to this request (replay)"
+                )
             raise ReplayError("no route matches this request URL and there is no default")
         selection, samples = plan
         # Nothing is awaited between choosing the sample and moving the cursor, so two

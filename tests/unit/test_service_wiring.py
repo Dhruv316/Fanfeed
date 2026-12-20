@@ -135,7 +135,7 @@ async def test_the_fixtures_refresh_and_the_live_poll_are_registered_and_ratings
     await side.aclose()
 
 
-async def test_the_runner_sees_exactly_those_two_handlers(
+async def test_the_runner_sees_exactly_those_three_handlers(
     settings: Settings, fake_curl: type[FakeCurlFetcher]
 ) -> None:
     runner = build_runner(
@@ -145,6 +145,7 @@ async def test_the_runner_sees_exactly_those_two_handlers(
     assert {kind for kind, stats in jobs.items() if stats["handler"]} == {
         "fixtures_refresh",
         "live_poll",
+        "events_poll",  # A14d step 3: registered because FANFEED_EVENTS_ENABLED defaults to true
     }
     assert jobs["ratings_poll"]["handler"] is False
 

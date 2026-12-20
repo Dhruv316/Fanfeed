@@ -6,8 +6,9 @@ name, a URL, a message, a secret or a minute. Every model forbids extra fields.
 """
 
 from datetime import datetime
+from typing import Any
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, SerializerFunctionWrapHandler, model_serializer
 
 
 class _Part(BaseModel):
@@ -28,8 +29,19 @@ class JobReport(_Part):
 
 
 class JobsReport(_Part):
+    """The job kinds that have a handler. `events_poll` (A14d step 3) is listed only while it is
+    registered: with no handler it is left out of the JSON, exactly like `ratings_poll`."""
+
     fixtures_refresh: JobReport = JobReport()
     live_poll: JobReport = JobReport()
+    events_poll: JobReport | None = None
+
+    @model_serializer(mode="wrap")
+    def _leave_out_a_missing_job(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
+        data: dict[str, Any] = handler(self)
+        if self.events_poll is None:
+            data.pop("events_poll", None)
+        return data
 
 
 class SourceReport(_Part):

@@ -2,11 +2,14 @@
 
 WHAT IT BUILDS
 - `build_source_side`: ONE `ResilientFetcher` per source from the existing factory (the real
-  `CurlFetcher` inside), the Flashscore fixtures adapter and the Flashscore live state adapter on
-  the Flashscore fetcher. With `from_samples` it builds two `ReplayFetcher`s over the real saved
-  samples instead, and the network client is never imported.
+  `CurlFetcher` inside), the Flashscore fixtures, live state and events adapters on the Flashscore
+  fetcher. With `from_samples` it builds `ReplayFetcher`s over the real saved samples instead
+  (the events sample is served only for the event id it belongs to, any other id gets the typed
+  empty-result error), and the network client is never imported.
 - `build_runner`: the A09a `Runner` with the fixtures refresh and the live poll handlers on the
-  APPLICATION's pool. The ratings poll has no handler and is ignored by the runner (A09a).
+  APPLICATION's pool, and (A14d step 3) the events poll handler when `FANFEED_EVENTS_ENABLED` is
+  true; the events adapter is built on the SAME Flashscore fetcher as the other Flashscore
+  adapters. The ratings poll has no handler and is ignored by the runner (A09a).
 - `build_scheduler_service`: the status holder and the supervisor for the service lifespan.
 
 THE POOL IS SHARED, NOT OWNED. The runner would close its database at shutdown, but the pool
@@ -31,6 +34,8 @@ from typing import Any
 import structlog
 from psycopg import AsyncConnection
 
+from fanfeed.config.event_update import EventUpdateSettings
+from fanfeed.config.events_poll import EventsPollSettings
 from fanfeed.config.live_update import LiveUpdateSettings
 from fanfeed.config.runner import RunnerSettings
 from fanfeed.config.scheduler import SchedulerSettings
@@ -43,11 +48,18 @@ from fanfeed.pipeline.load_fixtures_command import (
     DEFAULT_SAMPLES_DIR,
     CommandError,
     build_samples_access,
+    build_samples_events,
 )
 from fanfeed.scheduler.clock import RunnerClock, SystemClock
 from fanfeed.scheduler.due_jobs import JobKind, RandomSource
+from fanfeed.scheduler.events_job import (
+    EventsPoll,
+    EventsSource,
+    build_events_poll_handler,
+)
 from fanfeed.scheduler.fixtures_job import LEAGUE_KEYS, FixturesRefresh
 from fanfeed.scheduler.health_report import (
+    RecordingEventsSource,
     RecordingFixturesAccess,
     RecordingLiveSource,
     SourceTelemetry,
@@ -66,6 +78,7 @@ from fanfeed.scheduler.service_status import SchedulerState, SchedulerStatusHold
 from fanfeed.scheduler.supervisor import RunnerFactory, RunnerSupervisor
 from fanfeed.shared.redact import secret_parts
 from fanfeed.sources.fetch.protocol import Fetcher
+from fanfeed.sources.flashscore.events_adapter import FlashscoreEventsAdapter
 from fanfeed.sources.flashscore.live_state_adapter import FlashscoreLiveStateAdapter
 from fanfeed.sources.flashscore.live_status_config import (
     build_finished_tab_day_feed_url,
@@ -95,7 +108,7 @@ class _SharedDatabase:
 
 @dataclass(frozen=True, slots=True)
 class SourceSide:
-    """What the handlers read from: the fixtures access and the live state adapter.
+    """What the handlers read from: the fixtures access, the live state and the events adapter.
 
     `aclose` closes every fetcher of the side. It is idempotent and safe to call twice.
     """
@@ -104,6 +117,7 @@ class SourceSide:
     live: LiveStateSource
     aclose: Callable[[], Awaitable[None]]
     fetchers: Mapping[Source, Fetcher]
+    events: EventsSource | None = None
 
 
 def _latest_sample(samples_dir: Path, what: str, state: str) -> str:
@@ -138,11 +152,14 @@ def _build_samples_side(samples_dir: Path) -> SourceSide:
         on_exhausted="repeat_last",
     )
 
+    events, close_events = build_samples_events(samples_dir)
+
     async def aclose() -> None:
         await fixtures.aclose()
         await live_replay.aclose()
+        await close_events()
 
-    return SourceSide(fixtures, FlashscoreLiveStateAdapter(live_replay), aclose, {})
+    return SourceSide(fixtures, FlashscoreLiveStateAdapter(live_replay), aclose, {}, events)
 
 
 def _build_network_side(settings: Settings) -> SourceSide:
@@ -159,7 +176,9 @@ def _build_network_side(settings: Settings) -> SourceSide:
     inner = {source: CurlFetcher(source, config) for source in Source}
     registry = build_registry(settings.model_copy(update={"flashscore_max_attempts": 1}), inner)
     live = FlashscoreLiveStateAdapter(registry.fetcher(Source.FLASHSCORE))
-    return SourceSide(registry, live, registry.aclose, dict(registry.fetchers))
+    # The SAME Flashscore fetcher as the other Flashscore adapters: one spacing, one cool-down.
+    events = FlashscoreEventsAdapter(registry.fetcher(Source.FLASHSCORE))
+    return SourceSide(registry, live, registry.aclose, dict(registry.fetchers), events)
 
 
 def build_source_side(
@@ -172,9 +191,17 @@ def build_source_side(
 
 
 def build_handlers(
-    pool: ConnectionSource, side: SourceSide, live_update: LiveUpdateSettings
+    pool: ConnectionSource,
+    side: SourceSide,
+    live_update: LiveUpdateSettings,
+    *,
+    events: EventsPollSettings | None = None,
+    scheduler: SchedulerSettings | None = None,
+    event_rules: EventUpdateSettings | None = None,
 ) -> HandlerRegistry:
-    """The fixtures refresh and the live poll, both on the shared pool. Ratings: no handler."""
+    """The fixtures refresh, the live poll and (A14d step 3) the events poll, all on the shared
+    pool. The events poll is registered only when `events` is given and `events_enabled` is true.
+    Ratings: no handler."""
     shared = _SharedDatabase(pool)
     handlers = HandlerRegistry()
     handlers.register(
@@ -187,6 +214,15 @@ def build_handlers(
         database=shared, adapter=side.live, settings=live_update
     )
     register_live_poll_handler(handlers, live)
+    if events is not None and events.events_enabled and side.events is not None:
+        poll: EventsPoll = build_events_poll_handler(
+            database=shared,
+            adapter=side.events,
+            poll_settings=events,
+            scheduler_settings=scheduler,
+            rules=event_rules,
+        )
+        handlers.register(JobKind.EVENTS_POLL, poll)
     return handlers
 
 
@@ -215,6 +251,7 @@ def build_runner(
             side,
             fixtures=RecordingFixturesAccess(side.fixtures, telemetry),
             live=RecordingLiveSource(side.live, telemetry),
+            events=None if side.events is None else RecordingEventsSource(side.events, telemetry),
         )
     shared = _SharedDatabase(pool)
     secrets = (
@@ -225,14 +262,27 @@ def build_runner(
     return Runner(
         settings=scheduler,
         runner_settings=runner_settings,
-        handlers=build_handlers(pool, side, live_update),
+        handlers=build_handlers(
+            pool,
+            side,
+            live_update,
+            events=config.events,
+            scheduler=scheduler,
+            event_rules=config.event_rules,
+        ),
         database=shared,
         read_matches=DatabaseMatchReader(shared, scheduler),
         clock=clock if clock is not None else SystemClock(),
         rng=rng if rng is not None else random.Random(),
         fetcher_closers=[side.aclose],
         secrets=secrets,
+        events_settings=_events_planning(config.events),
     )
+
+
+def _events_planning(events: EventsPollSettings | None) -> EventsPollSettings | None:
+    """The settings the planner needs for `events_poll`: given only when the poll is enabled."""
+    return events if events is not None and events.events_enabled else None
 
 
 @dataclass(frozen=True, slots=True)

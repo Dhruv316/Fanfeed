@@ -41,12 +41,13 @@ import asyncio
 import sys
 import time
 import unicodedata
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from contextlib import AbstractAsyncContextManager, suppress
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Protocol
+from urllib.parse import parse_qs, urlsplit
 
 from fanfeed.config.settings import Settings, SettingsError, load_settings
 from fanfeed.db.pool import Database
@@ -67,6 +68,8 @@ from fanfeed.pipeline.save_fixtures import HeldEntry, HoldReason
 from fanfeed.shared.redact import redact, secret_parts
 from fanfeed.sources.flashscore.adapter import FlashscoreFixturesAdapter
 from fanfeed.sources.flashscore.config import FLASHSCORE_FIXTURES_CONFIG, build_fixtures_url
+from fanfeed.sources.flashscore.events_adapter import FlashscoreEventsAdapter
+from fanfeed.sources.flashscore.incidents_config import build_incidents_url
 from fanfeed.sources.replay import ReplayFetcher, ReplaySelection
 from fanfeed.sources.sample_listing import list_samples
 
@@ -180,6 +183,48 @@ def build_samples_access(samples_dir: Path, league_keys: Sequence[str]) -> Stati
         routes[wanted] = ReplaySelection(file_name=matching[-1].name)  # newest
     replay = ReplayFetcher(samples_dir, Source.FLASHSCORE, routes=routes)
     return StaticFixturesAccess(FlashscoreFixturesAdapter(replay), replay.aclose)
+
+
+def build_samples_events(
+    samples_dir: Path,
+) -> tuple[FlashscoreEventsAdapter, Callable[[], Awaitable[None]]]:
+    """The events adapter on the saved real samples (the dev switch, A14d step 3).
+
+    A sample is served ONLY for the event id it belongs to: its request URL is the one in
+    `_notes.md` (the `- URL:` line under its file name), and it is used only when that URL is
+    exactly the incidents URL our code builds for the event id in it. Any other event id gets the
+    typed empty-result error, so a local rehearsal never attaches the events of a sample to
+    another match. The newest sample of a URL wins. Reads files only; no network.
+    """
+    folder = samples_dir / Source.FLASHSCORE.value
+    notes = folder / NOTES_FILE_NAME
+    if not folder.is_dir() or not notes.is_file():
+        raise CommandError(
+            f"FANFEED_SOURCES_FROM_SAMPLES: the Flashscore samples folder or its {NOTES_FILE_NAME} "
+            f"was not found under {samples_dir.name!r}. Run from the project folder."
+        )
+    urls = _notes_urls(notes)
+    routes: dict[str, ReplaySelection] = {}
+    for sample in list_samples(samples_dir, Source.FLASHSCORE):
+        url = urls.get(sample.name)
+        if sample.extension != "json" or url is None:
+            continue
+        found = parse_qs(urlsplit(url).query).get("eventId", [])
+        if len(found) == 1 and url == build_incidents_url(found[0]):
+            routes[url] = ReplaySelection(file_name=sample.name)  # the newest comes last
+    if not routes:
+        raise CommandError(
+            "FANFEED_SOURCES_FROM_SAMPLES: no saved Flashscore events sample (the incidents "
+            f"request) is listed in {NOTES_FILE_NAME}."
+        )
+    replay = ReplayFetcher(
+        samples_dir,
+        Source.FLASHSCORE,
+        routes=routes,
+        on_exhausted="repeat_last",
+        unrouted="empty_result",
+    )
+    return FlashscoreEventsAdapter(replay), replay.aclose
 
 
 def build_live_access(settings: Settings) -> FixturesAccess:

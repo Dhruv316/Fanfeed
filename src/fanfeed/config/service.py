@@ -23,6 +23,8 @@ from dataclasses import dataclass
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
+from fanfeed.config.event_update import EventUpdateSettings, load_event_update_settings
+from fanfeed.config.events_poll import EventsPollSettings, load_events_poll_settings
 from fanfeed.config.live_update import LiveUpdateSettings, load_live_update_settings
 from fanfeed.config.runner import RunnerSettings, load_runner_settings
 from fanfeed.config.scheduler import SchedulerSettings, load_scheduler_settings
@@ -102,16 +104,22 @@ def load_service_settings(
 
 @dataclass(frozen=True, slots=True)
 class WiringConfig:
-    """The wiring settings. `scheduler`, `runner` and `live_update` are None when it is off."""
+    """The wiring settings. Everything but `service` is None when the scheduler is off.
+
+    `events` and `event_rules` (A14d step 3) are the events poll settings and the A14 event
+    update rules; they are read with the others, so a wrong value stops the start early.
+    """
 
     service: ServiceSettings
     scheduler: SchedulerSettings | None
     runner: RunnerSettings | None
     live_update: LiveUpdateSettings | None
+    events: EventsPollSettings | None = None
+    event_rules: EventUpdateSettings | None = None
 
 
 def load_wiring_config(environment: str, env: Mapping[str, str] | None = None) -> WiringConfig:
-    """The service settings, plus the scheduler, runner and live settings when the scheduler is on.
+    """The service settings, plus the scheduler, runner, live and events settings when it is on.
 
     A wrong value is a `SettingsError`. With the scheduler off nothing else is read, so a wrong
     scheduler variable cannot change how the service starts while the scheduler is off.
@@ -124,4 +132,6 @@ def load_wiring_config(environment: str, env: Mapping[str, str] | None = None) -
         load_scheduler_settings(env),
         load_runner_settings(env),
         load_live_update_settings(env),
+        load_events_poll_settings(env),
+        load_event_update_settings(env),
     )

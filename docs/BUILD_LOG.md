@@ -9104,10 +9104,69 @@ SQL check (NOT a project test, scratch only): the SELECT was run on a real Postg
 
 **Open problems / questions for step 3.** (1) Confirm or change the budget for the finished phase. (2) How should a name mismatch (`SourceFormatError` "team name does not match") be treated: like any typed error for one match, or flagged separately so the owner sees it? (3) Which errors stop the rest of the run (blocked, cool-down) and which only skip one match: the step 1 text proposes blocked and cool-down stop the run. (4) The registration point and the dev switch. (5) Where the mismatch counter lives (private state like the hold state, proposed).
 
+## A14d step 3: error isolation, mismatch counter, health, dev switch, registration (build 44)
+
+**What changed.** The events poll handler (`scheduler/events_job.py`) now isolates errors per match, counts goals-versus-score mismatches, writes the extra summary fields and one extra log line, and is REGISTERED under `events_poll` in the service wiring and in the `run` command. With `SCHEDULER_ENABLED` false (default, and `render.yaml` holds false) nothing is created and a push starts nothing. Polling begins only when the scheduler is switched on AND a match is live (and `FANFEED_EVENTS_ENABLED` is true, its default).
+
+**Files.**
+- New: `src/fanfeed/scheduler/source_error_codes.py` (the A12a `error_code` moved here, unchanged, so the handler and `/health` share it; `health_report` imports it, so `health_report.error_code` still works).
+- Changed: `scheduler/events_job.py` (isolation, counter, summary, log, docs), `scheduler/health_report.py` (`events_poll` job, public summary keys, `RecordingEventsSource`), `monitoring/scheduler_report.py` (`JobsReport.events_poll`, listed only while a handler exists), `config/service.py` (`WiringConfig.events` and `.event_rules`, both defaulted, read when the scheduler is on), `scheduler/service_wiring.py` (`SourceSide.events`, events adapter on the SAME Flashscore fetcher, `build_handlers(..., events=, scheduler=, event_rules=)`, planner gets the events settings when enabled), `scheduler/run_command.py` (registration, `Wiring.events_factory`, `events_from_access`), `scheduler/plan_command.py` (`events_lines`), `sources/replay.py` (`unrouted="empty_result"` option), `pipeline/load_fixtures_command.py` (`build_samples_events`).
+- New tests: `tests/unit/test_events_isolation.py` (24), `test_events_mismatch.py` (11), `test_events_summary_health.py` (13), `test_events_wiring.py` (16), helper `tests/fakes/events_rig.py`.
+
+**Error rules.**
+
+| Error type | What is written | What happens to the rest of the run |
+|---|---|---|
+| `blocked` | nothing for that match (no decision; stored events and hold state unchanged) | STOPS: the remaining matches are `skipped_error`. The blocked match and the ones after it keep their turn (position not moved past them) |
+| `cooldown` | same | same (cool-down is a kind of blocked error) |
+| `timeout` | nothing for that match | goes on; the match has had its turn (position moves on); never retried in the run |
+| `changed_format` | nothing for that match | goes on; never retried in the run (a team-name mismatch is this type) |
+| `empty` (typed empty-result error) | nothing for that match | goes on. It is a source answer, not an empty LIST: a valid empty list from the parser still goes through the A14 rules and counts as polled |
+| `other` (any other exception of one match, also a bug in the decision step) | nothing for that match | goes on |
+| cancellation | not caught: propagates, state unchanged | the runner's shutdown works |
+| database error (reads or save) | nothing (one transaction); no private state changes | the run FAILS with `events poll failed: database error (<ErrorClassName>)`; the next run starts at the same match |
+
+The matches that succeeded are saved in the ONE transaction at the end. A run in which every request failed ends as `failed` (so `/health` shows it); any other run ends as `ok`. Only the existing A06a errors are used; the codes are the `/health` words.
+
+**Mismatch counter.** Private in-memory state per match (like the hold state): the number of CONSECUTIVE polls in which the A14 report from `decide_event_updates` (`result.consistency`) said `goals_vs_score_mismatch`. The report is used as it is; goals are not recomputed (the report already leaves out voided goals). A consistent report or an unknown score resets the count; a match that leaves the read list drops it; a match not polled in a run (error, cap, budget) keeps it; a new match, or a restart, starts at zero. At `FANFEED_EVENTS_MISMATCH_POLLS` (default 3) the match is reported ONCE as a problem (summary flag `flag_goals_vs_score_problem` and the log line), not again while the count goes on, again only after a reset. A mismatch never changes, blocks or holds a decision (tested: same writes with and without it). All private state (hold state, position, counters) is changed only AFTER the save succeeded.
+
+**Summary additions** (counts only; all earlier fields kept): `errors_blocked`, `errors_timeout`, `errors_changed_format`, `errors_empty`, `errors_cooldown`, `errors_other` (always present), `skipped_error`, `mismatch_counted` (matches with a count of 1 or more after the run), `mismatch_in_problem` (matches currently reported), `flag_goals_vs_score_problem` (matches newly reported in this run, present only when above 0). `requests` is the number of adapter calls (a cool-down error counts as a call, no HTTP request is made); `polled` the matches decided. `skipped_budget` is now `chosen - requests - skipped_error`. The set of public keys (37) stays below the 40-item limit even with every flag.
+
+**Log.** The runner's one line per run stays. `events_poll_activity` is added only when a run inserted, updated, voided or reinstated events, held a change, raised a flag, hit an error or reported a mismatch problem: counts, error codes, flag codes, up to 20 internal match ids (`match_ids`, `mismatch_problem_match_ids`). Nothing is logged for a run that changed nothing. No name, body, URL or secret (tested with planted secrets).
+
+**`/health`.** The `scheduler.jobs` object lists `events_poll` (same fields as the other jobs, summary keys filtered to the public list) when the handler is registered. With no handler (scheduler off, or events disabled) the key is left out, exactly like `ratings_poll`, so the A03, A04 and A12a health tests pass unchanged. No database query was added (tested: reading `/health` opens no store); 200 while the handler errors, is blocked or is mid-run (tested).
+
+**Dev switch.** `build_samples_events` serves the real events sample only for the event id it belongs to: a sample is routed only when the URL in `_notes.md` equals the incidents URL our code builds for the `eventId` in it (today: `tUkaf7Sj`, Atletico Madrid v Betis, and `Y1N6nuy1`, the live sample). Any other id gets the typed empty-result error (`ReplayFetcher(unrouted="empty_result")`, the one small change to the replay fetcher; the default is unchanged). The production refusal of `SOURCES_FROM_SAMPLES` is unchanged (tested).
+
+**Registration.** Service wiring: `build_handlers` (called by `build_runner` in the A12a lifespan) when `config.events.events_enabled`. `run` command: `_execute`, adapter from `events_from_access` (the registry's Flashscore fetcher, the same object as the fixtures adapter) or `build_samples_events` with `--from-samples`. A made-up access that is not the real registry gives no adapter, so no events handler (existing run tests unchanged). The planner and the registry use `JobKind.EVENTS_POLL` (`events_poll`); the runner is given the events settings only when the poll is enabled. `plan` prints the events intervals and whether the poll is due at the plan time (the planner's own `events_phase`); `plan` stays read only.
+
+**Earlier tests changed (3, all by design of this step).**
+1. `test_events_handler.py::test_an_adapter_error_propagates_unchanged_with_no_retry_and_no_write` replaced by `..._is_isolated_with_no_retry_and_no_write_for_that_match` (the TEMPORARY behavior of step 2).
+2. `test_events_handler.py::test_the_handler_is_not_registered_anywhere` became `..._is_used_only_by_the_wiring_and_the_run_command` (the handler is now registered; it still pins WHO may use the module).
+3. `test_service_wiring.py::test_the_runner_sees_exactly_those_two_handlers` became `..._three_handlers` (`FANFEED_EVENTS_ENABLED` defaults to true, so the default wiring now has `events_poll`).
+No other test was changed, weakened or deleted. The A03, A04, A12a health tests pass unchanged.
+
+**Real output of checks (this build, Linux, Python 3.13).**
+```
+uv sync --locked          Checked 37 packages
+ruff check .              All checks passed!
+ruff format --check .     486 files already formatted
+mypy .                    Success: no issues found in 468 source files
+pytest                    6837 passed, 233 skipped, 39 errors (build 44 step 2: 6773 passed, 233 skipped, 39 errors)
+samples check             No rule violations. Missing items are only a report, not an error.
+```
+The 39 errors are the known `HANDMADE_small.har` condition (117 lines name that file; no other error and no failure). The `&&` chain stops at pytest with that exit code, so `samples check` was run separately. `uv run ruff format .` was run after the last code change. Samples: 282 files in `tests/fixtures/`, sha256 before and after identical (no sample differs). The service started with the scheduler DISABLED and `/health` answered 200 with the same body as before (no `events_poll` key).
+
+**NOT verified.** Anything live: the real events answer for every team spelling (a mismatch is now an isolated `changed_format` error, visible in `/health`), request duration, the cool-down behavior against the real site; the repository SQL and the registered handler on a real PostgreSQL (step 4; no local PostgreSQL here); the Render host; a Windows cmd run; memory and CPU of the handler on the host; `plan` and `run` against a real database. The sharing of the Flashscore fetcher is proved by object identity, not by a live request.
+
+**Decisions and assumptions.** Step 2's open questions: (1) the same budget for both phases, kept (assumed); (2) a name mismatch is treated like any typed error of one match (`changed_format`), no separate flag; (3) blocked and cool-down stop the rest, as the step text says; (4) registration and dev switch as above; (5) the counter is private state. Other choices: a blocked match is NOT counted as served (it is first next run), the other isolated errors use up the match's turn (so one bad match cannot hold the queue); a run with only failed requests is `failed`; only `DatabaseError` is turned into a failed run (any other error outside one match's processing still reaches the runner, as before); the `events_poll` health key follows the handler; the run command registers only the fixtures refresh and the events poll (it never had the live poll, unchanged); `RecordingEventsSource` was added so `/health` source counters see events errors too.
+
+**Open problems.** (1) A permanently failing match (for example a team spelling) makes an error log line on every run (about every 15 s); the spec asks for a line on every error, so it was kept; a repeat limit can follow if the logs get noisy. (2) Real-database integration tests, the measurements and the docs/04, 07, 08 and README updates are step 4. (3) The three live looks above.
+
 ## Owner steps for next build
 
-One step. Extract the zip over the project folder, run the full check, push. Nothing visible changes: the events handler is built but NOT registered, so no events are polled and the service behaves exactly as after build 44:
+One step. Extract the zip over the project folder, run the full check, push. The events handler is now REGISTERED, but `SCHEDULER_ENABLED` is still false by default and `render.yaml` still holds false, so a push starts nothing. Events polling will begin only after the scheduler is switched on (A12a Part B) and a match is live:
 ```
-tar -xf "%USERPROFILE%\Downloads\build_44.zip" && uv sync --locked && uv run ruff check . && uv run ruff format --check . && uv run mypy . && uv run pytest && uv run python -m fanfeed.tools.samples check && git add -A && git commit -m "A14d step 2, events handler core" && git push
+tar -xf "%USERPROFILE%\Downloads\build_44.zip" && uv sync --locked && uv run ruff check . && uv run ruff format --check . && uv run mypy . && uv run pytest && uv run python -m fanfeed.tools.samples check && git add -A && git commit -m "A14d step 3, events poll registered" && git push
 ```
 (39 `HANDMADE_small.har` errors are known; if they stop the chain, run `uv run python -m fanfeed.tools.samples check` on its own.)

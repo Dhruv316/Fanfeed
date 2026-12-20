@@ -49,6 +49,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Final, Protocol
 
+from fanfeed.config.events_poll import EventsPollSettings, load_events_poll_settings
 from fanfeed.config.scheduler import (
     MAX_PLANNING_LOOKAHEAD_SECONDS,
     MIN_PLANNING_LOOKAHEAD_SECONDS,
@@ -65,6 +66,7 @@ from fanfeed.db.planning_matches import (
 )
 from fanfeed.db.pool import Database
 from fanfeed.db.repositories import Connection
+from fanfeed.scheduler.due_jobs import EventsPhase, events_phase
 from fanfeed.scheduler.windows import WatchWindow, plan_watch_windows
 from fanfeed.shared.redact import redact, secret_parts
 
@@ -326,6 +328,35 @@ def _interval_lines(settings: SchedulerSettings) -> list[str]:
     ]
 
 
+def events_lines(
+    rows: Sequence[PlanRow], settings: SchedulerSettings, events: EventsPollSettings
+) -> list[str]:
+    """The events poll (A14d step 3): its intervals and whether it is due at the plan time.
+
+    Pure. It uses the planner's own `events_phase` on the windows of the matches that have a
+    Flashscore id, so the plan and the scheduler agree. Nothing runs.
+    """
+    if not events.events_enabled:
+        return ["  events poll: off (FANFEED_EVENTS_ENABLED is false)"]
+    live_low = settings.live_poll_base_seconds
+    live_high = live_low + settings.live_poll_jitter_seconds
+    live = f"{live_low:g} to {live_high:g} s" if live_high > live_low else f"{live_low:g} s"
+    finished = events.events_finished_interval_seconds
+    mapped = {row.match.match.id for row in rows if row.match.flashscore_match_id is not None}
+    phase = events_phase([row.window for row in rows], mapped)
+    if phase is EventsPhase.LIVE:
+        now_text = f"DUE now, live phase (every {live})"
+    elif phase is EventsPhase.FINISHED:
+        now_text = f"DUE now, finished phase (every {finished:g} s)"
+    else:
+        now_text = "not due now (no live or just finished match with a Flashscore id)"
+    return [
+        f"  events poll: every {live} while a mapped match is live, every {finished:g} s while "
+        "only just finished ones remain  [PROPOSAL]",
+        f"  events poll at the plan time: {now_text}",
+    ]
+
+
 def _table_header() -> str:
     titles = (
         "kickoff (UTC)",
@@ -367,6 +398,7 @@ def format_plan(
     range_start: datetime,
     range_end: datetime,
     hours_override: float | None,
+    events: EventsPollSettings | None = None,
 ) -> list[str]:
     """The whole printed plan. Pure."""
     origin = "from --now" if now_from_option else "real clock, read once"
@@ -397,6 +429,7 @@ def format_plan(
         f"{FLAG_PAST_CAP} {summary.past_cap}, {FLAG_NO_MAPPING} {summary.no_mapping}",
         "Job intervals (what the later scheduler would use; nothing runs now):",
         *_interval_lines(settings),
+        *([] if events is None else events_lines(rows, settings, events)),
         "RESULT: OK (read only)",
     ]
     return lines
@@ -474,6 +507,7 @@ def main(
     secrets.extend(secret_parts(settings.database_url.get_secret_value()))
     try:
         scheduler = load_scheduler_settings(environ)
+        events = load_events_poll_settings(environ)
     except SettingsError as exc:
         say(f"plan: {exc}", write_err)
         return EXIT_USAGE
@@ -513,6 +547,7 @@ def main(
         range_start=range_start,
         range_end=range_end,
         hours_override=options.hours,
+        events=events,
     )
     for line in lines:
         say(line)

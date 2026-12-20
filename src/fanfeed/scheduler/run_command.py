@@ -3,8 +3,11 @@
     uv run python -m fanfeed.scheduler run [--once | --duration-min N] [--from-samples]
 
 It only joins what exists: it reads DATABASE_URL, builds the pool and the source side ONCE, puts
-the fixtures refresh handler in the registry, starts the `Runner` and prints a short plain
-report. It contains no scheduling rule. It is NOT part of the Render service (A12 wires it in).
+the fixtures refresh handler and (A14d step 3) the events poll handler in the registry, starts the
+`Runner` and prints a short plain report. The events poll is registered only when
+FANFEED_EVENTS_ENABLED is true (default true); its adapter uses the SAME Flashscore fetcher as the
+fixtures adapter. With `--from-samples` it serves the real events sample only for the event id it
+belongs to. It contains no scheduling rule. It is NOT part of the Render service (A12 wires it in).
 
 OPTIONS
 - no option: loop until Ctrl+C (or SIGTERM), then a clean shutdown.
@@ -40,15 +43,18 @@ import logging
 import random
 import re
 import sys
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import timedelta
 from pathlib import Path
 from typing import Any, Final
 
+from fanfeed.config.event_update import EventUpdateSettings, load_event_update_settings
+from fanfeed.config.events_poll import EventsPollSettings, load_events_poll_settings
 from fanfeed.config.runner import RunnerSettings, load_runner_settings
 from fanfeed.config.scheduler import SchedulerSettings, load_scheduler_settings
 from fanfeed.config.settings import LogLevel, Settings, SettingsError, load_settings
+from fanfeed.domain.enums import Source
 from fanfeed.pipeline.load_fixtures import (
     REAL_HOOKS,
     FixturesAccess,
@@ -62,9 +68,11 @@ from fanfeed.pipeline.load_fixtures_command import (
     ascii_text,
     build_live_access,
     build_samples_access,
+    build_samples_events,
 )
 from fanfeed.scheduler.clock import RunnerClock, SystemClock
 from fanfeed.scheduler.due_jobs import JobKind, RandomSource
+from fanfeed.scheduler.events_job import EventsSource, build_events_poll_handler
 from fanfeed.scheduler.fixtures_job import LEAGUE_KEYS, FixturesRefresh, LoadFunction
 from fanfeed.scheduler.jobs import HandlerRegistry
 from fanfeed.scheduler.match_reader import DatabaseMatchReader
@@ -72,6 +80,8 @@ from fanfeed.scheduler.runner import Runner
 from fanfeed.scheduler.signals import InstallSignals, install_signal_handlers
 from fanfeed.shared.logging_setup import configure_logging
 from fanfeed.shared.redact import redact, secret_parts
+from fanfeed.sources.flashscore.events_adapter import FlashscoreEventsAdapter
+from fanfeed.sources.registry import AdapterRegistry
 
 PROG = "python -m fanfeed.scheduler run"
 EXIT_OK = 0
@@ -153,6 +163,16 @@ def _silence_pool_logger() -> None:
     logging.getLogger("psycopg.pool").setLevel(logging.CRITICAL)
 
 
+def events_from_access(access: FixturesAccess) -> EventsSource | None:
+    """The events adapter on the SAME Flashscore fetcher as the fixtures adapter (the registry's).
+
+    A source side that is not the real registry (a test double) has no fetcher to share: None.
+    """
+    if isinstance(access, AdapterRegistry):
+        return FlashscoreEventsAdapter(access.fetcher(Source.FLASHSCORE))
+    return None
+
+
 @dataclass(frozen=True, slots=True)
 class Wiring:
     """Everything outside the command that a test may replace. The defaults are the real ones."""
@@ -167,6 +187,7 @@ class Wiring:
     install_signals: InstallSignals = install_signal_handlers
     setup_logging: Callable[[LogLevel], None] = configure_logging
     runner_settings_update: Mapping[str, float] | None = None
+    events_factory: Callable[[FixturesAccess], EventsSource | None] = events_from_access
 
 
 def _default_database(settings: Settings) -> OpenableDatabase:
@@ -239,6 +260,8 @@ async def _execute(
     settings: Settings,
     scheduler: SchedulerSettings,
     runner_settings: RunnerSettings,
+    events_settings: EventsPollSettings,
+    event_rules: EventUpdateSettings,
     wiring: Wiring,
     say: Callable[[str], None],
     secrets: Sequence[str],
@@ -249,6 +272,7 @@ async def _execute(
         access = build_samples_access(wiring.samples_dir, LEAGUE_KEYS)
     else:
         access = wiring.live_access_factory(settings)
+    closers: list[Callable[[], Awaitable[None]]] = [access.aclose]
     try:
         factory = wiring.database_factory or _default_database
         database = factory(settings)
@@ -262,6 +286,24 @@ async def _execute(
                 hooks=wiring.hooks,
             ),
         )
+        events_adapter: EventsSource | None = None
+        if events_settings.events_enabled:
+            if options.from_samples:
+                events_adapter, close_events = build_samples_events(wiring.samples_dir)
+                closers.append(close_events)
+            else:
+                events_adapter = wiring.events_factory(access)
+        if events_adapter is not None:
+            handlers.register(
+                JobKind.EVENTS_POLL,
+                build_events_poll_handler(
+                    database=database,
+                    adapter=events_adapter,
+                    poll_settings=events_settings,
+                    scheduler_settings=scheduler,
+                    rules=event_rules,
+                ),
+            )
         runner = Runner(
             settings=scheduler,
             runner_settings=runner_settings,
@@ -270,11 +312,13 @@ async def _execute(
             read_matches=DatabaseMatchReader(database, scheduler),
             clock=wiring.clock,
             rng=wiring.rng,
-            fetcher_closers=[access.aclose],
+            fetcher_closers=closers,
             secrets=secrets,
+            events_settings=events_settings if events_adapter is not None else None,
         )
     except BaseException:
-        await access.aclose()
+        for close in closers:
+            await close()
         raise
     restore = wiring.install_signals(asyncio.get_running_loop(), runner.request_stop)
     say(startup_line(options))
@@ -322,6 +366,8 @@ def main(
     try:
         scheduler = load_scheduler_settings(environ)
         runner_settings = load_runner_settings(environ)
+        events_settings = load_events_poll_settings(environ)
+        event_rules = load_event_update_settings(environ)
     except SettingsError as exc:
         say(f"run: {exc}", write_err)
         return EXIT_USAGE
@@ -331,7 +377,17 @@ def main(
     _silence_pool_logger()
     try:
         return asyncio.run(
-            _execute(options, settings, scheduler, runner_settings, wiring, say, secrets),
+            _execute(
+                options,
+                settings,
+                scheduler,
+                runner_settings,
+                events_settings,
+                event_rules,
+                wiring,
+                say,
+                secrets,
+            ),
             loop_factory=asyncio.SelectorEventLoop,
         )
     except CommandError as exc:

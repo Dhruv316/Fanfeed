@@ -11,13 +11,6 @@ from collections.abc import Callable, Mapping
 from typing import Any
 
 from fanfeed.domain.enums import Source
-from fanfeed.domain.errors import (
-    SourceBlockedError,
-    SourceCoolDownError,
-    SourceEmptyResultError,
-    SourceFormatError,
-    SourceTimeoutError,
-)
 from fanfeed.monitoring.scheduler_report import (
     JobReport,
     JobsReport,
@@ -26,13 +19,46 @@ from fanfeed.monitoring.scheduler_report import (
     SourcesReport,
 )
 from fanfeed.pipeline.load_fixtures import FixturesAccess
+from fanfeed.scheduler.events_job import EventsSource
 from fanfeed.scheduler.live_job import LiveStateSource
 from fanfeed.scheduler.service_status import SchedulerStatusHolder
+from fanfeed.scheduler.source_error_codes import error_code
 from fanfeed.sources.parsing import ParseResult
-from fanfeed.sources.records import FixtureRecord, LiveStateRecord
+from fanfeed.sources.records import EventRecord, FixtureRecord, LiveStateRecord, SourceMatchRef
+from fanfeed.validate.event_update_flags import EventFlagCode
 from fanfeed.validate.live_update_flags import LiveFlagCode
 
 _JOB_COUNTS = ("started", "ok", "failed", "skipped_overlap", "timed_out")
+# The public summary keys of the events poll (A14d step 3): counts and flag codes only.
+EVENTS_SUMMARY_KEYS = frozenset(
+    {
+        "due",
+        "polled",
+        "requests",
+        "skipped_cap",
+        "skipped_budget",
+        "skipped_error",
+        "inserted",
+        "updated",
+        "voided",
+        "reinstated",
+        "unchanged",
+        "not_found",
+        "no_change",
+        "held",
+        "write_transactions",
+        "errors_blocked",
+        "errors_timeout",
+        "errors_changed_format",
+        "errors_empty",
+        "errors_cooldown",
+        "errors_other",
+        "mismatch_counted",
+        "mismatch_in_problem",
+        "flag_goals_vs_score_problem",
+    }
+    | {f"flag_{code.value}" for code in EventFlagCode}
+)
 # Only these summary keys are public. A key with "minute" in it is left out on purpose.
 SUMMARY_KEYS = frozenset(
     {
@@ -55,22 +81,8 @@ SUMMARY_KEYS = frozenset(
         "extra_failed",
     }
     | {f"flag_{code.value}" for code in LiveFlagCode if "minute" not in code.value}
+    | EVENTS_SUMMARY_KEYS
 )
-
-
-def error_code(error: Exception) -> str:
-    """A fixed word for an error. It never holds text of the error."""
-    if isinstance(error, SourceCoolDownError):
-        return "cooldown"
-    if isinstance(error, SourceBlockedError):
-        return "blocked"
-    if isinstance(error, SourceTimeoutError):
-        return "timeout"
-    if isinstance(error, SourceFormatError):
-        return "changed_format"
-    if isinstance(error, SourceEmptyResultError):
-        return "empty"
-    return "other"
 
 
 class SourceTelemetry:
@@ -129,6 +141,30 @@ class RecordingLiveSource:
             raise
 
 
+class RecordingEventsSource:
+    """The events adapter, noting the code of every error. The error passes unchanged."""
+
+    def __init__(self, inner: EventsSource, telemetry: SourceTelemetry) -> None:
+        self._inner = inner
+        self._telemetry = telemetry
+
+    @property
+    def source(self) -> Source:
+        return self._inner.source
+
+    async def fetch_events(
+        self,
+        match: SourceMatchRef,
+        home_team_name: str | None = None,
+        away_team_name: str | None = None,
+    ) -> ParseResult[EventRecord]:
+        try:
+            return await self._inner.fetch_events(match, home_team_name, away_team_name)
+        except Exception as error:
+            self._telemetry.note_error(self.source, error)
+            raise
+
+
 class _RecordingFixtures:
     def __init__(self, inner: Any, source: Source, telemetry: SourceTelemetry) -> None:
         self._inner = inner
@@ -176,6 +212,14 @@ def _job(data: Mapping[str, Any]) -> JobReport:
     )
 
 
+def _events_job(data: Mapping[str, Any]) -> JobReport | None:
+    """The events poll, listed only while it has a handler (a kind without one is not listed)."""
+    entry = data["jobs"].get("events_poll")
+    if entry is None or not entry.get("handler", False):
+        return None
+    return _job(entry)
+
+
 def _read[T](reader: Callable[[], T]) -> T | None:
     try:
         return reader()
@@ -205,6 +249,7 @@ def build_scheduler_report(
             lambda: JobsReport(
                 fixtures_refresh=_job(data["jobs"]["fixtures_refresh"]),
                 live_poll=_job(data["jobs"]["live_poll"]),
+                events_poll=_events_job(data),
             )
         )
     return SchedulerReport(

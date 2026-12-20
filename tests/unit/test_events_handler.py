@@ -290,24 +290,26 @@ async def test_one_request_per_match_per_run_one_at_a_time_and_no_connection_hel
     assert number(result, "polled") == 5 and number(result, "requests") == 5
 
 
-async def test_an_adapter_error_propagates_unchanged_with_no_retry_and_no_write(
+async def test_an_adapter_error_is_isolated_with_no_retry_and_no_write_for_that_match(
     real_events: list[EventRecord],
 ) -> None:
-    """TEMPORARY behavior (replaced by error isolation in step 3)."""
+    """Step 3 replaced the TEMPORARY step 2 behavior (the error used to propagate and fail the run).
+
+    Now the error is counted for its match only: no retry, nothing written or held for that
+    match, the other match is served. The full rules are in test_events_isolation.py.
+    """
     rig = Rig([MadeUpMatch(1), MadeUpMatch(2)], real_events)
     await rig.run()
-    writes_before = len(rig.stores.write_batches)
     calls_before = len(rig.adapter.calls)
-    position, holds = rig.handler.position, rig.handler.hold_state
+    rows_before = {k: v for k, v in rig.stores.events.rows.items() if k[0] == "made-up-m02"}
     boom = SourceTimeoutError(Source.FLASHSCORE, "made up timeout")
     rig.adapter.answers("fs-02", boom)
-    rig.adapter.answers("fs-01", real_events[1:])  # would be held, but must not be kept
-    with pytest.raises(SourceTimeoutError) as raised:
-        await rig.run()
-    assert raised.value is boom
+    rig.adapter.answers("fs-01", real_events[1:])  # would be held: kept for m01 only
+    result = await rig.run()
+    assert number(result, "errors_timeout") == 1 and number(result, "polled") == 1
     assert len(rig.adapter.calls) - calls_before == 2, "one request per match, no retry"
-    assert len(rig.stores.write_batches) == writes_before
-    assert rig.handler.position == position and rig.handler.hold_state == holds
+    assert {h.match_id for h in rig.handler.hold_state.holds} == {"made-up-m01"}
+    assert {k: v for k, v in rig.stores.events.rows.items() if k[0] == "made-up-m02"} == rows_before
 
 
 # --- round-robin, budget, cap ------------------------------------------------------------------
@@ -570,11 +572,16 @@ async def test_a_handler_for_another_source_is_refused() -> None:
         )
 
 
-def test_the_handler_is_not_registered_anywhere() -> None:
+def test_the_handler_is_used_only_by_the_wiring_and_the_run_command() -> None:
+    """Step 3 registers it: only the two wirings (and the health type import) may name it."""
     root = Path(__file__).resolve().parents[2] / "src" / "fanfeed"
-    users = [
-        str(path.relative_to(root))
+    users = {
+        str(path.relative_to(root)).replace("\\", "/")
         for path in root.rglob("*.py")
-        if path.name not in {"events_job.py"} and ("events_job" in path.read_text(encoding="utf-8"))
-    ]
-    assert users == []
+        if path.name != "events_job.py" and ("events_job" in path.read_text(encoding="utf-8"))
+    }
+    assert users == {
+        "scheduler/health_report.py",
+        "scheduler/run_command.py",
+        "scheduler/service_wiring.py",
+    }
