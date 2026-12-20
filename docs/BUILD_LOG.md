@@ -9249,45 +9249,115 @@ The 39 errors are the known `HANDMADE_small.har` condition (117 lines name that 
 
 **Open questions for the next builds.** Is a poll of each match every 30 to 40 s enough when ten matches are live (owner)? How the fallback source's events are merged (A19)? Does a repeat limit for the error log line of a permanently failing match become necessary (A20)? The real behavior of event lists on a matchday (A20).
 
+## A13a: Flashscore lineups part 1 (build 45)
+
+**Environment.** I could run code, `uv sync --locked`, ruff, mypy, pytest and the service. The internet reached only the package hosts; no Flashscore request was made. Only the real samples were read.
+
+### What changed
+- New `src/fanfeed/sources/flashscore/lineups_reader.py`: the pure raw lineup reader `read_raw_lineup_entries(raw) -> RawLineupEntries`.
+- New `tests/unit/test_flashscore_lineups_reader.py` (reader on every lineup sample, configuration reuse, purity, hashes).
+- Edited `src/fanfeed/sources/flashscore/pq_answer.py`: the structure checks of `read_lineup_players` moved into three small shared functions (`read_event`, `event_participants`, `participant_ref`) so the lineup reader reuses them. `read_lineup_players` behaves exactly as before (same checks, same order, same error texts); its tests pass unchanged. This is the only change to earlier behavior code.
+- Edited `src/fanfeed/sources/flashscore/incidents_config.py`: comments only (the lineups reuse this request; third sample confirms URL and headers). No value changed.
+- Edited earlier tests, because the owner's `fixtures_dec20.zip` APPENDS the lineup notes to `tests/fixtures/flashscore/_notes.md` (the old 38558 bytes are an exact prefix; checked). Nothing was weakened: `test_due_jobs.py` now pins the old bytes as an exact PREFIX (new test `test_real_flashscore_notes_only_grew`) and no longer pins the whole file; `test_matching_team_seed_sql.py` and `test_planning_matches.py` were re-pinned to the new whole-file hash `9950bd93570355c7761cb6851d4cfb8d46d850c0811a7aade410a8d9eda36f3b` (the same thing A13 did); `test_flashscore_live_state_crosschecks.py` lists the two new `lineups_not_started_*` files in `NOT_READ`.
+- Samples: `fixtures_dec20.zip` extracted over `tests/fixtures/`. Every file is identical to the build 44 project, except the five lineup files that were not yet in it (`lineups_lineup_unpublished_*` x3 and `lineups_not_started_*` x2, all new in this project) and `_notes.md` (appended). No sample was edited or renamed. No file was added under `tests/fixtures/flashscore`, `rubiscore` or `scores365` beyond what the owner's zip holds.
+- Docs: `docs/07_ROADMAP_AND_BUILD_PLAN.md`: A13a row rewritten; A13d and A13e rows added; A13d and A13e added to both Part A lists of inserted steps; A14a now needs A13e; "Sample needs" row for the lineup samples updated (covered and not covered states). No other foundation file, no `CLAUDE.md`.
+
+### What the Flashscore lineup samples show
+
+All entries are "observed in samples". Request kind is the URL pattern from `_notes.md`. The owner's labels were NOT trusted: each file was classified by its content, and no file was renamed (the corrected labels are only here). Hash names (`dlie2` and so on) are the `_hash` values of the URLs.
+
+**Finding 1: the lineups and the incidents are ONE response.** The `dlie2` answer (`pq_graphql?_hash=dlie2&eventId=<id>&projectId=26`) holds, for each of the two participants, `lineup.players` (the lineup) and, inside every player, the player's `incidents`. A13's incident reader and this build's lineup reader read the same body. One fetch serves both parsers.
+
+**Finding 2: the owner's "predicted-lineups analytics tag" is NOT in the page.** Searched for `predicted-lineups`, `predicted_lineups` and `data-analytics-*` values with "lineup" or "predict" in `lineups_lineup_unpublished_20261219-151849.html`: zero hits. The only "predicted" text is the site setting `"predicted_line_up":true`, which is in EVERY match page (also the finished and the live ones), so it says nothing about the state. The page is the match summary page (`og:url` `.../liverpool-lId4TMwf/tottenham-UDg08Ohm/?mid=OK3mBwWi`, `initialTab` "summary", title "... LIVE ..."). It holds NO player (no "Alisson", no "Kinsky"). The lineups are drawn from the data files.
+
+**Finding 3: the two `lineups_lineup_unpublished_*.json` files have NO entry in `_notes.md`**, so their URLs, hashes and headers are unknown. By content: `-151852.json` is the predicted lineup; `-151851.json` is NOT a lineup (it is the form and table data of the two teams).
+
+| File | Request kind (URL pattern in `_notes.md`) | Holds, by content | Match and capture time | Useful for lineups |
+|---|---|---|---|---|
+| `lineups_lineup_unpublished_20261219-151849.html` | no notes entry. Page URL by `og:url`: `/match/football/liverpool-lId4TMwf/tottenham-UDg08Ohm/?mid=OK3mBwWi` | match page shell; no player; no lineup data | Liverpool v Tottenham (kickoff 17:30 UTC), 2026-12-19 about 15:18 UTC | no (only proves the match: it holds participant id `UyPWd3Rk`) |
+| `lineups_lineup_unpublished_20261219-151851.json` | no notes entry | form and table data (`eventParticipants[].table`, last events); NO lineup key | same | no |
+| `lineups_lineup_unpublished_20261219-151852.json` | no notes entry (hash and parameters UNKNOWN) | PREDICTED lineup: `eventParticipants[].predictedLineup`, 11 players per team, formation, one group `PREDICTED_STARTERS`, coaches; no bench; no incidents | same | YES (predicted) |
+| `lineups_not_started_20261220-153541.html` | `/match/football/arsenal-hA1Zm19f/manchester-united-ppjDR086/summary/lineups/?mid=byL7b0nn` | match page shell, title "Lineups"; no player | Arsenal v Manchester Utd (kickoff 16:30 UTC), 2026-12-20 15:35:41 UTC | no |
+| `lineups_not_started_20261220-153544.json` | `pq_graphql?_hash=dlie2&eventId=byL7b0nn&projectId=26` | OFFICIAL lineup (`lineup`): 20 players per team (11 starters, 9 bench), formation, coaches, empty `usedSubstitutions`, `eventStage` 1 | same, 15:35:44 UTC | YES (official, before kickoff) |
+| `lineups_finished_20261207-105333.json` | `pq_graphql?_hash=dlie2&eventId=tUkaf7Sj&projectId=26` | OFFICIAL lineup plus incidents, 23 players per team (11 + 12), `usedSubstitutions` 5 and 4, `eventStage` 3 | Atletico Madrid v Betis, finished, 2026-12-07 10:53:33 UTC | YES (finished) |
+| `match_detail_live_20261129-164504.json` | `pq_graphql?_hash=dlie2&eventId=Y1N6nuy1&projectId=26` | OFFICIAL lineup plus 1 incident, 20 players per team (11 + 9), `eventStage` 12 | Arsenal v Manchester City, in play (about 15 minutes), 2026-11-29 16:45:04 UTC | YES (live) |
+| `match_detail_live_20261129-164505.json` | `_hash=dmpe2&eventId=Y1N6nuy1&projectId=26` | missing players (`lineup.missingPlayers`, 2 and 1, with reason and name; `unsureMissingPlayers` empty; NO `players`) and `playerImportance` | same, 16:45:05 | partly: the injured, NOT lineup entries |
+| `match_detail_finished_20261207-105333.json` | `_hash=dmpe2&eventId=tUkaf7Sj&projectId=26` | missing players of the finished match (same layout) | Atletico v Betis, 10:53:33 | partly (same) |
+| `match_detail_live_20261129-164505-2.json` | `_hash=dlieu&eventId=Y1N6nuy1&projectId=26&providerId=7` | live DELTA (`updateLineupEnriched[].updateLineup`: new incidents, `removedIncidents`, `playerRating`); no `eventParticipants`, no players | same, 16:45:05 | no (no player list) |
+| `match_detail_live_20261129-164505-3.json` | `_hash=dmpeu&eventId=Y1N6nuy1&providerId=7` | missing-players delta (all `null`) | same | no |
+| `match_detail_live_20261129-164508.json`, `-164509.json`, `-164509-2.json` | `epmsspe` (one player), `epmsdp`, `epmsu` | player match statistics (one player or ratings and statistics lists) | same | no |
+| `match_detail_finished_20261207-105335.json`, `-105335-2.json` | `epmsse`, `epmsd` | player match statistics (30 players with ids and names, statistics, ratings) | Atletico v Betis | no (no starter or bench marker; would only cross-check ids) |
+| `match_detail_finished_20261207-105306.json`, `-2`, `-3`, `-105337.json`, `-105337-2.json` | `dsos2`, `mmte`, `mmts`, `dtsse`, `dts` | team statistics, momentum, match events | Atletico v Betis | no |
+| `match_detail_finished_20261207-105305.json`, `-105339.json` | `dco` | detail configuration flags | Atletico v Betis | no |
+| `match_detail_finished_20261207-105303.html`, `match_detail_live_20261213-153229.html` | match page URLs | match page shells; no player | Atletico v Betis; Arsenal v Bournemouth | no |
+| `match_detail_live_20261129-164515.txt`, `-164521.txt`, `-164557.txt` | `global.flashscore.ninja/26/x/feed/g_1_...`, `df_lcpo_1_...` | text feeds (hashes, a short status feed) | Arsenal v Manchester City | no |
+| `match_detail_live_20261213-153220.txt`, `-153224.txt`, `-153230.txt`, `-153231.txt`, `-153323.txt`, `-153323-2.txt`, `-153409.txt` | no notes entries | text commentary feed of Arsenal v Bournemouth (comments, minutes); NO lineup | Arsenal v Bournemouth, 2026-12-13 about 15:32 | no. The owner expected lineups data files for this match: THERE ARE NONE |
+| `fixtures_*`, `live_list_*` (html, json, txt) | fixtures and live list requests | fixtures and live scores; the site setting `predicted_line_up` appears in the pages only | various | no |
+
+### The lineup layout (evidence: the official sample O = `lineups_not_started_...153544.json`, finished F, live L, predicted P)
+- **Where.** `data.findEventById.eventParticipants[0..1]` (HOME first, then AWAY). Official: `participant.lineup` (`__typename` `Lineup`). Predicted: `participant.predictedLineup` (`__typename` `PredictedLineup`). Participant `id` (`AeKnlZrI` O home) is the EVENT participant id, not the team id; `name` is the team name (`Arsenal`, `Manchester Utd`); `type.side` is `HOME` or `AWAY`.
+- **Starters and bench.** NOT a flag on the player. The block's `groups` list says it: `groupType` `STARTERS` (sortKey 11, name "Starting Lineups") and `SUBSTITUTES` (501, "Substitutes"), each with `playerIds`. In the flat `players` list the order is: the starters first (positions 0 to 10, in the same order as the `STARTERS` `playerIds` and as the formation rows), then the bench (in an order that differs from the `SUBSTITUTES` group's order). Checked in all 7 official team blocks and in P. Predicted: ONE group `PREDICTED_STARTERS` (11), no bench.
+- **Team side.** Only by the participant that holds the block (`type.side`). The player's own `teamName` is the player's NATIONAL team ("Spain" for Raya, "Norway" for Odegaard), NOT the club. It must never be used as the team.
+- **Per player.** `id` and `participantId` (equal in all 148 players of the four lineup samples; source player id, 8 letters and digits), `fieldName` ("Raya"), `listName` ("Raya D."), `number` (TEXT: "1"), `gender` ("MEN" in the official samples; absent in P), `playerRoles`, `participant.url` (slug, "raya-david"), `teamName` (national team), plus `age`, `height`, `marketValue`, `averageRating`, `images`, `incidents` (official only), `rating`, `seasonResult`. The players have NO position field.
+- **Position.** The data gives none as a code or word. What exists: (1) `playerRoles`: `{"suffix":"(G)","title":"Goalkeeper"}` and `{"suffix":"(C)","title":"Captain"}` (these two pairs only); a player can have both (F: the Atletico goalkeeper, number 13, is the captain, roles in the order G then C). (2) For STARTERS only: the row in the `formation` (`formation.lines[0].rows[].playerIds`, row `sortKey` 0 is the goalkeeper; for `4-2-3-1` the rows have 1, 4, 2, 3, 1 players; F Atletico `4-4-2` has 1, 4, 4, 2). The bench has only the goalkeeper role. Each team has exactly one starting goalkeeper in row 0 (checked in tests).
+- **Formation.** `formation.name` ("4-2-3-1", "4-4-2"), one line named "Line 1", rows with `sortKey` 0 to 4. Recorded; nothing is built for it.
+- **Substituted and came on (official, F).** Substituted starters STAY in `STARTERS`; players who came on are in `SUBSTITUTES`; unused substitutes are in `SUBSTITUTES` with no incident. The block's `usedSubstitutions` (`id`, `playerId` = came on, `playerOutId`, `minute` like `56'`) lists the changes (F: 5 and 4); the players' `incidents` have `EventIncidentSubstitutionOut` and `EventIncidentSubstitutionIn`. In F the five HOME starters with a substitution-out are all in `STARTERS` and the five who came on are all in `SUBSTITUTES` (tested). So the lineup of the live and finished samples shows the starters AS AT KICKOFF, not after substitutions.
+- **Coaches, injured, missing.** Coaches: `lineup.coaches.players[]` (one per team: `Arteta M.`), a separate object, never in `players`. Injured and suspended: only in the `dmpe2` answer, `lineup.missingPlayers[]` (`reason` like "Thigh Injury", and a `player` object) and `unsureMissingPlayers`, never in `players`. So non-players are told apart by WHERE they sit (`players` versus `coaches.players` and `missingPlayers`). The reader counts them as skipped.
+- **Player counts (independent text count of `"number":"` per participant, and the groups).** O: 20 and 20 (11+9, 11+9). F: 23 and 23 (11+12, 11+12). L: 20 and 20 (11+9). P: 11 and 11 (11 predicted starters, no bench). Starters per team in every official lineup: 11 (no exception). Goalkeepers on the bench: 1 per team in O and L; in F Betis 1 and Atletico 2.
+
+### The state question (predicted versus official versus absent)
+| State | What the data shows | Evidence |
+|---|---|---|
+| Official lineup | participant key `lineup` (`__typename` `Lineup`) with `players`, groups `STARTERS` and `SUBSTITUTES`, every player has an `incidents` key, `usedSubstitutions` list (empty before kickoff), answer has `eventStage` and `shouldUpdate` | O, F, L |
+| Predicted lineup | participant key `predictedLineup` (`__typename` `PredictedLineup`) and NO `lineup` key; one group `PREDICTED_STARTERS`; no `SUBSTITUTES`; no `usedSubstitutions`; players have no `incidents` and no `gender`; the answer has no `eventStage` and no `shouldUpdate` | P, captured about 2 hours before kickoff |
+| No lineup at all | NOT OBSERVED for the `dlie2` query. Other queries of the same events show participants without any lineup block (`-151851.json`) or a `lineup` block without `players` and `groups` (`dmpe2`), which are different queries and prove nothing about an unpublished `dlie2` answer. UNVERIFIED guess: the `dlie2` answer then has a `lineup` without `players`, or without `lineup`. | no sample |
+
+The rule A13d may use (to be confirmed): a block counts as OFFICIAL when it sits under `lineup` and has a non-empty `players` list; as PREDICTED when it sits under `predictedLineup`; otherwise ABSENT. The reader gives the raw facts for it (`official`, `predicted` blocks per participant: `typename`, `players_count`, `groups`, `players_with_incidents_key`, `used_substitutions`). What is NOT known: whether the predicted answer comes from a different query only, or whether `dlie2` also returns `predictedLineup` before the official one is out, and whether the official `dlie2` answer of Liverpool v Tottenham existed at 15:18 UTC (no `dlie2` capture of that match exists).
+
+### Request configuration
+- Lineups come in the SAME response as the incidents (`dlie2`). So NO second request is defined: `FLASHSCORE_INCIDENTS_CONFIG` and `build_incidents_url` of `incidents_config.py` are reused (A13a confirmed on a third sample: the built URL equals the `_notes.md` URL of `lineups_not_started_...153544.json`, and every configured header is in its kept headers with the same value; none is a cookie or authorization). The version-bound values (hash `dlie2`, project id `26`) stay in that ONE place, UNVERIFIED stability as before. A test proves no other source file repeats the hash.
+- **What one fetch serving both means for polling (A14b).** The events poll (A14d) already fetches `dlie2`. The lineup polling window (A14b) can hand the same `RawResponse` to the lineup reader and the incident reader; it needs no extra request. A separate lineup poll would only be needed for the time BEFORE kickoff, when the events poll does not run (it runs for live and just-finished matches).
+- **If the hash goes stale.** The same as for the incidents: the adapter (A13e) raises the typed changed-format or empty-result error (this reader raises `SourceFormatError` when the structure is not recognised), and the fix is changing `INCIDENTS_QUERY_HASH`. What Flashscore really answers to a stale hash is UNVERIFIED.
+- **The PREDICTED query: NOT configured.** Its URL, hash and headers are in no `_notes.md` entry. The files `lineups_lineup_unpublished_*` have no entry, so nothing can be written without inventing values. STOPPED here, asked in the report (question 1).
+
+### The raw reader (`lineups_reader.py`)
+`read_raw_lineup_entries(raw)` returns `RawLineupEntries`: `entries` (one `RawLineupEntry` per player, source order: participant, `lineup` block, `predictedLineup` block, players), `participants` (`RawLineupParticipant` with the raw facts of each block), `skipped_non_players` (coaches + missing + unsure missing + non-object players), and the raw `event_stage`, `event_stage_type`, `should_update`. Each entry holds: position, participant id, side and name, block key, index in the list, the `groupType` values of the groups that list it, player id, `participantId`, `fieldName`, `listName`, `number` (text), `gender`, `teamName` (national team), url slug, roles (suffix and title), and the formation line, row and column (raw `sortKey` values and index). Nothing is mapped. It raises `SourceFormatError` only when the structure is not recognised (shared checks in `pq_answer.py`). It never opens the incidents; the two readers are independent in their outputs (a test shows every incident holder is a lineup player).
+
+### Real output of the checks
+Run in this build (Linux, Python 3.13, ruff and mypy from the lockfile), in the order of the check line:
+```
+uv sync --locked                      -> Checked 37 packages
+uv run ruff check .                   -> All checks passed!
+uv run ruff format --check .          -> 492 files already formatted
+uv run mypy .                         -> Success: no issues found in 474 source files
+uv run pytest                         -> 6946 passed, 251 skipped
+uv run python -m fanfeed.tools.samples check -> No rule violations (exit 0)
+```
+The 251 skips are the database tests (no database here) and tests of older builds that skip with a reason. The new test file has no skip (all samples present). Sample checksums of all 288 files under `tests/fixtures` taken before and after the test run: identical. The service started with `uv run python -m fanfeed` and `GET /health` answered 200. NOT run: the owner's cmd chain, the database tests, anything against the live site.
+
+### What was NOT verified
+- That the hash `dlie2` stays valid, and plain-client access (unchanged from A13).
+- The request (URL, hash, headers) of the predicted lineup: it is in no notes entry.
+- What the `dlie2` answer looks like when no lineup is published, and whether it ever returns `predictedLineup`.
+- The owner's claim of a `predicted-lineups` analytics tag: not found in the page.
+- Whether a player can appear in two groups, or have a role other than (G) and (C) (none in 148 players).
+- Lineup data of Arsenal v Bournemouth (2026-12-13): no lineup file exists for it.
+- Live site behavior; the 512 MB host.
+
+### Decisions and assumptions
+- The lineup reader reads both block keys (`lineup`, `predictedLineup`) in one function and tags each entry with `block_key`, so A13d can decide the state; the reader decides nothing.
+- Formation rows are cross-referenced by player id and kept as raw numbers, because they are the only position the data gives.
+- A number given as a JSON number (not seen in any sample) gives `None`, like the incident reader's rule; telling "missing" from "wrong type" is A13e.
+- `_notes.md` is append-only; earlier tests that pinned the whole file were re-pinned or changed to a prefix check (listed above).
+- The formation and the groups are structure, not entries, so they are not in `skipped_non_players`.
+
+### Open problems
+- The predicted-lineup request is unknown (question 1 of the report).
+- A13d needs the state rule confirmed, and a `dlie2` capture for a match with no published lineup.
+
 ## Owner steps for next build
 
-Two parts. Part A is safe; do it first.
-
-**PART A (safe, do first).** Extract the zip over the project folder, run the full check, push:
+One step, in cmd. Extract the zip over the project folder, run the full check, push:
 ```
-tar -xf "%USERPROFILE%\Downloads\build_44.zip" && uv sync --locked && uv run ruff check . && uv run ruff format --check . && uv run mypy . && uv run pytest && uv run python -m fanfeed.tools.samples check && git add -A && git commit -m "A14d step 4, events integration tests and docs" && git push
+tar -xf "%USERPROFILE%\Downloads\build_45.zip" && uv sync --locked && uv run ruff check . && uv run ruff format --check . && uv run mypy . && uv run pytest && uv run python -m fanfeed.tools.samples check && git add -A && git commit -m "A13a, Flashscore lineups part 1" && git push
 ```
-(39 `HANDMADE_small.har` errors are known; if they stop the chain, run `uv run python -m fanfeed.tools.samples check` on its own.)
-
-OPTIONAL but recommended, with Docker Desktop running, so the database tests really run (wait about 5 seconds after the first line; each `set` is on its own line):
-```
-docker run -d --name fanfeed-pg -e POSTGRES_PASSWORD=localpw7391 -e POSTGRES_DB=fanfeed_test -p 54329:5432 postgres:16
-```
-```
-set TEST_DATABASE_URL=postgresql://postgres:localpw7391@localhost:54329/fanfeed_test
-```
-```
-uv run pytest tests\integration
-```
-```
-set TEST_DATABASE_URL=
-```
-```
-docker stop fanfeed-pg & docker rm fanfeed-pg
-```
-Paste back the pytest summary line (about 238 passed, 6 skipped).
-
-**PART B (before switching the scheduler on; the setup chat says when).** Confirm the A14c migration (`create_match_events`) is applied to Supabase, with the method used for the earlier migrations. Type the secret ONLY in your own window and NEVER paste it into any chat:
-```
-set DATABASE_URL=<the Supabase connection string, typed here only>
-```
-```
-uv run python -m fanfeed.db.migrate
-```
-```
-set DATABASE_URL=
-```
-It must report nothing to apply, or apply the migration. Paste back ONLY the printed output, which must not contain the secret.
-
-Events polling starts only when the scheduler is switched on (A12a Part B) AND a match is live (or finished a few minutes ago). On the next matchday, during a live match (the setup chat says when), paste the `/health` JSON. Read `scheduler.jobs.events_poll`: `ok` should grow and `failed` stay 0; in `summary`, `polled` is the matches decided and `requests` the matches asked; `inserted` counts new events (it rises when goals, cards or substitutions happen, then returns to 0); `held` shows a change waiting for confirmation; `voided` and `reinstated` should be rare. A problem looks like: `failed` growing with `last_outcome` "failed"; `errors_blocked` or `errors_cooldown` above 0 (the site blocks us: do not retry, tell the setup chat); `errors_changed_format` above 0 on the same run after run (a team spelling or a changed page); `errors_timeout` often; `mismatch_in_problem` above 0 for many minutes (goals and score differ); `inserted` staying 0 while goals happen. If there is no `events_poll` key, the scheduler or `FANFEED_EVENTS_ENABLED` is off.
-

@@ -48,8 +48,9 @@ EVENTS_NAME = "20261219120000_create_match_events.sql"  # A14c step 1
 FIRST_SHA256 = "469f78ba9b007b9b7f425ecf2d4ebad54c75d97cf7629f69f1bfa9999f136919"
 # SHA-256 of the real Flashscore samples as they were before this build.
 SAMPLE_SHA256 = {
-    # Re-pinned in A13: the owner appended entries to _notes.md (old bytes are an exact prefix).
-    "_notes.md": "18e8744b8ddc1c952db7fa940523f3c09aaae2ffbf405b901726090751e9a992",
+    # Re-pinned in A13 and again in A13a: the owner appended entries to _notes.md (the old bytes are
+    # an exact prefix, proven in test_due_jobs.py).
+    "_notes.md": "9950bd93570355c7761cb6851d4cfb8d46d850c0811a7aade410a8d9eda36f3b",
     "fixtures_na_20261129-091451.html": (
         "4bd8a9876c5075242f9b5beb28593f43acd0ad70502fe7bc953514ebbf895076"
     ),

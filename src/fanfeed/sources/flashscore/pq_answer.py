@@ -4,7 +4,8 @@ The `dlie2` request (see `incidents_config.py`) answers with one JSON document t
 lineups of both teams and, inside every player, that player's incidents. This module knows the
 FORMAT of that document and nothing about incidents: it decodes the body, finds the event
 participants and hands out the players, each with where it sits. The incident reader
-(`incidents_reader.py`) is built on it, and the lineups adapter (A13a) can use it too.
+(`incidents_reader.py`) is built on it, and the lineup reader (`lineups_reader.py`, A13a)
+uses it too.
 Pure: no I/O, no network, no clock, no logging. Nothing is mapped, converted or trimmed.
 
 WHAT THE SAMPLE LOOKS LIKE (observed in samples: `lineups_finished_20261207-105333.json` and
@@ -134,6 +135,38 @@ def decode_answer(raw: RawResponse) -> object:
     return parsed
 
 
+def read_event(raw: RawResponse) -> Mapping[str, object]:
+    """The `data.findEventById` object of the answer, once the overall structure is checked.
+
+    Raises `SourceFormatError` only when the overall structure is not recognised (see the module
+    text). After it returns, `event_participants` always gives a list. The event is a reference
+    into the decoded answer, which stays alive as long as the caller holds it.
+    """
+    answer = decode_answer(raw)
+    if not isinstance(answer, dict):
+        raise changed_format(raw.source, "the answer is not a JSON object")
+    event = mapping_of(dig(answer, DATA_KEY, EVENT_KEY))
+    if event is None:
+        raise changed_format(raw.source, "the answer has no data.findEventById object")
+    if list_of(event.get(PARTICIPANTS_KEY)) is None:
+        raise changed_format(raw.source, "the answer has no eventParticipants list")
+    return event
+
+
+def event_participants(event: Mapping[str, object]) -> list[object]:
+    """The `eventParticipants` list of an event returned by `read_event` (never None there)."""
+    participants = list_of(event.get(PARTICIPANTS_KEY))
+    return participants if participants is not None else []
+
+
+def participant_ref(values: Mapping[str, object]) -> ParticipantRef:
+    """Where a participant sits: its id and its side, as in the sample (None when missing)."""
+    return ParticipantRef(
+        id=text_of(values, "id"),
+        side=text_of(mapping_of(values.get("type")) or {}, "side"),
+    )
+
+
 def read_lineup_players(raw: RawResponse) -> tuple[LineupPlayerSlot, ...]:
     """Every player of every participant, in source order (participants, then players).
 
@@ -141,23 +174,12 @@ def read_lineup_players(raw: RawResponse) -> tuple[LineupPlayerSlot, ...]:
     text). Players are references into the decoded answer; the answer is freed when the caller
     has taken what it needs.
     """
-    answer = decode_answer(raw)
-    if not isinstance(answer, dict):
-        raise changed_format(raw.source, "the answer is not a JSON object")
-    if mapping_of(dig(answer, DATA_KEY, EVENT_KEY)) is None:
-        raise changed_format(raw.source, "the answer has no data.findEventById object")
-    participants = list_of(dig(answer, DATA_KEY, EVENT_KEY, PARTICIPANTS_KEY))
-    if participants is None:
-        raise changed_format(raw.source, "the answer has no eventParticipants list")
     slots: list[LineupPlayerSlot] = []
-    for participant in participants:
+    for participant in event_participants(read_event(raw)):
         values = mapping_of(participant)
         if values is None:
             continue
-        ref = ParticipantRef(
-            id=text_of(values, "id"),
-            side=text_of(mapping_of(values.get("type")) or {}, "side"),
-        )
+        ref = participant_ref(values)
         players = list_of(dig(values, "lineup", "players"))
         if players is None:
             continue

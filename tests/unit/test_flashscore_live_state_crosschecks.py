@@ -63,6 +63,8 @@ NOT_READ = {
     "lineups_lineup_unpublished_20261219-151849.html": "lineup not published yet",
     "lineups_lineup_unpublished_20261219-151851.json": "lineup not published yet",
     "lineups_lineup_unpublished_20261219-151852.json": "lineup not published yet",
+    "lineups_not_started_20261220-153541.html": "lineups, official, before kickoff",
+    "lineups_not_started_20261220-153544.json": "lineups, official, before kickoff",
     "live_list_live_20261213-153822.html": "web page of the live tab, not a feed",
     "match_detail_finished_20261207-105303.html": "match detail page",
     "match_detail_live_20261213-153229.html": "match detail page",

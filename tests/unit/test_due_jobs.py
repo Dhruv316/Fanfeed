@@ -303,7 +303,6 @@ def test_duplicate_or_bad_state_is_refused() -> None:
 
 # Pinned sha256 of the real Flashscore samples (taken from the build_23_1b zip, A09-2).
 _PINNED = {
-    "_notes.md": "18e8744b8ddc1c952db7fa940523f3c09aaae2ffbf405b901726090751e9a992",
     "fixtures_na_20261129-091451.html": (
         "4bd8a9876c5075242f9b5beb28593f43acd0ad70502fe7bc953514ebbf895076"
     ),
@@ -317,6 +316,21 @@ _PINNED = {
         "c1bd642677f91097a8cd5d9348066da479ef49ecb941ca3b22869e2850876ce0"
     ),
 }
+
+
+# `_notes.md` only ever grows (the owner appends the notes of new captures). The first 38558 bytes
+# are the file as pinned in build 25 and must stay exactly as they were (A13a: the new lineup
+# notes were appended after them).
+_NOTES_PREFIX_BYTES = 38558
+_NOTES_PREFIX_SHA256 = "18e8744b8ddc1c952db7fa940523f3c09aaae2ffbf405b901726090751e9a992"
+
+
+def test_real_flashscore_notes_only_grew() -> None:
+    notes = Path(__file__).parents[1] / "fixtures" / "flashscore" / "_notes.md"
+    if not notes.exists():
+        pytest.skip("real notes absent")
+    head = notes.read_bytes()[:_NOTES_PREFIX_BYTES]
+    assert hashlib.sha256(head).hexdigest() == _NOTES_PREFIX_SHA256
 
 
 def test_real_flashscore_samples_are_unchanged() -> None:

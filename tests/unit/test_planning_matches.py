@@ -324,8 +324,9 @@ async def test_a_row_with_an_unknown_status_is_not_hidden_as_a_valid_match() -> 
 # --- the real files stay as they are ---------------------------------------------------------
 
 _PINNED = {
+    # Re-pinned in A13a: the owner appended the lineup notes (old bytes are an exact prefix).
     "tests/fixtures/flashscore/_notes.md": (
-        "18e8744b8ddc1c952db7fa940523f3c09aaae2ffbf405b901726090751e9a992"
+        "9950bd93570355c7761cb6851d4cfb8d46d850c0811a7aade410a8d9eda36f3b"
     ),
     "tests/fixtures/flashscore/fixtures_na_20261129-091451.html": (
         "4bd8a9876c5075242f9b5beb28593f43acd0ad70502fe7bc953514ebbf895076"

@@ -2,9 +2,10 @@
 
 The incidents (goals, assists, cards, substitutions) of one match come from the persisted-query
 endpoint `pq_graphql` with the query hash `dlie2` (evidence in docs/BUILD_LOG.md, "A13 step 1").
-The same request also returns the lineups of both teams, so the lineups adapter (A13a) can reuse
-this configuration. Nothing here does I/O or touches the network, and nothing reads a response:
-the raw incident reader is the next step.
+The same request also returns the lineups of both teams: A13a confirmed it on a third sample (the
+official lineup of Arsenal v Manchester Utd, URL and headers equal), so the lineups adapter reuses
+this configuration and defines no second request. Nothing here does I/O or touches the
+network, and nothing reads a response: the readers are separate modules.
 
 Every value is "observed in samples" (tests/fixtures/flashscore/_notes.md and the step 1 study)
 unless a comment says UNVERIFIED. Nothing here was fetched from the live site.
@@ -22,8 +23,9 @@ DATA_PATH = "/pq_graphql"
 PROJECT_ID = "26"
 
 # THE ONE PLACE for the persisted-query hash. Observed in samples: `_hash=dlie2` in the URL of the
-# live sample (Arsenal v Manchester City) and of the finished sample (Atletico Madrid v Betis);
-# both answers hold the per-player incidents. UNVERIFIED: how long Flashscore keeps this value.
+# live sample (Arsenal v Manchester City), of the finished sample (Atletico Madrid v Betis) and of
+# the not-started official lineup sample (Arsenal v Manchester Utd, A13a); all three answers hold
+# the lineups and the per-player incidents. UNVERIFIED: how long Flashscore keeps this value.
 # It is bound to the site's own front-end release and may change at any release. When it stops
 # working the adapter must raise a typed changed-format or empty-result error (never guess), and
 # the fix is changing this one value (see docs/BUILD_LOG.md).
