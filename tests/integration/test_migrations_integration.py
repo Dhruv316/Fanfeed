@@ -13,8 +13,17 @@ from fanfeed.domain.errors import MigrationError
 
 ROOT = Path(__file__).resolve().parents[2]
 MIGRATIONS_DIR = ROOT / "supabase" / "migrations"
-# The four core tables (A04), `source_mappings` (A08a part 2) and `match_events` (A14c step 1).
-TABLES = ("leagues", "teams", "team_aliases", "matches", "source_mappings", "match_events")
+# The four core tables (A04), `source_mappings` (A08a part 2) and `match_events` (A14c step 1),
+# `match_lineups` (A14a step 1).
+TABLES = (
+    "leagues",
+    "teams",
+    "team_aliases",
+    "matches",
+    "source_mappings",
+    "match_events",
+    "match_lineups",
+)
 Conn = psycopg.Connection[Any]
 
 

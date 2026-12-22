@@ -9454,3 +9454,255 @@ One step, in cmd. Extract the zip over the project folder, run the full check, p
 ```
 tar -xf "%USERPROFILE%\Downloads\build_46.zip" && uv sync --locked && uv run ruff check . && uv run ruff format --check . && uv run mypy . && uv run pytest && uv run python -m fanfeed.tools.samples check && git add -A && git commit -m "A13d, Flashscore lineups part 2" && git push
 ```
+
+
+## A13e: Flashscore lineups part 3 (build 47)
+
+**Environment.** I could run code, `uv sync --locked`, ruff, mypy, pytest and the service. The internet reached only the package hosts; no Flashscore request was made. Only the real samples were read.
+
+### What changed
+- New `src/fanfeed/sources/flashscore/lineups_checks.py`: pure limits and checks (errors key, player limit, group and player guard, sanity warnings).
+- New `src/fanfeed/sources/flashscore/lineups_adapter.py`: `FlashscoreLineupsAdapter` (the A06b lineups capability).
+- Edited `lineups_parser.py` (hardening, below), `lineup_availability.py` (predicted marker rule), `lineup_mapping.py` (one constant `GOALKEEPER_TITLE`, no value changed), `lineups_reader.py` (one new OPTIONAL field `RawLineupParticipant.has_block_key`, default False), `default_adapters.py` (registration; docstring), `tests/integration/conftest.py` (the new smoke file name in `SMOKE_TEST_FILES`).
+- New tests: `test_flashscore_lineups_hardening.py` (110 cases), `test_flashscore_lineups_contract_kit.py` (12), `test_flashscore_lineups_adapter.py` (28), `test_flashscore_lineups_registration.py` (7), `test_flashscore_lineups_smoke_guard.py` (17), and `tests/integration/test_flashscore_lineups_smoke.py` (opt-in, skipped here).
+- No sample touched, no file added under `tests/fixtures`. No new dependency. `runner.py` and `pyproject.toml` untouched.
+
+### Changes to A02 to A13d behavior (each one, as the prompt required)
+1. **A13d "official wins next to a predicted block" is REVERSED.** The prompt wants a body that mixes predicted and official markers to end as not official with no records. Now any participant with a `predictedLineup` block, the type name `PredictedLineup` or a `PREDICTED_STARTERS` group is predicted, and if ANY participant is predicted the whole answer is predicted. The A13d test `test_official_wins_next_to_a_predicted_block_and_the_predicted_players_are_left_out` was changed to `test_a_predicted_block_next_to_an_official_one_makes_the_answer_predicted` (the only expectation I changed; it now asserts the opposite, by design). The "left out" branch of the parser was dead after this and was removed.
+2. **A13d "no lineup key means absent" is REVERSED.** Two REAL answers of other queries (team statistics `match_detail_finished_20261207-105306.json`, form and table `lineups_lineup_unpublished_20261219-151851.json`) have `eventParticipants` and no lineup key; the A13d rule called them `absent`, which would hide a stale query hash as "not published yet". Now `absent` needs a `lineup` or `predictedLineup` KEY (an object without players, or null) in at least one participant; no key anywhere raises `SourceFormatError`. The A13d test `test_made_up_participants_without_lineup_are_absent` became `test_made_up_participants_without_a_lineup_key_are_not_a_lineup_answer`. Null and no-players stay `absent`.
+3. The four registration tests of earlier builds that listed Flashscore's capabilities now include lineups (expected values updated, nothing weakened): events, live state, fixtures, Rubiscore ratings, 365Scores registration tests; one entry count 8 became 9.
+
+### The parser rules (docstring of `parse_lineups` and `lineups_checks.py` hold the same text)
+Order of the checks: (1) empty body or 204: valid empty result, `absent`; (1b) content type not JSON raises, missing header accepted; (2) not JSON, not UTF-8, too deep, not an object, no `data.findEventById.eventParticipants` (error object, `{}`, `null`, unknown event id, HTML, odds data) or a top-level `errors` key raises; (3) availability rule (below); (4) official only: more than 60 players in a team raises; (5) per player: missing id, name, group, bad shirt number raise naming the entry position, never a value; a missing shirt number is kept as None with a warning; (5b) a starters or substitutes group that lists an id the answer does not hold raises; an official answer with no record raises; (6) duplicates: same participant and same player id: first kept, later dropped with a warning naming both positions; a broken dropped copy still raises; (7) sanity warnings, records kept.
+
+**The availability rule now.** Per participant: predicted (a `predictedLineup` object, or a predicted marker in its blocks) first; else official (`lineup` object with a non-empty `players`); else absent. The answer is predicted if any participant is; otherwise official with absent (or no participant) cannot be decided and raises. This is the documented safest result for the made-up mixed body: **not official, no records**.
+
+**Sanity bounds (flagged, kept).** The samples (8 team blocks) decide: 11 starters in all 6 official blocks, bench 9 and 12, shirt numbers unique per team, exactly one starting goalkeeper in all 6. Warned: starters not 11; bench above 20; a shirt number twice in one team; a team without exactly one starting goalkeeper. Raised: more than 60 players in a team (samples top out at 23). **"A starter without a position" is NOT applied:** the prompt allowed it only if every starter has one, but the samples show a position only for goalkeepers (10 of 11 starters have none). It is replaced by the goalkeeper rule above, which the samples do show.
+
+**Duplicate key.** A player without an id cannot be in any group, so it raises (missing id) before the duplicate step. So the "name and shirt number" key is never needed: it would be dead code, and no player is merged without a reliable key. Two players with the same name and number but different ids are both kept (tested), and the shared number is flagged.
+
+### The truncation finding
+All four sample kinds (official before kickoff, predicted, live, finished) are ONE JSON object written without a trailing newline or space, so every proper prefix is invalid JSON: all cuts raise `SourceFormatError`, detected from the format alone. No count was invented. The plausibility guard that does exist is the group and player check (in all 8 team blocks the group ids equal the player ids exactly), for a cut that is still valid JSON; it raises. A truncated body can never give an official outcome. Not detectable (and not claimed): a source that cuts a list and closes the JSON correctly AND shortens the groups too.
+
+### What the response shows for a match whose lineup is not published (for the poller, A14b)
+The adapter fetches the one query that gives official lineups (`dlie2`, shared with the incidents, A13a). It does NOT fetch the predicted query (its request is in no notes entry). What the real `dlie2` answer shows before publication is NOT observed (no capture). The Liverpool v Tottenham sample is a PREDICTED answer of another query: both participants `predictedLineup`, 11 starters, no bench, no `lineup` key. The poller can see four outcomes from this adapter: `official` with records; `predicted` without records; `absent` without records (a `lineup` without players, null, 204, empty body); a typed `SourceFormatError` (no lineup key anywhere, error object, unknown event id, stale hash, HTML). Unknown: which of the last two a real unpublished answer is. Lineups and incidents share one response, so the scheduler can later share one fetch between the events parser and this one (an optimization, not built).
+
+### Measurements (this container, Python 3.13, largest lineup sample: finished, 68182 bytes, 46 records)
+30 runs: min 1.43 ms, median 1.50 ms, max 5.22 ms. `tracemalloc` peak 0.34 MB. The test asserts under 2 s and under 64 MB (far below the 512 MB host, not flaky).
+
+### Tests (offline)
+Truncation: 4 kinds x 8 cuts (1 byte, 10, 25, 50, 75, 90, 99 percent, length minus 1) = 32 cuts, run three ways (direct, through `parse_response`, official kinds never official), plus a prefix check of the JSON itself. Mutations: missing `id`, `listName`, blank name, no groups, no side, one participant without players, non-object player, missing shirt number, group with an unknown id, hard limit, 6 predicted-marker variants, the mixed body, an official block grafted on the predicted sample, 2 duplicate cases plus 2 key cases, 6 sanity cases. Garbage: 17 bodies (random, `null`, `[]`, `{}`, nesting of 100000, BOM, non-UTF-8, NUL). Plus the 5 real answers of other queries (typed error), 9 made-up changed-format bodies, 204, empty, whitespace, wrong and accepted content types, determinism, size and memory, sample hashes. The contract kit passes all 5 rules on all 4 samples (20 checks); rule 3's empty-body sub-case is turned around exactly as the events kit test does, because A06b makes an empty lineup answer a valid empty result (the stock kit fails only on that one sub-case, tested). The adapter: request exactly as configured (URL, six headers, no cookie), one fetch, three fetch errors and a parse error pass through, malformed id, other source, missing or blank names fail before any fetch, end to end with `ReplayFetcher` (official: same records as the parser, 11 starters per team; predicted: no records), no state, no URL in the module.
+
+### Registry
+Registered through `register_default_adapters` (lineups only, on the registry's Flashscore fetcher). Tested: two lineups sources, `(FLASHSCORE, SCORES365)`; building twice registers once each; registering again is `DuplicateAdapterError`; no fetch at build. **The registry has no primary or fallback notion** (open item for A19, unchanged); the capability query lists the sources in `Source` order, so I did not add a role API. The roles are recorded in D87.
+
+### Real output of the checks (Linux, Python 3.13, ruff 0.17.6; `uv run ruff format .` run after every code change)
+```
+uv sync --locked                      -> Checked 37 packages
+uv run ruff check .                   -> All checks passed!
+uv run ruff format --check .          -> 504 files already formatted
+uv run mypy .                         -> Success: no issues found in 486 source files
+uv run pytest                         -> 7148 passed, 252 skipped, 39 errors
+uv run python -m fanfeed.tools.samples check -> No rule violations (exit 0); run on its own because the chain stops at pytest here
+```
+The 39 errors are the known old ones (`HANDMADE_small.har` is not in the zip, same as builds 26, 27 and 46). The skips are the database tests and the opt-in smoke tests (the new one among them). Checksums of all 287 files under `tests/fixtures` before and after: identical. The service started and `GET /health` answered 200.
+
+### Docs edits
+`docs/08_DECISIONS_LOG.md`: added D87 to D90. `docs/09_OPEN_ITEMS.md`: REWROTE the row "what the answer looks like when a lineup is not published yet" (its text said the parser raises; that is the events parser only; the question itself is still open, so it is not removed); ADDED two rows (adapter never run live; the sanity bounds are builder decisions). Nothing removed. `docs/07_ROADMAP_AND_BUILD_PLAN.md`: the A13a, A13d and A13e rows still match, not edited. No other foundation file, no `CLAUDE.md`.
+
+### What was NOT verified
+- The smoke test (the owner's to run), the live site, the query hash staying valid, the real content type.
+- What the real `dlie2` answer is before a lineup is published (see above).
+- A predicted marker next to an official one (never seen), roles other than (G) and (C), the bench bound of 20 for other competitions.
+- The 39 HAR tests here, the database tests.
+
+### Decisions and assumptions
+- Sanity is flagged, not raised, except the 60-player limit and the group guard. Dropped duplicates are not counted in `skipped` (the events rule).
+- The adapter takes a `SourceMatchRef` and optional team names (the events adapter's shape); without both names it raises `ValueError` before any fetch.
+- The `errors` key check decodes the 68 KB body once more (about 0.3 ms).
+
+### Open problems
+- The unpublished-lineup answer (A14a and A14b need it). The fallback roles (A19).
+
+## Owner steps for next build
+
+One step, in cmd. Extract the zip over the project folder, run the full check, run the optional real-world test (three separate lines), push:
+```
+tar -xf "%USERPROFILE%\Downloads\build_47.zip" && uv sync --locked && uv run ruff check . && uv run ruff format --check . && uv run mypy . && uv run pytest && uv run python -m fanfeed.tools.samples check
+set FANFEED_SMOKE_FLASHSCORE_LINEUPS=1
+uv run pytest tests\integration -k flashscore_lineups -s -v
+set FANFEED_SMOKE_FLASHSCORE_LINEUPS=
+git add -A && git commit -m "A13e, Flashscore lineups part 3" && git push
+```
+Paste the printed output of the smoke test back to the chat.
+
+## Build 48, prompt A14a step 1: settings, lineup key, the match_lineups migration
+
+**Environment.** Code could be run (Linux, Python 3.13, uv, ruff and mypy from the lockfile). A local PostgreSQL 16 was available (a throw-away cluster outside the project, port 54329, stopped after the work); Docker was not. Internet reached PyPI and the Ubuntu archive only; no request to any source was made.
+
+### What changed
+- `src/fanfeed/config/lineup_update.py` (new): `LineupUpdateSettings`, `load_lineup_update_settings`. Not wired into the service (step 2 uses them).
+- `src/fanfeed/validate/lineup_identity.py` (new): `lineup_key`, `lineup_keys`, `LineupIdentityError`, `KEY_VERSION`.
+- `supabase/migrations/20261221120000_create_match_lineups.sql` (new) and one line in `supabase/migrations/.gitattributes` (byte-exact, like the others).
+- New tests: `tests/unit/test_lineup_update_settings.py`, `tests/unit/test_lineup_identity.py`, `tests/unit/test_match_lineups_migration.py`, `tests/integration/test_match_lineups_integration.py`.
+- EARLIER tests extended, none weakened (each pinned the list of migrations or tables, so a fifth migration had to be added to the expected list): `tests/unit/test_match_events_migration.py` (expected names; the "runner lists the new file last" test now looks at the first four files), `tests/unit/test_source_mappings_migration.py`, `tests/unit/test_matching_team_seed_sql.py` (expected names and the unpacking of five files), `tests/integration/test_match_events_integration.py` (4 became 5 applied migrations), `tests/integration/test_migrations_integration.py` (the table list) and `tests/integration/conftest.py` (the clean-up drops `match_lineups` first).
+- No parser, no A02 model, no existing table, no setting of ruff and no dependency was changed. `.env.example` is not edited (the event settings are not in it either).
+
+### Settings (every default is a PROPOSAL)
+| Variable | Default | Allowed |
+|---|---|---|
+| `FANFEED_LINEUP_REMOVAL_CONFIRM_POLLS` | 2 | 2 to 10 (one poll must never remove a player) |
+| `FANFEED_LINEUP_HOLD_EXPIRY_SECONDS` | 600 | 30 to 3600, finite |
+Invalid values raise `SettingsError` naming the variable; `true`/`false` are refused.
+
+### The lineup key
+Readable text with a version prefix (not a hash), identical on every platform, never `hash()`:
+- id form (the source gives a player id): `v1:id:<id>`.
+- name form (no id): `v1:name:<A08 name key>|<shirt number>`; a missing number gives an empty part. The name key holds only letters, digits and spaces, so `|` cannot occur in it. If neither a usable name nor a shirt number exists the function raises (the error never holds a name).
+- The match, source and team are NOT in the key: the table's unique constraint (match, source, team, key) separates them. The id form is therefore the same for both sources when the id is the same.
+
+**Per source, with evidence (real samples, counted by walking the raw JSON, not through the parsers):**
+- Flashscore, `lineups_not_started_20261220-153544.json` (Arsenal v Manchester United, official): 40 entries, 40 carry an id, so every key is the id form. Independent count: players with an `id` in each participant's `lineup.players` = 40.
+- 365Scores, `match_detail_finished_20261211-103835.json`: 46 entries, 46 carry an id (independent count: lineup members with status 1 or 2 and an `id`, both sides = 46), so every key is the id form. The live sample `match_detail_live_20261129-164915.json` gives 40 of 40 (checked by hand, not in a test).
+- The name form is not used by any real sample. It is the fallback.
+
+**Known weakness of the name form:** a corrected name (one that normalizes differently) or a corrected shirt number gives a new key, so it looks like a removal plus an addition; the confirmation rule of step 2 handles the removal. Also, the A08 name key depends on the Unicode tables of the pinned Python (3.13); a Python upgrade could in theory change a key for newly assigned characters.
+
+**Golden keys (10, in `tests/unit/test_lineup_identity.py`; changing one means a data migration):**
+`v1:id:nkVV0IXb`, `v1:id:325326`, `v1:id:0007`, `v1:name:made up d|9` (twice: with and without the dot, two sources), `v1:name:guimaraes b|39`, `v1:name:atletico niguez|`, `v1:name:o made up e|99`, `v1:name:ødegaard m|8`, `v1:name:|5`.
+
+### The table `match_lineups` (final columns)
+| Column | Type | Meaning |
+|---|---|---|
+| `id` | text, primary key, default `gen_random_uuid()::text` | internal id (same convention as `match_events`) |
+| `match_id` | text, not null, FK `matches(id)` | the match |
+| `team_id` | text, not null, FK `teams(id)` | the team |
+| `player_name` | text, not null | exactly as the source writes it (no spaces at the ends) |
+| `lineup_key` | text, not null | the key above |
+| `source_player_id` | text, null | the source's player id |
+| `role` | text, not null | `starter` or `bench` |
+| `shirt_number` | smallint, null | 0 to 99 |
+| `position` | text, null | the source's own vocabulary |
+| `source` | text, not null | `flashscore`, `rubiscore`, `scores365` (the A02 names) |
+| `created_at` | timestamptz, not null, default `now()` | when the row was first written |
+| `updated_at` | timestamptz, not null, no default | last CONTENT change (the application sets it) |
+
+**Constraints and what each rejects:** `match_lineups_player_unique` (match, source, team, key): a second row for the same player; `match_lineups_shirt_number_unique` (partial unique index, only where the number is not null): a second player with the same number in a match, source and team; `match_lineups_role_valid`; `match_lineups_source_valid`; `match_lineups_shirt_number_range` (0 to 99: 100 and -1 fail); `match_lineups_match_id_fkey`, `match_lineups_team_id_fkey`; `match_lineups_id_not_blank`; `match_lineups_lineup_key_clean` and `match_lineups_text_clean` (blank or space-padded name, key, source player id or position; same convention as `match_events`).
+**Indexes:** `match_lineups_match_idx (match_id)` for the app's read; `match_lineups_match_source_idx (match_id, source)` for the save step's batch read. Both were asked for; note that the unique constraint's index also starts with (match_id, source), so both are technically covered by it. They cost a little on writes; step 3 may drop one if it measures no gain.
+RLS is enabled, no policy (B09 adds read-only policies, B10 Realtime). No Supabase-only role. The team is not checked against the two teams of the match (same as `match_events`).
+
+### Design decisions (step 4 puts them in the decisions log)
+(a) A lineup is a snapshot of the current official lineup per match, source and team; rows of different sources coexist (the combination is A19). (b) Additions and field updates apply at once; a REMOVAL of a stored player is HELD and applied only after a confirming second poll and only while the match has not started; after kickoff nothing is removed. (c) Hard deletion of a row is allowed ONLY on that confirmed pre-kickoff path. (d) A predicted or absent response never touches stored rows. (e) A response without an availability outcome (the 365Scores parser) counts as official when it has records and as absent when it has none.
+
+### Checks (real output, Linux, no `.har` file in the zip)
+```
+uv sync --locked                       -> Checked 37 packages
+uv run ruff check .                    -> All checks passed!
+uv run ruff format --check .           -> 510 files already formatted
+uv run mypy .                          -> Success: no issues found in 492 source files
+uv run pytest                          -> 7186 passed, 274 skipped, 39 errors
+uv run python -m fanfeed.tools.samples check -> No rule violations
+```
+Before this build (build 47, same environment): 7148 passed, 252 skipped, 39 errors. So +38 passed and +22 skipped (the new database tests), and the same 39 errors: the known `HANDMADE_small.har` condition, not new failures.
+With `TEST_DATABASE_URL` set to a local PostgreSQL 16.15: `uv run pytest tests/integration` -> 260 passed, 7 skipped (build 47: 238 passed, 7 skipped; the 22 new tests are the table, RLS, indexes, 12 rejections, 6 acceptances, the real-lineup test and the idempotence test). The 7 skips are the opt-in smoke tests.
+Checksums of all 287 files under `tests/fixtures` before and after: identical (summary: 287 files, no sample differs). The service started and `GET /health` answered 200.
+
+### What was NOT verified
+- The migration on Supabase itself (it is NOT applied there; that is step 4) and on PostgreSQL versions other than 16.
+- The name form on real data (no real entry lacks an id).
+- The 39 `.har` tests here (known).
+
+### Decisions and assumptions
+- Settings defaults are PROPOSALS: 2 polls, 600 seconds.
+- Key text form `v1:id:...` / `v1:name:...|...`; a name that has no letter or digit AND no number raises.
+- The record models require a shirt number of at least 1, the table allows 0 to 99 as asked; a 0 can only arrive if A02 is relaxed. 365Scores numbers in the samples go up to 82.
+- The extra CHECKs (blank or padded text) follow `match_events`; they are not in the prompt's list.
+- Owner steps use PostgreSQL 16 (BUILD_LOG has no A04 section that names a version; every earlier owner step and test run used 16; README says to check Supabase). The password is `localpw7391`, not `test`, because of the earlier finding that two old tests fail with the password `test`.
+
+### Open problems (they block step 2)
+1. The partial unique index on the shirt number is not deferrable, so a single UPDATE that SWAPS two players' numbers fails (tested by hand on PostgreSQL 16), and a new player taking the number of a player whose removal is still HELD also fails. Step 3's batch apply must order its writes (for example set the numbers to NULL first, in the same transaction) or hold the addition together with the removal.
+2. The Flashscore parser KEEPS records when a shirt number appears twice in a team and only flags it (A13e). The database now refuses such a lineup, so one bad poll would make the whole batch fail. Step 2 must decide: drop the number of the duplicates, skip the lineup, or relax the index.
+3. The unpublished-lineup answer of Flashscore (A13e open problem) is still unknown; the adapter treats it as absent.
+
+## A14a step 2: decide_lineup_update, flows and property test
+
+**Environment.** Code, ruff and mypy could be run (Linux, Python 3.13, lockfile versions). Internet: package registries only; no request to any source.
+
+### What changed
+- New in `src/fanfeed/validate/`: `lineup_update_flags.py`, `lineup_update_types.py`, `lineup_update.py`.
+- New in `tests/unit/`: `lineup_update_helpers.py`, `test_lineup_update_flows.py`, `test_lineup_update_real_samples.py`, `test_lineup_update_property.py`.
+- Step 1 code, parsers, earlier tests, dependencies and ruff settings: unchanged. No database, poll or scheduler code.
+
+Signature (fixed for steps 3 and 4):
+`decide_lineup_update(context, stored, response, hold_state, *, now, settings) -> LineupUpdateResult`
+`stored` is the match's entries; other sources are ignored and counted. `response` is the `ParseResult` of one source. Apply `decisions` in order: removals, players in source order, holds.
+
+### Flag table (severity: ERROR creates a hold, WARNING is information)
+| Code | Severity | Meaning |
+|---|---|---|
+| `lineup_player_missing` | ERROR | a stored player is missing (held, or removed once confirmed) |
+| `lineup_mass_removal` | ERROR | more than 3 missing, or fewer than 11 starters left |
+| `lineup_shrank_after_kickoff` | ERROR | missing while removal is not allowed |
+| `lineup_not_official` | WARNING | predicted, absent or no records |
+| `lineup_incomplete` | WARNING | a team has fewer than 11 starters (number from the parser) |
+| `hold_cleared` | WARNING | the held player is back |
+| `hold_expired` | WARNING | not confirmed in time |
+| `lineup_duplicate_key` | WARNING | same player twice in a team; the first is used |
+| `lineup_duplicate_number` | WARNING | shared shirt number written as empty |
+| `lineup_number_blocked` | WARNING | number still used by a held player; written as empty for now |
+| `lineup_unknown_team` | WARNING | a team name not in the match; nothing written |
+| `lineup_foreign_entry` | WARNING | stored entry of another source or team ignored |
+
+### Hold flow
+- Missing: one hold per match, source and team, holding all missing keys.
+- Confirm: the same set in enough polls (default 2 in total; mass removal 3). Only while status is `not_started` and `now` is before kickoff.
+- Clear: the player is back (`hold_cleared`). A different missing set starts a new round.
+- Expire: older than the expiry (strictly more than 600 s by default). The same poll is then judged afresh and may open a new hold.
+- After kickoff: never removed; the poll count stays 0; the hold expires.
+- Predicted or absent: no write, hold neither confirmed nor cleared, expiry still runs.
+
+**Restart safety.** With an empty hold state the count starts at 1, so a restart only delays.
+
+### Property test
+Seed 20261222, 2500 sequences of 8 steps, made-up records. Checked after every step: no removal unless `not_started`; no write from predicted or absent; unique keys and shirt numbers per team; other source untouched; removals only after the needed polls since the last restart; holds and removals carry a hold flag; the same input again writes nothing.
+
+### Speed
+CPU time: one match of 40 entries 0.125 ms, 12 matches 1.44 ms (this machine). At 0.15 CPU: 1.44 / 0.15 = about 9.6 ms wall for 12 matches per poll. Acceptable. Render's CPU may be slower; even 10 times slower is under 0.1 s.
+
+### Checks (real output, no `.har` file in the zip)
+```
+uv sync --locked                             -> Checked 37 packages
+uv run ruff check .                          -> All checks passed!
+uv run ruff format --check .                 -> 517 files already formatted
+uv run mypy .                                -> Success: no issues found in 499 source files
+uv run pytest                                -> 7226 passed, 274 skipped, 39 errors
+uv run python -m fanfeed.tools.samples check -> No rule violations
+```
+The 39 errors are the known missing `HANDMADE_small.har`; they stop an `&&` chain, so the sample check was run on its own. All 287 files under `tests/fixtures`: checksums identical before and after. `GET /health` answered 200.
+
+### What was NOT verified
+- No real lineup change before kickoff exists: every late-change flow is made up.
+- There is no real live Flashscore lineup sample; official and finished were used, plus 365Scores live and finished.
+- Database behaviour (integration tests skipped), Supabase, Windows.
+
+### Decisions and assumptions (all PROPOSALS)
+- Removal also needs `now` before kickoff, so a late status cannot delete after kickoff.
+- A changed missing set restarts the count and `since`. A mass hold stays mass for the same set.
+- A poll with the same `now` as the last counted one does not count again.
+- Expiry at exactly 600 s still confirms.
+- Duplicate shirt numbers (step 1 open problem 2): the numbers are left empty, the players are kept.
+- A number used by a held player (open problem 1, part): empty until the removal, then filled.
+- A team name not in the match makes the whole answer write nothing.
+
+### Open problems
+- Step 3 must still handle two players swapping numbers (set numbers to NULL first, in one transaction).
+- While a replacement is held, a team can show 12 starters until the next poll confirms.
+- The unpublished-lineup answer of Flashscore is still treated as absent (A13e).
+
+## Owner steps for next build
+
+One step, in cmd. Extract the zip over the project folder, run the full check, push. Nothing visible changes: this step is pure logic and the migration is still NOT applied to Supabase. The check is expected to pass on your machine, where the `.har` file exists.
+```
+tar -xf "%USERPROFILE%\Downloads\build_48.zip" && uv sync --locked && uv run ruff check . && uv run ruff format --check . && uv run mypy . && uv run pytest && uv run python -m fanfeed.tools.samples check
+git add -A && git commit -m "A14a step 2, lineup decision rules" && git push
+```

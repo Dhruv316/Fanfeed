@@ -36,6 +36,8 @@ from fanfeed.domain.enums import LineupRole
 STARTERS_GROUP: Final = "STARTERS"
 SUBSTITUTES_GROUP: Final = "SUBSTITUTES"
 PREDICTED_STARTERS_GROUP: Final = "PREDICTED_STARTERS"
+# Observed in samples: the one position word (`title` of the goalkeeper role).
+GOALKEEPER_TITLE: Final = "Goalkeeper"
 
 
 @dataclass(frozen=True, slots=True)
@@ -62,7 +64,7 @@ GROUP_ROWS: Final[tuple[GroupRow, ...]] = (
 )
 
 ROLE_ROWS: Final[tuple[RoleRow, ...]] = (
-    RoleRow("(G)", "Goalkeeper", True),
+    RoleRow("(G)", GOALKEEPER_TITLE, True),
     RoleRow("(C)", "Captain", False),
 )
 

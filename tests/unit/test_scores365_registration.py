@@ -60,12 +60,12 @@ PROVIDED: Final = (
 FOUR: Final = frozenset(capability for capability, _, _ in PROVIDED)
 
 # What the capability query (`AdapterRegistry.sources_with`) answers, in `Source` order.
-# Flashscore has no live state or lineups adapter yet, so 365Scores is the only source of both.
+# A13e: Flashscore (primary) and 365Scores (fallback) both provide lineups.
 SOURCES_WITH: Final = {
     Capability.FIXTURES: (Source.FLASHSCORE, Source.SCORES365),
     Capability.LIVE_STATE: (Source.FLASHSCORE, Source.SCORES365),
     Capability.MATCH_DETAIL: (Source.FLASHSCORE, Source.SCORES365),
-    Capability.LINEUPS: (Source.SCORES365,),
+    Capability.LINEUPS: (Source.FLASHSCORE, Source.SCORES365),
     Capability.RATINGS: (Source.RUBISCORE,),
 }
 
@@ -256,6 +256,7 @@ def test_the_flashscore_and_rubiscore_registrations_are_still_present_and_unchan
         Capability.FIXTURES,
         Capability.LIVE_STATE,
         Capability.MATCH_DETAIL,
+        Capability.LINEUPS,
     }
     assert registry.capabilities(Source.RUBISCORE) == {Capability.RATINGS}
     flashscore: Any = registry.fixtures(Source.FLASHSCORE)
@@ -279,10 +280,13 @@ def test_the_capability_query_lists_the_sources_that_provide_it(capability: Capa
 
 def test_the_capability_query_lists_flashscore_and_365scores_for_the_shared_capabilities() -> None:
     registry = built_registry()
-    for capability in (Capability.FIXTURES, Capability.LIVE_STATE, Capability.MATCH_DETAIL):
+    for capability in (
+        Capability.FIXTURES,
+        Capability.LIVE_STATE,
+        Capability.MATCH_DETAIL,
+        Capability.LINEUPS,
+    ):
         assert registry.sources_with(capability) == (Source.FLASHSCORE, Source.SCORES365)
-    assert Source.FLASHSCORE not in registry.sources_with(Capability.LINEUPS)
-    assert Source.SCORES365 in registry.sources_with(Capability.LINEUPS)
 
 
 # ---- each registered adapter works end to end with a ReplayFetcher ------------------------------

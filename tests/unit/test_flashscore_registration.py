@@ -30,11 +30,12 @@ SAMPLES = Path(__file__).resolve().parents[2] / "tests" / "fixtures" / "flashsco
 PAGE = SAMPLES / "fixtures_na_20261129-091451.html"
 # MADE UP: near the 2026/27 kickoffs, so the parser raises no far-kickoff warning.
 FETCHED_AT = datetime(2026, 12, 1, 8, 0, 0, tzinfo=UTC)
-# A13c step 2: the fixtures adapter and the events adapter.
+# A13c step 2: the fixtures adapter and the events adapter. A13e: and the lineups adapter.
 FLASHSCORE_CAPABILITIES = {
     Capability.FIXTURES,
     Capability.LIVE_STATE,
     Capability.MATCH_DETAIL,
+    Capability.LINEUPS,
 }
 
 
@@ -125,9 +126,9 @@ def test_the_fixtures_adapter_is_registered_for_the_fixtures_capability_only() -
     # A10b step 2: live state belongs to the live state adapter, never to the fixtures adapter.
     assert registry.adapter(Source.FLASHSCORE, Capability.LIVE_STATE) is not fixtures
     assert registry.sources_with(Capability.LIVE_STATE) == (Source.FLASHSCORE, Source.SCORES365)
-    # A17d step 3: only 365Scores provides lineups.
-    assert not registry.has(Source.FLASHSCORE, Capability.LINEUPS)
-    assert registry.sources_with(Capability.LINEUPS) == (Source.SCORES365,)
+    # A13e: lineups belong to the lineups adapter, and Flashscore is the first of two sources.
+    assert registry.adapter(Source.FLASHSCORE, Capability.LINEUPS) is not fixtures
+    assert registry.sources_with(Capability.LINEUPS) == (Source.FLASHSCORE, Source.SCORES365)
     # A15b step 2: ratings belong to the Rubiscore adapter only, never to Flashscore.
     assert not registry.has(Source.FLASHSCORE, Capability.RATINGS)
     assert registry.sources_with(Capability.RATINGS) == (Source.RUBISCORE,)
@@ -149,6 +150,7 @@ def test_no_other_source_and_no_other_entry_is_registered() -> None:
         (Source.FLASHSCORE, Capability.FIXTURES),
         (Source.FLASHSCORE, Capability.LIVE_STATE),
         (Source.FLASHSCORE, Capability.MATCH_DETAIL),
+        (Source.FLASHSCORE, Capability.LINEUPS),
         (Source.RUBISCORE, Capability.RATINGS),
         (Source.SCORES365, Capability.FIXTURES),
         (Source.SCORES365, Capability.LIVE_STATE),

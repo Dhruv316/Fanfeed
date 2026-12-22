@@ -32,6 +32,7 @@ EARLIER = (
     "20261205120000_seed_teams_and_aliases.sql",
     "20261205150000_create_source_mappings.sql",
 )
+LATER = "20261221120000_create_match_lineups.sql"  # A14a step 1
 # SHA-256 of the three earlier migrations as they were in build 42. They must never change.
 EARLIER_SHA256 = {
     EARLIER[0]: "469f78ba9b007b9b7f425ecf2d4ebad54c75d97cf7629f69f1bfa9999f136919",
@@ -147,22 +148,22 @@ def test_the_comment_block_at_the_top_says_what_the_table_is() -> None:
 def test_the_file_name_follows_the_numbering_and_is_the_last_in_order() -> None:
     assert FILE_NAME.match(NEW_NAME) is not None
     names = sorted(path.name for path in MIGRATIONS.glob("*.sql"))
-    assert names == [*EARLIER, NEW_NAME]
+    assert names == [*EARLIER, NEW_NAME, LATER]
     assert NEW_NAME.split("_", 1)[0] > EARLIER[-1].split("_", 1)[0]
 
 
 def test_the_runner_lists_the_new_file_last_with_its_checksum() -> None:
     found = discover_migrations(MIGRATIONS)
-    assert [migration.path.name for migration in found] == [*EARLIER, NEW_NAME]
-    assert found[-1].name == "create_match_events"
-    assert found[-1].version == NEW_NAME.split("_", 1)[0]
-    assert found[-1].checksum == compute_checksum(NEW_PATH.read_bytes())
+    assert [migration.path.name for migration in found] == [*EARLIER, NEW_NAME, LATER]
+    assert found[3].name == "create_match_events"
+    assert found[3].version == NEW_NAME.split("_", 1)[0]
+    assert found[3].checksum == compute_checksum(NEW_PATH.read_bytes())
     versions = [migration.version for migration in found]
     assert versions == sorted(set(versions))
 
 
 def test_the_runner_plans_only_the_new_file_when_the_earlier_three_are_applied() -> None:
-    found = discover_migrations(MIGRATIONS)
+    found = discover_migrations(MIGRATIONS)[:4]
     applied = {migration.version: migration.checksum for migration in found[:3]}
     assert plan_migrations(found, {}) == found
     assert plan_migrations(found, applied) == [found[3]]

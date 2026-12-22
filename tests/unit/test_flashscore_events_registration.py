@@ -88,6 +88,7 @@ def test_the_events_adapter_is_registered_for_match_detail_only() -> None:
         Capability.FIXTURES,
         Capability.LIVE_STATE,
         Capability.MATCH_DETAIL,
+        Capability.LINEUPS,
     }
 
 
@@ -123,6 +124,7 @@ def test_nothing_else_is_registered() -> None:
         (Source.FLASHSCORE, Capability.FIXTURES),
         (Source.FLASHSCORE, Capability.LIVE_STATE),
         (Source.FLASHSCORE, Capability.MATCH_DETAIL),
+        (Source.FLASHSCORE, Capability.LINEUPS),
         (Source.RUBISCORE, Capability.RATINGS),
         (Source.SCORES365, Capability.FIXTURES),
         (Source.SCORES365, Capability.LIVE_STATE),

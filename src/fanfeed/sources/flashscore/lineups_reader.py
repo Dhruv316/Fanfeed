@@ -153,6 +153,10 @@ class RawLineupParticipant:
     participant_name: str | None
     official: RawLineupBlock | None
     predicted: RawLineupBlock | None
+    # A13e: True when the participant has a `lineup` or `predictedLineup` KEY, whatever its value
+    # (an object, null). It tells an answer of the lineup query that holds no lineup (the key is
+    # there) from an answer of another query (no such key).
+    has_block_key: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -428,6 +432,7 @@ def read_raw_lineup_entries(raw: RawResponse) -> RawLineupEntries:
                 participant_name=name,
                 official=blocks[OFFICIAL_BLOCK_KEY],
                 predicted=blocks[PREDICTED_BLOCK_KEY],
+                has_block_key=OFFICIAL_BLOCK_KEY in values or PREDICTED_BLOCK_KEY in values,
             )
         )
     stage = mapping_of(event.get("eventStage")) or {}

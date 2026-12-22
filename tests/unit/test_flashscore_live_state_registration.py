@@ -91,8 +91,9 @@ def test_it_is_registered_for_live_state_only() -> None:
         Capability.FIXTURES,
         Capability.LIVE_STATE,
         Capability.MATCH_DETAIL,
+        Capability.LINEUPS,
     }
-    for capability in (Capability.FIXTURES, Capability.MATCH_DETAIL):
+    for capability in (Capability.FIXTURES, Capability.MATCH_DETAIL, Capability.LINEUPS):
         assert registry.adapter(Source.FLASHSCORE, capability) is not adapter
 
 
@@ -152,6 +153,7 @@ def test_the_other_registrations_are_still_present_and_unchanged() -> None:
         (Source.FLASHSCORE, Capability.FIXTURES),
         (Source.FLASHSCORE, Capability.LIVE_STATE),
         (Source.FLASHSCORE, Capability.MATCH_DETAIL),
+        (Source.FLASHSCORE, Capability.LINEUPS),
         (Source.RUBISCORE, Capability.RATINGS),
         (Source.SCORES365, Capability.FIXTURES),
         (Source.SCORES365, Capability.LIVE_STATE),

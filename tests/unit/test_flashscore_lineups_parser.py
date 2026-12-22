@@ -489,10 +489,11 @@ def _absent_body() -> dict[str, Any]:
     return body
 
 
-def test_made_up_participants_without_lineup_are_absent() -> None:
-    result = _parse_json(_absent_body())
-    assert result.availability is LineupAvailability.ABSENT
-    assert result.records == () and result.skipped == 0
+def test_made_up_participants_without_a_lineup_key_are_not_a_lineup_answer() -> None:
+    # A13d said absent. A13e: two real samples of other queries look like this (team statistics,
+    # form and table), so without any lineup key the answer is not a lineup answer: typed error.
+    with pytest.raises(SourceFormatError, match="not a lineup answer"):
+        _parse_json(_absent_body())
 
 
 def test_made_up_lineup_block_without_players_is_absent() -> None:
@@ -537,18 +538,20 @@ def test_participants_in_different_states_raise_naming_positions() -> None:
     assert "Arsenal" not in text and "Raya" not in text
 
 
-def test_official_wins_next_to_a_predicted_block_and_the_predicted_players_are_left_out() -> None:
+def test_a_predicted_block_next_to_an_official_one_makes_the_answer_predicted() -> None:
     # Made up: a predicted block grafted on an official participant (a shape no sample shows).
+    # A13d let the official block win; A13e reverses it: a predicted marker anywhere means the
+    # safest result, not official and no records.
     body = _json(OFFICIAL)
     predicted = _json(PREDICTED)
     first = _participants(body)[0]
     first["predictedLineup"] = copy.deepcopy(_participants(predicted)[0]["predictedLineup"])
     result = _parse_json(body)
-    assert result.availability is LineupAvailability.OFFICIAL
-    assert len(result.records) == 40
-    # 2 coaches, the coach of the grafted block, and its 11 predicted players.
-    assert result.skipped == 2 + 1 + 11
-    assert any("predicted block next to an official one" in line for line in result.warnings)
+    assert result.availability is LineupAvailability.PREDICTED
+    assert result.records == ()
+    # 2 coaches, the coach of the grafted block, and 40 official and 11 predicted players.
+    assert result.skipped == 2 + 1 + 40 + 11
+    assert any("predicted lineup" in line for line in result.warnings)
 
 
 def test_a_body_that_is_not_the_expected_structure_raises() -> None:
