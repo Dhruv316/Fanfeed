@@ -1,11 +1,30 @@
-"""Flags of the lineup update rules (A14a step 2): ONE table for codes, severity, message.
+"""Flags of the lineup update rules (A14a): ONE table for codes, severity and message.
 
-Same conventions as `event_update_flags`: the codes, their severity and their fixed message live
-in `LINEUP_FLAG_RULES` and nowhere else. A message never holds body text, a player name, an id or
-a value.
+Same conventions as `event_update_flags` (A14): the codes, their severity and their fixed message
+live in `LINEUP_FLAG_RULES` and nowhere else. A message never holds body text, a player name, an
+id or a value.
 
-- `ERROR` with `creates_hold`: a removal that is HELD, never written until confirmed.
-- `WARNING`: information only. It never creates a hold.
+- `ERROR` with `creates_hold`: the change is HELD, never written, until confirmed by more polls.
+- `WARNING`: information only. It never creates a hold and never blocks a write.
+
+THE CODES (all PROPOSALS).
+Hold codes:
+- `lineup_player_missing`: a stored player is missing from the new official lineup.
+- `lineup_mass_removal`: more than three players of one team (or a team with fewer than eleven
+  starters) would be removed at once: the whole removal is ONE hold, confirmed more slowly.
+- `lineup_shrank_after_kickoff`: a removal is pending but the match is not waiting for kickoff
+  any more (live, half time, finished, postponed, cancelled or kickoff passed): it is never
+  applied.
+Information codes:
+- `lineup_not_official`: the answer is predicted, absent or holds no records: nothing changes.
+- `lineup_incomplete`: a team has fewer than eleven starters in the official list.
+- `lineup_corrected`: fields of a stored entry were updated.
+- `lineup_shirt_number_deferred`: a shirt number is held by another entry of the team, so it is
+  not written yet (a later poll writes it once the number is free).
+- `lineup_shirt_number_unusable`: a shirt number is repeated inside the team's list or outside
+  0 to 99, so the entry is stored without one.
+- `lineup_duplicate_entry`: two records of one team have the same lineup key, the first is kept.
+- `hold_pending`, `hold_restarted`, `hold_cleared`, `hold_expired`: information about a hold.
 """
 
 from collections.abc import Mapping
@@ -18,20 +37,21 @@ from fanfeed.validate.fixture_flags import FlagSeverity
 
 
 class LineupFlagCode(StrEnum):
-    """Every flag of the lineup rules."""
+    """Every flag a lineup decision or a lineup poll can carry."""
 
-    PLAYER_MISSING = "lineup_player_missing"
-    MASS_REMOVAL = "lineup_mass_removal"
-    SHRANK_AFTER_KICKOFF = "lineup_shrank_after_kickoff"
-    NOT_OFFICIAL = "lineup_not_official"
-    INCOMPLETE = "lineup_incomplete"
+    LINEUP_NOT_OFFICIAL = "lineup_not_official"
+    LINEUP_INCOMPLETE = "lineup_incomplete"
+    LINEUP_PLAYER_MISSING = "lineup_player_missing"
+    LINEUP_MASS_REMOVAL = "lineup_mass_removal"
+    LINEUP_SHRANK_AFTER_KICKOFF = "lineup_shrank_after_kickoff"
+    LINEUP_CORRECTED = "lineup_corrected"
+    LINEUP_SHIRT_NUMBER_DEFERRED = "lineup_shirt_number_deferred"
+    LINEUP_SHIRT_NUMBER_UNUSABLE = "lineup_shirt_number_unusable"
+    LINEUP_DUPLICATE_ENTRY = "lineup_duplicate_entry"
+    HOLD_PENDING = "hold_pending"
+    HOLD_RESTARTED = "hold_restarted"
     HOLD_CLEARED = "hold_cleared"
     HOLD_EXPIRED = "hold_expired"
-    DUPLICATE_KEY = "lineup_duplicate_key"
-    DUPLICATE_NUMBER = "lineup_duplicate_number"
-    NUMBER_BLOCKED = "lineup_number_blocked"
-    UNKNOWN_TEAM = "lineup_unknown_team"
-    FOREIGN_ENTRY = "lineup_foreign_entry"
 
 
 @dataclass(frozen=True, slots=True)
@@ -53,27 +73,42 @@ def _info(message: str) -> LineupFlagRule:
 
 LINEUP_FLAG_RULES: Final[Mapping[LineupFlagCode, LineupFlagRule]] = MappingProxyType(
     {
-        LineupFlagCode.PLAYER_MISSING: _hold("a stored player is missing from the lineup"),
-        LineupFlagCode.MASS_REMOVAL: _hold("the lineup of a team shrank too much at once"),
-        LineupFlagCode.SHRANK_AFTER_KICKOFF: _hold("a player is missing after the kickoff"),
-        LineupFlagCode.NOT_OFFICIAL: _info("the answer holds no official lineup"),
-        LineupFlagCode.INCOMPLETE: _info("a team has too few starters"),
-        LineupFlagCode.HOLD_CLEARED: _info("the held player is back"),
-        LineupFlagCode.HOLD_EXPIRED: _info("a held removal was not confirmed in time"),
-        LineupFlagCode.DUPLICATE_KEY: _info("a player is listed twice, the first is used"),
-        LineupFlagCode.DUPLICATE_NUMBER: _info("a shared shirt number is left empty"),
-        LineupFlagCode.NUMBER_BLOCKED: _info(
-            "a shirt number of a held player is left empty for now"
+        LineupFlagCode.LINEUP_NOT_OFFICIAL: _info("the lineup is not official, nothing is stored"),
+        LineupFlagCode.LINEUP_INCOMPLETE: _info("a team has fewer than eleven starters"),
+        LineupFlagCode.LINEUP_PLAYER_MISSING: _hold(
+            "a stored player is missing from the official lineup"
         ),
-        LineupFlagCode.UNKNOWN_TEAM: _info("the answer names a team that is not in the match"),
-        LineupFlagCode.FOREIGN_ENTRY: _info("a stored entry of another source or team is ignored"),
+        LineupFlagCode.LINEUP_MASS_REMOVAL: _hold(
+            "many players would be removed at once or a team would have too few starters"
+        ),
+        LineupFlagCode.LINEUP_SHRANK_AFTER_KICKOFF: _hold(
+            "the lineup shrank but the match is not waiting for kickoff, so nothing is removed"
+        ),
+        LineupFlagCode.LINEUP_CORRECTED: _info("fields of a stored lineup entry were updated"),
+        LineupFlagCode.LINEUP_SHIRT_NUMBER_DEFERRED: _info(
+            "a shirt number is held by another player and is not written yet"
+        ),
+        LineupFlagCode.LINEUP_SHIRT_NUMBER_UNUSABLE: _info(
+            "a shirt number is repeated or out of range, so the entry has none"
+        ),
+        LineupFlagCode.LINEUP_DUPLICATE_ENTRY: _info(
+            "two entries of a team have the same key, the first is kept"
+        ),
+        LineupFlagCode.HOLD_PENDING: _info("a removal of this player is already held"),
+        LineupFlagCode.HOLD_RESTARTED: _info("an earlier hold of this player was replaced"),
+        LineupFlagCode.HOLD_CLEARED: _info(
+            "the held removal is dropped, the source is back to normal"
+        ),
+        LineupFlagCode.HOLD_EXPIRED: _info(
+            "a held removal was not confirmed in time and is dropped"
+        ),
     }
 )
 
 
 @dataclass(frozen=True, slots=True)
 class LineupFlag:
-    """One flag."""
+    """One flag on one decision or on a whole poll."""
 
     code: LineupFlagCode
 
@@ -87,4 +122,5 @@ class LineupFlag:
 
     @property
     def creates_hold(self) -> bool:
+        """True when this flag makes a change suspicious (so it is held, never written)."""
         return LINEUP_FLAG_RULES[self.code].creates_hold

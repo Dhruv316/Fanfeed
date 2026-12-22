@@ -23,7 +23,7 @@ SEED_NAME = "20261205120000_seed_teams_and_aliases.sql"
 NEW_NAME = "20261205150000_create_source_mappings.sql"
 NEW_PATH = MIGRATIONS / NEW_NAME
 EVENTS_NAME = "20261219120000_create_match_events.sql"  # A14c step 1
-LINEUPS_NAME = "20261221120000_create_match_lineups.sql"  # A14a step 1
+LINEUPS_NAME = "20261221120000_create_match_lineups.sql"  # A14a
 # SHA-256 of the two earlier migrations as they were before this build. They must never change.
 EARLIER_SHA256 = {
     FIRST_NAME: "469f78ba9b007b9b7f425ecf2d4ebad54c75d97cf7629f69f1bfa9999f136919",
@@ -102,7 +102,7 @@ def test_the_runner_lists_the_four_files_in_the_right_order() -> None:
 
 
 def test_the_runner_plans_only_the_new_file_when_the_earlier_two_are_applied() -> None:
-    first, seed, new, _events, _lineups = discover_migrations(MIGRATIONS)
+    first, seed, new, *_later = discover_migrations(MIGRATIONS)
     everything = [first, seed, new]
     assert plan_migrations(everything, {}) == everything
     applied = {first.version: first.checksum, seed.version: seed.checksum}

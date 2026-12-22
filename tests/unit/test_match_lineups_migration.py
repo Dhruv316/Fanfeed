@@ -1,6 +1,7 @@
-"""The `match_lineups` migration (A14a step 1). Static checks only: no database is reached.
+"""The `match_lineups` migration (A14a). Static checks only: no database is reached.
 
-What PostgreSQL really accepts and rejects is checked by
+The committed file is `supabase/migrations/20261221120000_create_match_lineups.sql`. Whether
+PostgreSQL accepts it, applies it twice and rejects bad rows is checked by
 `tests/integration/test_match_lineups_integration.py`. The text checks run on the SQL with every
 `--` comment removed.
 """
@@ -8,16 +9,45 @@ What PostgreSQL really accepts and rejects is checked by
 import re
 from pathlib import Path
 
-from fanfeed.db.migrate import FILE_NAME, compute_checksum, discover_migrations, plan_migrations
+from fanfeed.db.migrate import FILE_NAME, compute_checksum, discover_migrations
 from fanfeed.domain.enums import LineupRole, Source
 
-MIGRATIONS = Path(__file__).resolve().parents[2] / "supabase" / "migrations"
-NEW_NAME = "20261221120000_create_match_lineups.sql"
-NEW_PATH = MIGRATIONS / NEW_NAME
+ROOT = Path(__file__).resolve().parents[2]
+MIGRATIONS = ROOT / "supabase" / "migrations"
+NAME = "20261221120000_create_match_lineups.sql"
+PATH = MIGRATIONS / NAME
+EVENTS_NAME = "20261219120000_create_match_events.sql"
+# SHA-256 of the events migration as it was in build 47. A14a must not change it.
+EVENTS_SHA256 = "5026ca4c33364d252b4a098e88a10bb34ed0948b6a429f467ce913e4304d193b"
+COLUMNS = {
+    "id": "text",
+    "match_id": "text",
+    "team_id": "text",
+    "player_name": "text",
+    "lineup_key": "text",
+    "source_player_id": "text",
+    "role": "text",
+    "shirt_number": "smallint",
+    "position": "text",
+    "source": "text",
+    "created_at": "timestamptz",
+    "updated_at": "timestamptz",
+}
+CONSTRAINTS = [
+    "match_lineups_id_not_blank",
+    "match_lineups_entry_unique",
+    "match_lineups_role_valid",
+    "match_lineups_source_valid",
+    "match_lineups_shirt_number_range",
+    "match_lineups_player_name_clean",
+    "match_lineups_lineup_key_clean",
+    "match_lineups_source_player_id_clean",
+    "match_lineups_position_clean",
+]
 
 
 def code() -> str:
-    text = NEW_PATH.read_text(encoding="utf-8")
+    text = PATH.read_text(encoding="utf-8")
     return "\n".join(line.split("--", 1)[0] for line in text.splitlines()).lower()
 
 
@@ -25,97 +55,133 @@ def flat() -> str:
     return " ".join(code().split())
 
 
-def statements() -> list[str]:
-    return [" ".join(part.split()) for part in code().split(";") if part.strip()]
-
-
-def test_the_file_is_utf8_lf_only_and_git_keeps_it_byte_exact() -> None:
-    data = NEW_PATH.read_bytes()
-    assert not data.startswith(b"\xef\xbb\xbf")
+def test_the_file_is_clean_bytes_and_git_keeps_it_exact() -> None:
+    data = PATH.read_bytes()
+    assert not data.startswith(b"\xef\xbb\xbf") and b"\r" not in data
     data.decode("utf-8")
-    assert b"\r" not in data
     assert data.endswith(b"\n") and not data.endswith(b"\n\n")
-    attributes = (MIGRATIONS / ".gitattributes").read_text(encoding="utf-8")
-    assert f"{NEW_NAME} -text" in attributes.splitlines()
+    lines = (MIGRATIONS / ".gitattributes").read_text(encoding="utf-8").splitlines()
+    assert f"{NAME} -text" in lines
 
 
-def test_the_number_and_name_follow_the_sequence() -> None:
-    assert FILE_NAME.match(NEW_NAME) is not None
+def test_the_name_follows_the_numbering_and_the_runner_lists_it_last() -> None:
+    assert FILE_NAME.match(NAME) is not None
     found = discover_migrations(MIGRATIONS)
-    assert len(found) == 5
-    assert found[-1].path.name == NEW_NAME
-    assert found[-1].name == "create_match_lineups"
-    assert found[-1].checksum == compute_checksum(NEW_PATH.read_bytes())
-    applied = {migration.version: migration.checksum for migration in found[:-1]}
-    assert plan_migrations(found, applied) == [found[-1]]
+    assert found[-1].path.name == NAME and found[-1].name == "create_match_lineups"
+    assert found[-1].checksum == compute_checksum(PATH.read_bytes())
+    assert [m.path.name for m in found] == sorted(m.path.name for m in found)
 
 
-def test_the_statements_are_one_table_three_indexes_and_row_level_security() -> None:
-    assert [statement.split(" (")[0] for statement in statements()] == [
-        "create table if not exists public.match_lineups",
-        "create unique index if not exists match_lineups_shirt_number_unique "
-        "on public.match_lineups",
-        "create index if not exists match_lineups_match_idx on public.match_lineups",
-        "create index if not exists match_lineups_match_source_idx on public.match_lineups",
-        "alter table public.match_lineups enable row level security",
-    ]
+def test_the_earlier_events_migration_is_unchanged() -> None:
+    import hashlib
+
+    assert hashlib.sha256((MIGRATIONS / EVENTS_NAME).read_bytes()).hexdigest() == EVENTS_SHA256
 
 
-def test_no_policy_no_supabase_role_and_nothing_destructive() -> None:
-    sql = code()
+def test_the_top_comment_says_what_the_table_is() -> None:
+    top = []
+    for line in PATH.read_text(encoding="utf-8").splitlines():
+        if not line.startswith("--"):
+            break
+        top.append(line.lower())
+    text = " ".join(top)
     for word in (
-        "policy",
-        "grant ",
-        "revoke ",
-        "auth.",
-        "anon",
-        "authenticated",
-        "service_role",
-        "realtime",
-        "create extension",
-        "drop ",
-        "delete ",
-        "update ",
-        "insert ",
-        "truncate",
-        "cascade",
+        "match_lineups",
+        "snapshot",
+        "predicted",
+        "no policy",
+        "b09",
+        "b10",
+        "only removal",
     ):
-        assert word not in sql, word
+        assert word in text, word
 
 
-def test_the_columns_and_their_types() -> None:
-    body = code()[code().index("(") : code().index("\n);")]
-    columns = re.findall(r"^\s{4}(\w+) (text|smallint|timestamptz)\b", body, re.MULTILINE)
-    assert columns == [
-        ("id", "text"),
-        ("match_id", "text"),
-        ("team_id", "text"),
-        ("player_name", "text"),
-        ("lineup_key", "text"),
-        ("source_player_id", "text"),
-        ("role", "text"),
-        ("shirt_number", "smallint"),
-        ("position", "text"),
-        ("source", "text"),
-        ("created_at", "timestamptz"),
-        ("updated_at", "timestamptz"),
-    ]
-    assert "updated_at timestamptz not null," in body
-
-
-def test_the_checks_unique_constraint_foreign_keys_and_partial_index() -> None:
+def test_it_changes_no_other_table_and_has_no_destructive_statement() -> None:
     sql = flat()
-    roles = ", ".join(f"'{role.value}'" for role in LineupRole)
-    sources = ", ".join(f"'{source.value}'" for source in Source)
-    assert f"constraint match_lineups_role_valid check (role in ({roles}))" in sql
-    assert f"constraint match_lineups_source_valid check (source in ({sources}))" in sql
-    assert "shirt_number is null or shirt_number between 0 and 99" in sql
+    assert re.findall(r"create table if not exists (\S+)", sql) == ["public.match_lineups"]
+    assert not re.search(r"\b(drop|truncate|delete|insert|update|grant|revoke|create role)\b", sql)
+    assert "alter table public.match_lineups enable row level security" in sql
+    assert len(re.findall(r"\balter table\b", sql)) == 1
+    for other in ("matches", "teams", "match_events", "source_mappings", "leagues"):
+        assert f"alter table public.{other}" not in sql
+
+
+def test_plain_postgresql_only() -> None:
+    sql = flat()
+    for word in ("supabase", "auth.", "authenticated", "anon", "service_role", "pg_net", "vault"):
+        assert word not in sql, word
+    assert "begin;" not in sql and "commit;" not in sql
+    assert "gen_random_uuid()::text" in sql
+
+
+def test_every_statement_can_run_twice() -> None:
+    sql = code()
+    assert "create table if not exists" in sql
+    assert len(re.findall(r"create (?:unique )?index", sql)) == len(
+        re.findall(r"create (?:unique )?index if not exists", sql)
+    )
+    assert "create table public" not in sql
+
+
+def test_the_columns_and_types_are_exactly_the_documented_ones() -> None:
+    sql = code()
+    body = sql[sql.index("(") : sql.index("\n);")]
+    found = {}
+    for line in body.splitlines():
+        m = re.match(r"\s{4}(\w+) (text|smallint|timestamptz)\b", line)
+        if m and not line.strip().startswith("constraint"):
+            found[m.group(1)] = m.group(2)
+    assert found == COLUMNS
+
+
+def test_not_null_defaults_and_foreign_keys() -> None:
+    sql = flat()
+    assert "id text primary key default gen_random_uuid()::text" in sql
+    assert "match_id text not null references public.matches (id)" in sql
+    assert "team_id text not null references public.teams (id)" in sql
+    for column in ("player_name", "lineup_key", "role", "source"):
+        assert f"{column} text not null" in sql
+    for column in ("source_player_id text,", "shirt_number smallint,", "position text,"):
+        assert column in sql
+    assert "created_at timestamptz not null default now()" in sql
+    # `updated_at` has no default: only the application sets it, and only on a content change.
+    assert "updated_at timestamptz not null," in sql
+
+
+def test_the_named_constraints_are_present() -> None:
+    sql = code()
+    for name in CONSTRAINTS:
+        assert f"constraint {name} " in sql, name
+    assert "unique (match_id, source, team_id, lineup_key)" in flat()
+
+
+def test_the_checks_use_the_real_enum_values() -> None:
+    sql = code()
+    roles = re.search(r"constraint match_lineups_role_valid check \((.*?)\),?\n", sql)
+    assert roles is not None
+    assert re.findall(r"'([^']*)'", roles.group(1)) == [
+        LineupRole.STARTER.value,
+        LineupRole.BENCH.value,
+    ]
+    sources = re.search(r"constraint match_lineups_source_valid check \((.*?)\)\s*\)", sql, re.S)
+    assert sources is not None
+    assert set(re.findall(r"'([^']*)'", sources.group(1))) == {s.value for s in Source}
+    assert "shirt_number between 0 and 99" in flat()
+
+
+def test_the_partial_unique_index_and_the_read_indexes() -> None:
+    sql = flat()
     assert (
-        "constraint match_lineups_player_unique unique (match_id, source, team_id, lineup_key)"
-    ) in sql
-    assert "match_id text not null references public.matches (id)," in sql
-    assert "team_id text not null references public.teams (id)," in sql
-    assert (
+        "create unique index if not exists match_lineups_shirt_number_unique "
         "on public.match_lineups (match_id, source, team_id, shirt_number) "
-        "where shirt_number is not null"
-    ) in sql
+        "where shirt_number is not null;" in sql
+    )
+    assert "on public.match_lineups (match_id, source);" in sql
+    assert re.search(r"on public\.match_lineups \(match_id, team_id, role desc", sql)
+
+
+def test_row_level_security_is_on_and_there_is_no_policy() -> None:
+    sql = code()
+    assert "enable row level security" in sql
+    assert "create policy" not in sql and "force row level security" not in sql

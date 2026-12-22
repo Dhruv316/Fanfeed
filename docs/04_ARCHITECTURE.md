@@ -79,7 +79,9 @@ When the primary is down, the fallback fills what it can. Missing fields (assist
 - `match_events` (id, match, type: goal/card/substitution, minute, added time, team, player, assist player, card colour, player on, player off, status: valid or voided, `voided_at`, source, deterministic dedupe key, the source's own incident id, the raw kind text as the source wrote it, `created_at`, `updated_at`; unique on match and dedupe key)
 - Events are never deleted: a goal the source stops listing is marked `voided` (with `voided_at`) only after a confirming poll, and comes back to `valid` only after a confirming poll.
 - `player_ratings` (match, team, player, rating, source, updated_at)
-- `match_lineups` (match, team, player, role starter or bench, shirt number, position, source, updated_at)
+- `match_lineups` (id, match, team, `player_name`, `lineup_key`, `source_player_id` (nullable), role starter or bench, `shirt_number` (nullable, 0 to 99), `position` (nullable), source, `created_at`, `updated_at`; unique on match, source, team and `lineup_key`; unique on match, source, team and shirt number where the number is not null). A lineup is a CURRENT SNAPSHOT per match, source and team; sources coexist.
+- Lineup rules (A14a): a predicted or absent lineup is NEVER stored and never touches stored rows. Additions and updates apply at once. A stored player missing from a new official lineup is HELD, applied only after the confirming polls, and only while the match is not started and kickoff has not passed. That confirmed pre-kickoff removal is the ONLY DELETE path of the project; after kickoff nothing is ever removed.
+- A lineup key is the source's own player id; only a record without an id gets the name form `name:` + normalized name + `#` + shirt number (both real sources give ids).
 - `source_mappings` (source, source id -> internal id, for teams and matches)
 - `scrape_runs` (source, started, finished, ok, error)
 - `source_health` (source, state, last success, last failure)

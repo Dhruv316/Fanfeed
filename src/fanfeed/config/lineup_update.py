@@ -1,33 +1,45 @@
-"""Lineup update settings (A14a step 1): the numbers behind the lineup removal rule.
+"""Lineup update settings (A14a): the numbers behind the lineup update rules.
 
-A separate model, like `EventUpdateSettings`. A field is read from FANFEED_<FIELD>, for example
-FANFEED_LINEUP_REMOVAL_CONFIRM_POLLS. Nothing here is a secret and nothing here reads a clock or
-a database. Step 1 only DEFINES them; the rules of step 2 use them. They are not wired into the
-service yet (the lineup poll job is A14b).
+A separate model, like `EventUpdateSettings`, so the accepted settings stay as they were. A field
+is read from FANFEED_<FIELD>, for example FANFEED_LINEUP_REMOVAL_CONFIRM_POLLS. Nothing here is a
+secret and nothing here reads a clock or a database. The settings are not wired into the service
+yet (the lineup poll job is A14b).
 
-EVERY DEFAULT IS A PROPOSAL (A14a prompt): the owner may change it.
+EVERY DEFAULT IS A PROPOSAL: the owner may change it.
 """
 
 import os
 from collections.abc import Mapping
-from typing import Final
+from typing import Final, Self
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 
 from fanfeed.config.settings import SettingsError, variable_name
 
-# Polls (in a row, including the one that first sees it) needed to accept that a stored player
-# is no longer in the official lineup. At least 2: one poll must never remove a player.
+# Polls (in a row, including the one that first sees it) needed to confirm that a stored player
+# is really gone from the official lineup. Until then the removal is held.
 DEFAULT_LINEUP_REMOVAL_CONFIRM_POLLS: Final = 2
 MIN_LINEUP_REMOVAL_CONFIRM_POLLS: Final = 2
 MAX_LINEUP_REMOVAL_CONFIRM_POLLS: Final = 10
 
-# A hold that is not confirmed after this long expires (step 2 uses it with the `now` parameter).
+# Polls needed to confirm a MASS removal (the shrink guard). The poll that creates the hold is
+# the first; "confirmed twice" is read as two more agreeing polls, so 3 in all (a proposal).
+DEFAULT_LINEUP_MASS_REMOVAL_CONFIRM_POLLS: Final = 3
+MIN_LINEUP_MASS_REMOVAL_CONFIRM_POLLS: Final = 2
+MAX_LINEUP_MASS_REMOVAL_CONFIRM_POLLS: Final = 10
+
+# A hold that is not confirmed after this long expires (the rules use it with `now`).
 DEFAULT_LINEUP_HOLD_EXPIRY_SECONDS: Final = 600.0
 MIN_LINEUP_HOLD_EXPIRY_SECONDS: Final = 30.0
 MAX_LINEUP_HOLD_EXPIRY_SECONDS: Final = 3600.0
 
-PROPOSAL_FIELDS: Final = frozenset({"lineup_removal_confirm_polls", "lineup_hold_expiry_seconds"})
+PROPOSAL_FIELDS: Final = frozenset(
+    {
+        "lineup_removal_confirm_polls",
+        "lineup_mass_removal_confirm_polls",
+        "lineup_hold_expiry_seconds",
+    }
+)
 
 
 class LineupUpdateSettings(BaseModel):
@@ -39,6 +51,11 @@ class LineupUpdateSettings(BaseModel):
         default=DEFAULT_LINEUP_REMOVAL_CONFIRM_POLLS,
         ge=MIN_LINEUP_REMOVAL_CONFIRM_POLLS,
         le=MAX_LINEUP_REMOVAL_CONFIRM_POLLS,
+    )
+    lineup_mass_removal_confirm_polls: int = Field(
+        default=DEFAULT_LINEUP_MASS_REMOVAL_CONFIRM_POLLS,
+        ge=MIN_LINEUP_MASS_REMOVAL_CONFIRM_POLLS,
+        le=MAX_LINEUP_MASS_REMOVAL_CONFIRM_POLLS,
     )
     lineup_hold_expiry_seconds: float = Field(
         default=DEFAULT_LINEUP_HOLD_EXPIRY_SECONDS,
@@ -55,6 +72,15 @@ class LineupUpdateSettings(BaseModel):
             raise ValueError("a number is needed, not true or false")
         return value.strip() if isinstance(value, str) else value
 
+    @model_validator(mode="after")
+    def _mass_needs_at_least_the_normal_polls(self) -> Self:
+        if self.lineup_mass_removal_confirm_polls < self.lineup_removal_confirm_polls:
+            raise ValueError(
+                "lineup_mass_removal_confirm_polls must not be smaller than "
+                "lineup_removal_confirm_polls"
+            )
+        return self
+
 
 def load_lineup_update_settings(env: Mapping[str, str] | None = None) -> LineupUpdateSettings:
     """Read the lineup update settings from `env` (default: the process environment)."""
@@ -69,6 +95,10 @@ def load_lineup_update_settings(env: Mapping[str, str] | None = None) -> LineupU
     except ValidationError as exc:
         problems = []
         for error in exc.errors():
-            field_name = str(error["loc"][0])
-            problems.append(f"{variable_name(field_name)}: {error['msg']} (got {error['input']!r})")
+            location = error["loc"]
+            if location:
+                name = variable_name(str(location[0]))
+                problems.append(f"{name}: {error['msg']} (got {error['input']!r})")
+            else:
+                problems.append(str(error["msg"]))
         raise SettingsError("Invalid configuration. " + "; ".join(problems)) from exc

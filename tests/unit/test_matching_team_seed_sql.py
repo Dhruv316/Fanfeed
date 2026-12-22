@@ -44,7 +44,7 @@ NEW_PATH = MIGRATIONS / MIGRATION_FILE_NAME
 # The migration of A08a part 2 comes after this one (its own tests: test_source_mappings_migration).
 MAPPINGS_NAME = "20261205150000_create_source_mappings.sql"
 EVENTS_NAME = "20261219120000_create_match_events.sql"  # A14c step 1
-LINEUPS_NAME = "20261221120000_create_match_lineups.sql"  # A14a step 1
+LINEUPS_NAME = "20261221120000_create_match_lineups.sql"  # A14a
 # SHA-256 of the first migration as it was before this build (A04). It must never change.
 FIRST_SHA256 = "469f78ba9b007b9b7f425ecf2d4ebad54c75d97cf7629f69f1bfa9999f136919"
 # SHA-256 of the real Flashscore samples as they were before this build.
@@ -260,7 +260,7 @@ def test_the_runner_lists_the_new_file_after_the_first_one() -> None:
 
 
 def test_the_runner_plans_only_the_new_file_when_the_first_is_applied() -> None:
-    first, new, _mappings, _events, _lineups = discover_migrations(MIGRATIONS)
+    first, new, *_later = discover_migrations(MIGRATIONS)
     assert plan_migrations([first, new], {}) == [first, new]
     assert plan_migrations([first, new], {first.version: first.checksum}) == [new]
     both = {first.version: first.checksum, new.version: new.checksum}

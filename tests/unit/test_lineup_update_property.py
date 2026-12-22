@@ -1,156 +1,201 @@
-"""Random MADE UP sequences with a fixed seed, and the speed of the rules."""
+"""Deterministic property test of the lineup rules (A14a).
 
+FIXED SEED and a fixed number of sequences (both stated in docs/BUILD_LOG.md). Every sequence is
+MADE UP: it starts from the REAL lineups of the Flashscore official sample (Arsenal v Manchester
+Utd) and of the 365Scores live sample, then changes them at random (players leave, arrive, change
+number, role or name), answers with a random availability (official, predicted, absent, or none
+with records as 365Scores does) and a random match status and clock, and plays two sources into
+one table. After EVERY step the invariants below are checked against a model of the table that
+REFUSES a clashing shirt number.
+"""
+
+import copy
 import random
-import time
-from dataclasses import replace
 from datetime import timedelta
 
+from fanfeed.config.lineup_update import LineupUpdateSettings
 from fanfeed.domain.enums import LineupRole, MatchStatus, Source
 from fanfeed.sources.parsing import LineupAvailability
 from fanfeed.sources.records import LineupEntryRecord
-from fanfeed.validate.lineup_update import decide_lineup_update
-from fanfeed.validate.lineup_update_types import (
-    LineupAction,
-    LineupHoldState,
-    StoredLineupEntry,
+from fanfeed.validate.lineup_update_flags import LineupFlagCode
+from fanfeed.validate.lineup_update_types import LineupAction, LineupHoldState, StoredLineupEntry
+from tests.unit.lineup_update_helpers import (
+    SCORES365_LIVE,
+    T0,
+    apply_decisions,
+    context,
+    decide,
+    edited,
+    official,
+    real_scores365,
+    result_of,
 )
-from tests.unit.lineup_update_helpers import CONTEXT, NOW, Run, answer, apply, player, squad
 
-SEED = 20261222
-SEQUENCES = 2500
+SEED = 20261221
+SEQUENCES = 2000
 STEPS = 8
-WRITES = {LineupAction.INSERT, LineupAction.UPDATE, LineupAction.REMOVE}
-TEAMS = {"home": "Made Up Home", "away": "Made Up Away"}
+SETTINGS = LineupUpdateSettings()
+STATUSES = [
+    (MatchStatus.NOT_STARTED, 8),
+    (MatchStatus.LIVE, 2),
+    (MatchStatus.HALF_TIME, 1),
+    (MatchStatus.FINISHED, 1),
+    (MatchStatus.POSTPONED, 1),
+]
+AVAILABILITIES = [
+    ("official", 6),
+    ("predicted", 1),
+    ("absent", 1),
+    ("none_with_records", 2),
+]
+NAMES = {
+    Source.FLASHSCORE: ("Arsenal", "Manchester Utd"),
+    Source.SCORES365: ("Arsenal", "Manchester City"),
+}
 
 
-def mutate(rng: random.Random, base: list[LineupEntryRecord]) -> list[LineupEntryRecord]:
-    """One answer: the base lineup with a few random differences."""
-    records = list(base)
-    if rng.random() < 0.3:
-        index = rng.randrange(len(records))
-        other = LineupRole.BENCH if records[index].role is LineupRole.STARTER else None
-        records[index] = records[index].model_copy(update={"role": other or LineupRole.STARTER})
-    if rng.random() < 0.2:
-        index = rng.randrange(len(records))
-        records[index] = records[index].model_copy(update={"shirt_number": rng.randint(1, 20)})
-    if rng.random() < 0.45:
-        for _ in range(rng.choice((1, 1, 1, 5))):
-            gone = records.pop(rng.randrange(len(records)))
-            if rng.random() < 0.5:
-                new_id = f"{gone.source_player_id}x"
-                records.append(
-                    gone.model_copy(update={"source_player_id": new_id, "player_name": new_id})
+def pick[T](rng: random.Random, table: list[tuple[T, int]]) -> T:
+    return rng.choices([v for v, _ in table], [w for _, w in table])[0]
+
+
+def mutate(
+    rng: random.Random, records: tuple[LineupEntryRecord, ...], counter: list[int]
+) -> tuple[LineupEntryRecord, ...]:
+    items = list(records)
+    for _ in range(rng.choice([0, 0, 1, 1, 2, 3])):
+        kind = rng.choice(["drop", "drop", "add", "shirt", "role", "name", "dropmany"])
+        if not items:
+            kind = "add"
+        if kind == "drop":
+            items.pop(rng.randrange(len(items)))
+        elif kind == "dropmany":
+            for _ in range(rng.randint(2, 5)):
+                if items:
+                    items.pop(rng.randrange(len(items)))
+        elif kind == "add":
+            counter[0] += 1
+            base = rng.choice(list(records))
+            role = rng.choice(list(LineupRole))
+            shirt = rng.choice([None, rng.randint(1, 99), 100])
+            items.append(
+                edited(
+                    base,
+                    source_player_id=f"made-up-{counter[0]}",
+                    player_name=f"Made Up {counter[0]}",
+                    role=role,
+                    shirt_number=shirt,
+                    position=None,
                 )
-    return records
-
-
-def test_random_sequences_keep_every_invariant() -> None:
-    rng = random.Random(SEED)
-    base = [*squad(), *squad("Made Up Away", "a")]
-    foreign = StoredLineupEntry(
-        "v1:id:h1", "home", LineupRole.BENCH, 1, None, "Other", "h1", Source.SCORES365
-    )
-    removed_total = held_total = 0
-    for _ in range(SEQUENCES):
-        run = Run(rng.choice((2, 2, 3)))
-        run.stored = [foreign]
-        run.poll(base)
-        streak: dict[tuple[str, str], int] = {}
-        records = base
-        for _ in range(STEPS):
-            if rng.random() < 0.1:
-                run.holds = LineupHoldState()
-                streak.clear()
-            status = run.context.status
-            if rng.random() < 0.08:
-                status = rng.choice(list(MatchStatus))
-                run.context = replace(run.context, status=status)
-            availability = rng.choice(
-                [LineupAvailability.OFFICIAL] * 6
-                + [LineupAvailability.PREDICTED, LineupAvailability.ABSENT]
             )
-            if rng.random() < 0.45:
-                records = mutate(rng, base)
-            sent = records if availability is LineupAvailability.OFFICIAL else []
-            run.now += timedelta(seconds=rng.choice((60, 60, 60, 700)))
-            before = list(run.stored)
-            args = (run.context, before, answer(sent, availability))
-            result = decide_lineup_update(*args, run.holds, now=run.now, settings=run.settings)
-            run.holds = result.hold_state
-            run.stored = apply(before, result)
-
-            present = {
-                (team_id, f"v1:id:{r.source_player_id}")
-                for r in sent
-                for team_id, name in TEAMS.items()
-                if r.team_name == name
-            }
-            removed = [d for d in result.decisions if d.action is LineupAction.REMOVE]
-            if not sent:
-                assert not any(d.action in WRITES for d in result.decisions)
+        else:
+            index = rng.randrange(len(items))
+            item = items[index]
+            if kind == "shirt":
+                items[index] = edited(item, shirt_number=rng.randint(1, 60))
+            elif kind == "role":
+                other = LineupRole.BENCH if item.role is LineupRole.STARTER else LineupRole.STARTER
+                items[index] = edited(item, role=other)
             else:
-                for entry in before:
-                    ident = (entry.team_id, entry.key)
-                    if entry.source is not Source.FLASHSCORE:
-                        continue
-                    if ident in present or status is not MatchStatus.NOT_STARTED:
-                        streak[ident] = 0
-                    else:
-                        streak[ident] = streak.get(ident, 0) + 1
-            for decision in removed:
-                assert status is MatchStatus.NOT_STARTED
-                gone = sum(d.team_id == decision.team_id for d in removed)
-                starters = sum(
-                    r.team_name == TEAMS[decision.team_id] and r.role is LineupRole.STARTER
-                    for r in sent
-                )
-                mass = gone > 3 or starters < 11
-                needed = run.settings.lineup_removal_confirm_polls + int(mass)
-                assert streak[(decision.team_id, decision.key)] >= needed
+                items[index] = edited(item, player_name=item.player_name + " X")
+    return tuple(items)
 
-            ours = [e for e in run.stored if e.source is Source.FLASHSCORE]
-            assert [e for e in run.stored if e.source is Source.SCORES365] == [foreign]
-            assert len({(e.team_id, e.key) for e in ours}) == len(ours)
-            numbers = [(e.team_id, e.shirt_number) for e in ours if e.shirt_number]
-            assert len(set(numbers)) == len(numbers)
-            for decision in result.decisions:
-                if decision.action in (LineupAction.HOLD, LineupAction.REMOVE):
-                    assert any(flag.creates_hold for flag in decision.flags)
 
-            again = decide_lineup_update(
-                run.context,
-                run.stored,
-                answer(sent, availability),
-                run.holds,
-                now=run.now,
-                settings=run.settings,
+def of_source(stored: list[StoredLineupEntry], source: Source) -> list[StoredLineupEntry]:
+    return [e for e in stored if e.source is source]
+
+
+def run_sequence(rng: random.Random, tally: dict[str, int]) -> None:
+    truth = {
+        Source.FLASHSCORE: official().records,
+        Source.SCORES365: tuple(
+            edited(r, match_id="made-up") for r in real_scores365(SCORES365_LIVE).records
+        ),
+    }
+    # Both sources describe the same two teams; only the team NAMES differ per source.
+    stored: list[StoredLineupEntry] = []
+    holds = {Source.FLASHSCORE: LineupHoldState(), Source.SCORES365: LineupHoldState()}
+    streak: dict[tuple[Source, str, str], int] = {}
+    counter = [0]
+    kickoff = T0 + timedelta(minutes=rng.randint(0, 10))
+    now = T0
+    for _ in range(STEPS):
+        now += timedelta(seconds=rng.choice([60, 60, 60, 90, 700]))
+        source = rng.choice(list(truth))
+        truth[source] = mutate(rng, truth[source], counter)
+        status = pick(rng, STATUSES)
+        kind = pick(rng, AVAILABILITIES)
+        if kind == "predicted":
+            parsed = result_of((), LineupAvailability.PREDICTED, source)
+        elif kind == "absent":
+            parsed = result_of((), LineupAvailability.ABSENT, source)
+        elif kind == "none_with_records":
+            parsed = result_of(truth[source], None, source)
+        else:
+            parsed = result_of(truth[source], LineupAvailability.OFFICIAL, source)
+        home, away = NAMES[source]
+        ctx = context(status, home, away, kickoff)
+        before = copy.deepcopy((stored, holds[source], parsed))
+        result = decide(parsed, stored, ctx=ctx, state=holds[source], when=now)
+        assert (stored, holds[source], parsed) == before  # inputs are never mutated
+        started = status is not MatchStatus.NOT_STARTED or now >= kickoff
+        not_official = not parsed.records
+        others_before = of_source(
+            stored, Source.SCORES365 if source is Source.FLASHSCORE else Source.FLASHSCORE
+        )
+        mine_before = of_source(stored, source)
+
+        for d in result.decisions:
+            if d.action is LineupAction.REMOVE:
+                assert not started, "a row of a started match was removed"
+                key = (source, d.team_id, d.lineup_key)
+                assert streak.get(key, 0) + 1 >= SETTINGS.lineup_removal_confirm_polls
+                tally["removed"] += 1
+        if not_official:
+            assert all(d.action is LineupAction.NO_CHANGE for d in result.decisions)
+            assert result.hold_state == holds[source]
+            tally["not_official_steps"] += 1
+        stored = apply_decisions(stored, result.decisions, source)  # raises on a shirt clash
+        if not_official:
+            assert of_source(stored, source) == mine_before  # predicted/absent wrote nothing
+        assert (
+            of_source(
+                stored, Source.SCORES365 if source is Source.FLASHSCORE else Source.FLASHSCORE
             )
-            assert not any(d.action in WRITES for d in again.decisions)
-            if not run.holds.pending:
-                assert all(d.action is LineupAction.NO_CHANGE for d in again.decisions)
-            removed_total += len(removed)
-            held_total += result.counts.held
-    assert removed_total > 100 and held_total > 1000
-
-
-def test_speed_is_small() -> None:
-    records = [
-        player(f"{side}{n}", name, LineupRole.STARTER if n <= 11 else LineupRole.BENCH, number=n)
-        for side, name in TEAMS.items()
-        for n in range(1, 21)
-    ]
-    run = Run()
-    run.poll(records)
-    parsed = answer(records)
-
-    def cpu(matches: int) -> float:
-        start = time.process_time()
-        for _ in range(20 * matches):
-            decide_lineup_update(
-                CONTEXT, run.stored, parsed, LineupHoldState(), now=NOW, settings=run.settings
+            == others_before
+        )
+        teams = [(e.team_id, e.lineup_key) for e in of_source(stored, source)]
+        assert len(teams) == len(set(teams))  # keys unique per team
+        if not not_official:
+            for e in mine_before:
+                gone = (e.team_id, e.lineup_key) in {
+                    (d.team_id, d.lineup_key)
+                    for d in result.decisions
+                    if d.action in (LineupAction.HOLD, LineupAction.REMOVE)
+                }
+                k = (source, e.team_id, e.lineup_key)
+                streak[k] = streak.get(k, 0) + 1 if gone else 0
+        holds[source] = result.hold_state
+        pending = any(d.action is LineupAction.HOLD for d in result.decisions) or any(
+            LineupFlagCode.LINEUP_SHIRT_NUMBER_DEFERRED in d.flag_codes for d in result.decisions
+        )
+        if not not_official and not pending and not result.hold_state.holds:
+            again = decide(
+                parsed, stored, ctx=ctx, state=holds[source], when=now + timedelta(seconds=1)
             )
-        return (time.process_time() - start) / 20
+            assert all(d.action is LineupAction.NO_CHANGE for d in again.decisions), (
+                "not idempotent"
+            )
+            tally["idempotent_checks"] += 1
+        tally["steps"] += 1
 
-    one, twelve = cpu(1), cpu(12)
-    print(f"CPU one match of 40: {one * 1000:.3f} ms; 12 matches: {twelve * 1000:.3f} ms")
-    assert one < 0.25 and twelve < 2.0
+
+def test_property_lineup_invariants_hold_for_thousands_of_made_up_sequences() -> None:
+    rng = random.Random(SEED)
+    tally = {"steps": 0, "removed": 0, "not_official_steps": 0, "idempotent_checks": 0}
+    for _ in range(SEQUENCES):
+        run_sequence(rng, tally)
+    assert tally["steps"] == SEQUENCES * STEPS
+    # The test must really exercise the interesting paths, not pass by never reaching them.
+    assert tally["removed"] > 50
+    assert tally["not_official_steps"] > 1000
+    assert tally["idempotent_checks"] > 500

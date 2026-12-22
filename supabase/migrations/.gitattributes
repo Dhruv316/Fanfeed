@@ -7,5 +7,5 @@
 20261205150000_create_source_mappings.sql -text
 # Same rule for the match_events migration (A14c step 1): byte-exact, LF only.
 20261219120000_create_match_events.sql -text
-# Same rule for the match_lineups migration (A14a step 1): byte-exact, LF only.
+# Same rule for the match_lineups migration (A14a): byte-exact, LF only.
 20261221120000_create_match_lineups.sql -text

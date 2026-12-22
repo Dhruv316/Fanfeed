@@ -1,64 +1,55 @@
-"""The identity of a lineup entry (A14a step 1): the lineup key. Pure, nothing else.
+"""The lineup key (A14a): the identity of one lineup entry inside a match, a source and a team.
 
-`lineup_key` gives the key of ONE lineup record; `lineup_keys` does it for a whole list, in list
-order, and is what callers use. The key identifies a player INSIDE one match and one team. The
-match, the source and the team are NOT in the key: they are columns of `match_lineups`, and the
-database's unique constraint is (match, source, team, key).
+PURE. No I/O, no clock, no randomness. The same inputs always give the same key.
 
-TWO FORMS, readable text with a version prefix (not a hash):
-- id form, when the source gives a player id: `v1:id:<source player id>`.
-- name form, only when it gives none: `v1:name:<name key>|<shirt number>`. The name is the A08
-  `name_key` (accents, case and punctuation removed). It holds only letters, digits and spaces,
-  so `|` cannot occur in it and the text is unambiguous. A missing shirt number gives an empty
-  part.
+THE RULE
+1. The source gives a player id: the key IS that id, exactly as the source writes it (spaces at
+   the ends removed).
+2. No id: the key is `name:` + the normalized player name + `#` + the shirt number (or `-` when
+   there is none). The normalized name is the A08 `name_key` (NFKD, case folding, accents and
+   punctuation removed, spaces collapsed).
 
-Nothing depends on the platform, the locale, the environment or Python's `hash()`. The A08 name
-key uses the Unicode tables of the pinned Python version.
+The `name:` prefix keeps the two forms apart: an id that starts with `name:` is refused
+(`LineupKeyError`), so an id can never be mistaken for the name form. A name that holds no letter
+and no digit has no key and is refused too.
 
-A change of ANY rule here changes stored keys, so it is a DATA MIGRATION: the golden tests pin
-the algorithm on purpose.
+WHICH SOURCE USES WHICH FORM (evidence: the real samples, docs/BUILD_LOG.md "A14a")
+- Flashscore: the ID form. Every one of the 46 + 40 + 40 official records in the three real
+  samples has a `source_player_id` (the parser cannot build a record without one).
+- 365Scores: the ID form. Every one of the 46 + 40 records of the two real samples has one.
+- The name form is the fallback for a source that gives no id (none of the real samples needs it).
 
-KNOWN WEAKNESS of the name form: a corrected name (one that normalizes differently) or a
-corrected shirt number gives a new key, so it looks like a removal plus an addition. The
-confirmation rule of step 2 handles the removal.
-
-The helper does not judge duplicates: two equal keys in one team stay two equal keys (the save
-rules decide, and the database refuses the second row).
-
-Errors never hold a name or other body text, only the position in the list.
+KNOWN WEAKNESS OF THE NAME FORM. The key holds the name AND the shirt number, so a corrected name
+or a corrected shirt number gives another key. It looks like a removal plus an addition: the new
+entry is inserted at once and the old one is held and removed only after the confirming polls
+(the removal rule). A wrong key can therefore never delete a player by itself. With the ID form
+a correction of the name, the shirt number, the position or the role stays an update of the same
+entry.
 """
 
-from collections.abc import Sequence
 from typing import Final
 
 from fanfeed.matching.name_key import name_key
-from fanfeed.sources.records import LineupEntryRecord
 
-KEY_VERSION: Final = "v1"
-
-
-class LineupIdentityError(ValueError):
-    """A lineup record cannot get a key. The text never holds a name or any body text."""
+NAME_FORM_PREFIX: Final = "name:"
+NO_SHIRT: Final = "-"
 
 
-def lineup_key(record: LineupEntryRecord) -> str:
-    """The key of one record. Raises `LineupIdentityError` when nothing identifies the player:
-    no id, no letter or digit in the name, and no shirt number."""
-    if record.source_player_id is not None:
-        return f"{KEY_VERSION}:id:{record.source_player_id}"
-    name = name_key(record.player_name)
-    number = "" if record.shirt_number is None else str(record.shirt_number)
-    if not name and not number:
-        raise LineupIdentityError("no player id, no usable name and no shirt number")
-    return f"{KEY_VERSION}:name:{name}|{number}"
+class LineupKeyError(ValueError):
+    """A lineup entry cannot get a key. The text never holds a name or an id."""
 
 
-def lineup_keys(records: Sequence[LineupEntryRecord]) -> tuple[str, ...]:
-    """The keys of a whole list, one per record, in the order of `records`."""
-    keys: list[str] = []
-    for position, record in enumerate(records):
-        try:
-            keys.append(lineup_key(record))
-        except LineupIdentityError as exc:
-            raise LineupIdentityError(f"lineup entry at position {position}: {exc}") from exc
-    return tuple(keys)
+def lineup_key(
+    *, source_player_id: str | None, player_name: str, shirt_number: int | None = None
+) -> str:
+    """The key of one lineup entry. See the module text for the rule."""
+    if source_player_id is not None and source_player_id.strip():
+        player_id = source_player_id.strip()
+        if player_id.startswith(NAME_FORM_PREFIX):
+            raise LineupKeyError("a source player id must not start with the name form prefix")
+        return player_id
+    normalized = name_key(player_name)
+    if not normalized:
+        raise LineupKeyError("the player name has no letter or digit, so it has no key")
+    shirt = NO_SHIRT if shirt_number is None else str(shirt_number)
+    return f"{NAME_FORM_PREFIX}{normalized}#{shirt}"
