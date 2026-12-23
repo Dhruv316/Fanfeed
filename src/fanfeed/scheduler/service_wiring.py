@@ -5,7 +5,8 @@ WHAT IT BUILDS
   `CurlFetcher` inside), the Flashscore fixtures, live state and events adapters on the Flashscore
   fetcher. With `from_samples` it builds `ReplayFetcher`s over the real saved samples instead
   (the events sample is served only for the event id it belongs to, any other id gets the typed
-  empty-result error), and the network client is never imported.
+  empty-result error), and the network client is never imported. (A14b step 2) The samples side
+  also holds a lineups adapter on its own replay; nothing reads it yet (no lineups handler).
 - `build_runner`: the A09a `Runner` with the fixtures refresh and the live poll handlers on the
   APPLICATION's pool, and (A14d step 3) the events poll handler when `FANFEED_EVENTS_ENABLED` is
   true; the events adapter is built on the SAME Flashscore fetcher as the other Flashscore
@@ -49,6 +50,7 @@ from fanfeed.pipeline.load_fixtures_command import (
     CommandError,
     build_samples_access,
     build_samples_events,
+    build_samples_lineups,
 )
 from fanfeed.scheduler.clock import RunnerClock, SystemClock
 from fanfeed.scheduler.due_jobs import JobKind, RandomSource
@@ -77,6 +79,7 @@ from fanfeed.scheduler.runner import Runner
 from fanfeed.scheduler.service_status import SchedulerState, SchedulerStatusHolder
 from fanfeed.scheduler.supervisor import RunnerFactory, RunnerSupervisor
 from fanfeed.shared.redact import secret_parts
+from fanfeed.sources.capabilities import LineupsProvider
 from fanfeed.sources.fetch.protocol import Fetcher
 from fanfeed.sources.flashscore.events_adapter import FlashscoreEventsAdapter
 from fanfeed.sources.flashscore.live_state_adapter import FlashscoreLiveStateAdapter
@@ -118,6 +121,8 @@ class SourceSide:
     aclose: Callable[[], Awaitable[None]]
     fetchers: Mapping[Source, Fetcher]
     events: EventsSource | None = None
+    # A14b step 2: set only by the samples side. The network side gets it with the handler.
+    lineups: LineupsProvider | None = None
 
 
 def _latest_sample(samples_dir: Path, what: str, state: str) -> str:
@@ -153,13 +158,16 @@ def _build_samples_side(samples_dir: Path) -> SourceSide:
     )
 
     events, close_events = build_samples_events(samples_dir)
+    lineups, close_lineups = build_samples_lineups(samples_dir)
 
     async def aclose() -> None:
         await fixtures.aclose()
         await live_replay.aclose()
         await close_events()
+        await close_lineups()
 
-    return SourceSide(fixtures, FlashscoreLiveStateAdapter(live_replay), aclose, {}, events)
+    live = FlashscoreLiveStateAdapter(live_replay)
+    return SourceSide(fixtures, live, aclose, {}, events, lineups)
 
 
 def _build_network_side(settings: Settings) -> SourceSide:

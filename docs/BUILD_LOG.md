@@ -9730,9 +9730,72 @@ The full rule 4 line as ONE command (pytest was split because of a time limit he
 4. A planning lookahead set below the lineup lead (possible: minimum 1 h) would shorten the window; step 2 should note or check it.
 5. What the real `dlie2` answer is before publication is still not observed (A13e).
 
+## A14b step 2: planner change and dev switch (build 49)
+
+**Environment.** I could run code and ruff (Linux, Python 3.13). A local PostgreSQL 16 was available. Internet: package hosts only; no source site was contacted.
+
+### What changed
+- `scheduler/due_jobs.py`: `JobKind.LINEUPS_POLL` (`lineups_poll`, Flashscore), `LineupsPlanning` (settings and the lineup windows), `lineups_wanted`, optional `lineups` argument of `plan_due_jobs`.
+- `scheduler/runner.py`: optional `lineups_settings`; the runner keeps the cached planning rows and computes `plan_lineup_windows` for each tick's `now`. No new query.
+- `pipeline/load_fixtures_command.py`: `build_samples_lineups` and the two sample names and predicted id.
+- `scheduler/service_wiring.py`: `SourceSide.lineups`, set by the SAMPLES side only (and closed with it). The network side gets it with the handler (step 4). Nothing reads it yet.
+- `tests/fakes/runner_fakes.py`: `make_runner` takes `lineups_settings`.
+- New tests: `tests/unit/test_lineups_poll_planner.py`, `tests/unit/test_lineups_dev_switch.py` (34 tests together).
+- No handler, registration, health, settings, parser, adapter or replay fetcher change. No new dependency. The service wiring does NOT pass `lineups_settings` to the runner yet, so the running service never plans the job (it logs once `job_kind_ignored` for `lineups_poll` when the scheduler is on).
+
+### How the planner decides `lineups_poll`
+It is planned only when the `lineups` input is given, `lineups_enabled` is true and at least one lineup window of step 1 is open (a match without a Flashscore id has a closed window). One key: kind plus source, no match id. It does not depend on the watch windows. A new key gets a random first phase over the longest step; each later step is `search interval x (1 + u x jitter fraction)`, 120 to 132 s at defaults. Stored lineups are not known to the planner. When the last window closes the key is dropped. A restart is safe.
+
+Keys are processed in sorted order and `lineups_poll` sorts before `live_poll` and `ratings_poll`. So with a sequential random source, while a lineup window is open, the random PHASES of later keys differ from a run without it (the same effect A14d recorded for `events_poll`). Rules, intervals and bounds are unchanged; with no open window even the draws are identical (both tested).
+
+### Earlier tests changed (2, both list every job kind; only the expected lists grew)
+`tests/unit/test_runner_jobs.py::test_a_kind_without_a_handler_is_ignored_with_one_log_line` and `::test_snapshot_is_plain_data_that_json_can_write`. No planner test changed. No test weakened or deleted.
+
+### Dev switch
+| Event id | Sample served | Where the id comes from | Outcome after parsing |
+|---|---|---|---|
+| `byL7b0nn` | `lineups_not_started_20261220-153544.json` (Arsenal v Manchester Utd) | the sample's own request URL in `_notes.md`, read at run time | official, 40 records |
+| `OK3mBwWi` | `lineups_lineup_unpublished_20261219-151852.json` (Liverpool v Tottenham) | NO `_notes.md` entry: the A13a match page URL (`?mid=`), also the `eventId` in the companion `...151849.html` (tested) | predicted, 0 records |
+| any other | none: typed empty-result error | | |
+
+`tUkaf7Sj` (finished) and `Y1N6nuy1` (live) also hold official lineups but are not served: the step asked for one official and one predicted sample. No replay fetcher change was needed: the adapter asks one URL per event id, so URL routes with `unrouted="empty_result"` serve by event id.
+
+**Relation to the events switch.** Events and lineups are ONE `dlie2` answer (A13a). Each adapter has its own replay fetcher, so the rules cannot conflict and the events switch is unchanged: it serves `byL7b0nn` too (a valid empty event list, checked), and `OK3mBwWi` stays unknown to it. The predicted sample came from a query whose URL is not known; serving it on the `dlie2` URL is a rehearsal device and does NOT show that the real `dlie2` answers that way.
+
+The production refusal of `SOURCES_FROM_SAMPLES` is unchanged. With the switch on, the service now also needs the two lineup samples to start.
+
+### Real output of the checks
+Full line with `TEST_DATABASE_URL` set (database tests included):
+```
+uv sync --locked                      -> Checked 37 packages
+uv run ruff check .                   -> All checks passed!
+uv run ruff format --check .          -> 529 files already formatted
+uv run mypy .                         -> Success: no issues found in 511 source files
+uv run pytest                         -> 1 failed, 7630 passed, 14 skipped, 39 errors
+uv run python -m fanfeed.tools.samples check -> No rule violations (run separately; the chain stops at pytest)
+```
+Without a database (as on a machine with no `TEST_DATABASE_URL`): `pytest` -> 7377 passed, 268 skipped, 39 errors (step 1: 7343 passed, 268 skipped, 39 errors).
+
+- The 39 errors are the known `HANDMADE_small.har` ones.
+- The 1 failure is `test_events_wired_service_integration.py::test_with_events_switched_off_...` at `assert pool_is_closed(...)`. It is intermittent and NOT caused by this step: running that file 3 times gave 1 failure and 2 passes, on this build and on an untouched copy of the input build alike. Not fixed (outside this step).
+- Fixtures: 287 files under `tests/fixtures/`, SHA-256 before and after identical.
+- Service: `/health` answered 200 with the scheduler off, and on with samples against a local database; same JSON key set and job list as the input build.
+
+### What was NOT verified
+The owner's cmd chain and Windows. Render. Anything live. A real `dlie2` answer before publication. A rehearsal that runs a lineups job (no handler yet). Database tests on the owner's machine.
+
+### Decisions and assumptions
+- The planner receives ready lineup windows, like it receives watch windows.
+- The samples-side `lineups` adapter is wired now; the network side waits for step 4.
+- The predicted id is a constant in code, because no notes entry exists for that sample.
+- If `planning_lookahead_seconds` is set below the lineup lead (default 48 h against 90 min; minimum 1 h), a match is read late and its window opens late. Noted, not checked in code.
+
+### Open problems (block or shape step 3)
+The step 1 questions are unanswered: (1) poll a match with a pending removal hold at the search interval? (2) is it intended that a lineup still missing at live time is never fetched? (3) per-run cap 12 or 6? Also the intermittent test above.
+
 ## Owner steps for next build
 
-One step, in cmd. Extract the zip over the project folder, run the full check, push (nothing visible changes: there is no lineups job yet):
+One step, in cmd, from the project folder (check first that the new download is named `build_49.zip`, not `build_49 (1).zip`, and is this one). It extracts the zip, runs the full check and pushes. Nothing visible changes: the job is planned but there is no lineups handler yet, so no lineups are polled.
 ```
-tar -xf "%USERPROFILE%\Downloads\build_49.zip" && uv sync --locked && uv run ruff check . && uv run ruff format --check . && uv run mypy . && uv run pytest && uv run python -m fanfeed.tools.samples check && git add -A && git commit -m "A14b step 1, lineup windows" && git push
+tar -xf "%USERPROFILE%\Downloads\build_49.zip" && uv sync --locked && uv run ruff check . && uv run ruff format --check . && uv run mypy . && uv run pytest && uv run python -m fanfeed.tools.samples check && git add -A && git commit -m "A14b step 2, lineups planner and dev switch" && git push
 ```

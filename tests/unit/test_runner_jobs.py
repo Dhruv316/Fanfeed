@@ -222,9 +222,11 @@ async def test_a_kind_without_a_handler_is_ignored_with_one_log_line() -> None:
         await setup.runner.shutdown()
     ignored = log_events(logs, "job_kind_ignored")
     # A14d step 1: the new kind `events_poll` has no handler yet either, so it is ignored too.
+    # A14b step 2: the same for `lineups_poll`.
     assert sorted(str(entry["kind"]) for entry in ignored) == [
         "events_poll",
         "fixtures_refresh",
+        "lineups_poll",
         "ratings_poll",
     ]
     jobs = setup.runner.snapshot()["jobs"]
@@ -328,7 +330,14 @@ async def test_snapshot_is_plain_data_that_json_can_write() -> None:
     assert data["database_reachable"] is True
     assert data["last_database_error_at"] is None
     # A14d step 1: the snapshot lists every job kind, so `events_poll` is there (no handler yet).
-    assert set(data["jobs"]) == {"events_poll", "fixtures_refresh", "live_poll", "ratings_poll"}
+    # A14b step 2: and `lineups_poll`.
+    assert set(data["jobs"]) == {
+        "events_poll",
+        "fixtures_refresh",
+        "lineups_poll",
+        "live_poll",
+        "ratings_poll",
+    }
     for stats in data["jobs"].values():
         assert {"started", "ok", "failed", "skipped_overlap", "timed_out"} <= set(stats)
         assert {"last_outcome", "last_finished_at"} <= set(stats)

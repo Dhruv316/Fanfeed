@@ -70,6 +70,7 @@ from fanfeed.sources.flashscore.adapter import FlashscoreFixturesAdapter
 from fanfeed.sources.flashscore.config import FLASHSCORE_FIXTURES_CONFIG, build_fixtures_url
 from fanfeed.sources.flashscore.events_adapter import FlashscoreEventsAdapter
 from fanfeed.sources.flashscore.incidents_config import build_incidents_url
+from fanfeed.sources.flashscore.lineups_adapter import FlashscoreLineupsAdapter
 from fanfeed.sources.replay import ReplayFetcher, ReplaySelection
 from fanfeed.sources.sample_listing import list_samples
 
@@ -82,6 +83,12 @@ LEAGUE_KEYS = tuple(league.league_key for league in FLASHSCORE_FIXTURES_CONFIG.l
 # The project root is three folders above this file (src/fanfeed/pipeline/<file>).
 DEFAULT_SAMPLES_DIR = Path(__file__).resolve().parents[3] / "tests" / "fixtures"
 NOTES_FILE_NAME = "_notes.md"
+# The two lineup samples of the dev switch (A14b step 2).
+OFFICIAL_LINEUPS_SAMPLE = "lineups_not_started_20261220-153544.json"
+PREDICTED_LINEUPS_SAMPLE = "lineups_lineup_unpublished_20261219-151852.json"
+# The predicted sample has NO entry in `_notes.md`. This id is the one of its match page (the
+# `mid` of the companion page sample), recorded in docs/BUILD_LOG.md, A13a.
+PREDICTED_LINEUPS_EVENT_ID = "OK3mBwWi"
 # Most held items printed per league; the rest are counted. Keeps the output pasteable.
 MAX_HELD_LINES = 40
 MAX_ERROR_TEXT = 300
@@ -225,6 +232,43 @@ def build_samples_events(
         unrouted="empty_result",
     )
     return FlashscoreEventsAdapter(replay), replay.aclose
+
+
+def build_samples_lineups(
+    samples_dir: Path,
+) -> tuple[FlashscoreLineupsAdapter, Callable[[], Awaitable[None]]]:
+    """The lineups adapter on two saved real samples (the dev switch, A14b step 2).
+
+    The official sample is served ONLY for the event id in its own request URL (`_notes.md`),
+    the predicted sample ONLY for `PREDICTED_LINEUPS_EVENT_ID`. Any other event id gets the typed
+    empty-result error, so a local rehearsal never attaches a sample lineup to another match.
+    The adapter asks one URL per event id, so routing by URL is routing by event id. This replay
+    fetcher is separate from the events one. Reads files only; no network.
+    """
+    folder = samples_dir / Source.FLASHSCORE.value
+    notes = folder / NOTES_FILE_NAME
+    names = (OFFICIAL_LINEUPS_SAMPLE, PREDICTED_LINEUPS_SAMPLE)
+    if not notes.is_file() or not all((folder / name).is_file() for name in names):
+        raise CommandError(
+            "FANFEED_SOURCES_FROM_SAMPLES: the two Flashscore lineup samples or "
+            f"{NOTES_FILE_NAME} were not found under {samples_dir.name!r}. "
+            "Run from the project folder."
+        )
+    url = _notes_urls(notes).get(OFFICIAL_LINEUPS_SAMPLE, "")
+    found = parse_qs(urlsplit(url).query).get("eventId", [])
+    if len(found) != 1 or url != build_incidents_url(found[0]):
+        raise CommandError(
+            f"FANFEED_SOURCES_FROM_SAMPLES: {NOTES_FILE_NAME} has no usable request URL for "
+            f"{OFFICIAL_LINEUPS_SAMPLE}."
+        )
+    routes = {
+        url: ReplaySelection(file_name=OFFICIAL_LINEUPS_SAMPLE),
+        build_incidents_url(PREDICTED_LINEUPS_EVENT_ID): ReplaySelection(
+            file_name=PREDICTED_LINEUPS_SAMPLE
+        ),
+    }
+    replay = ReplayFetcher(samples_dir, Source.FLASHSCORE, routes=routes, unrouted="empty_result")
+    return FlashscoreLineupsAdapter(replay), replay.aclose
 
 
 def build_live_access(settings: Settings) -> FixturesAccess:
