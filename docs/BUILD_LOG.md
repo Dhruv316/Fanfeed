@@ -9630,3 +9630,109 @@ uv run python -m fanfeed.db.migrate
 set DATABASE_URL=
 ```
 Paste back only the printed output (it must not contain the secret).
+
+## How the lineups poll works (written before coding, A14b step 1, build 49)
+
+**Sample evidence for the window start** (recomputed from the A13a table and `tests/fixtures/flashscore/_notes.md`; all times UTC):
+- OFFICIAL: Arsenal v Manchester United, `lineups_not_started_20261220-153544.json`, captured 2026-12-20 15:35:44, kickoff 16:30: present 54 min 16 s ("about 55 minutes") before kickoff.
+- PREDICTED: Liverpool v Tottenham, `lineups_lineup_unpublished_20261219-151852.json`, captured 2026-12-19 about 15:18 (no notes entry), kickoff 17:30: shown about 2 h 12 min before kickoff.
+- **Uncertainty.** The official publication time is NOT known. One capture only proves "published by -54 min". The start of -90 min is a PROPOSAL that leaves about 35 minutes of margin; it is not confirmed. The predicted capture is OUTSIDE a 90 minute window, so at the default start a predicted lineup of that age would not even be fetched; the availability outcome `predicted` matters mainly after a window change. (The adapter uses the `dlie2` query, which has no observed predicted answer; A13e.)
+
+**Design the later steps will build.**
+- One source-level job `lineups_poll` (key: kind plus source, no match id). One request at a time, round-robin, with a per-run cap and time budget.
+- The handler throttles per match: no official lineup stored means polled in every run; one stored means polled only every watch interval.
+- After kickoff only matches without a stored official lineup are polled, until the grace ends.
+- Errors as in A14d: a typed error for one match writes nothing for it and does not stop the others; `blocked` and cool-down stop the rest of the run; a database error fails the run with a safe message.
+- PROPOSED addition (needed, see "Hold expiry" below): a match with a pending removal hold is polled at the search interval.
+
+**Numbers per run.**
+- Requests: one per polled match, at most 12. Retries (A06a, up to 3 attempts) come on top.
+- Bytes per response (decoded, observed): 49,982 official before kickoff; 68,182 finished. An unpublished `dlie2` answer was never observed. Ten matches: about 0.5 MB per run.
+- Parse time (A13e, build container): median 1.50 ms, max 5.22 ms (finished sample).
+- Rows (design estimate): 40 to 46 stored rows read per match with a lineup; about 40 inserted once per match; later runs normally write 0.
+- Queries (design estimate, not built): 1 match list read per run, about 1 lineup read per match, at most 1 write transaction. A14a measured 2 queries for a first save, 1 for a repeat, at most 4 for a removal round.
+
+**Request rate, together with the other polls.** A06a: 2.0 s between request starts and 2 at a time for the whole Flashscore source, so the ceiling is 1,800 requests per hour. All figures below are arithmetic, not measured. Live poll: every 15 to 20 s (average 206/h, at most 240/h). Events poll: at most 6 matches per run fit its 12 s budget (A14d). Lineups: 10 matches every 120 to 132 s (average 286/h, at most 300/h).
+
+| Case | Live | Events | Lineups | Total per hour | Of ceiling |
+|---|---|---|---|---|---|
+| 10 in the lineup window, nothing live | 0 | 0 | 286 | 286 | 16% |
+| 4 live and 4 in the window | 206 | 823 | 114 | 1,143 | 64% |
+| 10 live and 10 in the window, average, cap 12 | 206 | 1,234 | 286 | 1,726 | 96% |
+| Same, no jitter drawn, cap 12 | 240 | 1,440 | 300 | 1,980 | 110% |
+| 10 live and 10 in the window, average, cap 6 | 206 | 1,234 | 171 | 1,611 | 90% |
+
+- **Verdict: the extreme case does NOT fit comfortably.** At 96 to 110% of the ceiling the spacing delays all three polls, and a lineups run would probably not finish ten requests inside its 50 s. It needs ten live matches AND ten more within 90 minutes of kickoff. The events poll is the main load (1,440/h even without lineups).
+- **Smallest remedy (owner decision, not applied):** `FANFEED_LINEUPS_MAX_MATCHES_PER_RUN=6`. Each waiting match is then polled about every 3.5 minutes. It lowers the peak but does not remove it (103% with no jitter). The defaults stay as the prompt proposed and A06a is unchanged.
+- **Job slots (new finding).** `max_concurrent_jobs` is 2 for all jobs. A lineups run can hold one slot for up to 50 s, so the live and events polls would share the other one and the live poll could wait behind an events run (up to about 12 s). Step 4 should measure this; a value of 3 is one remedy.
+- **Time limit.** The runner cancels a job after 60 s. Step 3 must not let a request started near the end of the 50 s budget run past it.
+- **CPU (arithmetic, borrowing the unmeasured 14 ms per request of the events write-up):** 10 matches, about 140 ms per 126 s, about 0.7% of 0.15 CPU. CPU is not the limit.
+
+**Hold expiry (found while writing this).** A14a drops a removal hold older than 600 s (`now - since > expiry`). The watch interval is also 600 s, and with job timing the next poll comes slightly LATER than that. A throttled match would then restart its hold each time and a removal would never be confirmed. Hence the proposed addition above: at 120 s, both 2 and 3 confirmation polls fit inside 600 s.
+
+**After kickoff.** A window exists only while the status is `not_started`. Once the live poll marks a match live, its lineup window closes even without a stored lineup. So the 15 minute grace only helps a delayed or late-reported kickoff.
+
+## A14b step 1: write-up, settings, lineup windows (build 49)
+
+**Environment.** I could run code and ruff. No local PostgreSQL was available. Internet: package hosts only; no source site was contacted.
+
+### What changed
+- New `src/fanfeed/config/lineups_poll.py` (`LineupsPollSettings`), `src/fanfeed/scheduler/lineup_windows.py` (`plan_lineup_windows`).
+- New tests `tests/unit/test_lineups_poll_settings.py`, `tests/unit/test_lineup_windows.py` (42 tests together).
+- Docs: this file only. No new dependency. **No change to earlier code.** The A09 read result (`PlanningMatch`) already carries `flashscore_match_id`, so no field was added.
+- Nothing is wired: no job, handler, registration or health change.
+
+### Settings (`FANFEED_` prefix; EVERY default is a PROPOSAL)
+| Setting | Default | Allowed |
+|---|---|---|
+| `LINEUPS_ENABLED` | true | true or false |
+| `LINEUPS_WINDOW_LEAD_SECONDS` | 5400 (90 min) | 60 to 14400, not below the grace |
+| `LINEUPS_SEARCH_INTERVAL_SECONDS` | 120 | 60 to 600 |
+| `LINEUPS_SEARCH_JITTER_FRACTION` | 0.10 (up to 10% extra) | 0 to 0.5 |
+| `LINEUPS_WATCH_INTERVAL_SECONDS` | 600 | up to 3600, not below the search interval |
+| `LINEUPS_GRACE_SECONDS` | 900 (15 min after kickoff) | 0 to 3600 |
+| `LINEUPS_MAX_MATCHES_PER_RUN` | 12 | 1 to 50 |
+| `LINEUPS_RUN_BUDGET_SECONDS` | 50 | 5 to 55 |
+
+### Window rules
+One window per match given, same order. Both boundaries INCLUSIVE. `not_started`: open from kickoff - lead to kickoff + grace. `live`, `half_time`, `finished`: no window. `postponed`, `cancelled`, `abandoned`: never. Unknown status: closed, flagged. A match inside its window without a Flashscore id (none or empty): closed, flagged `no_source_id`. `after_kickoff` marks an open window past kickoff, for the step 3 handler. `lineups_enabled` and stored lineups are not read by this function.
+
+### Sample evidence and worst case
+See "How the lineups poll works". Official sample inside the 90 minute window, predicted sample outside it (both asserted in a test). The publication time of an official lineup is not known. The extreme case (10 live and 10 waiting) reaches 96 to 110% of the Flashscore ceiling; remedy: `LINEUPS_MAX_MATCHES_PER_RUN=6` (90 to 103%), not applied.
+
+### Real output of the checks (Linux, Python 3.13)
+```
+uv sync --locked                      -> Checked 37 packages
+uv run ruff check .                   -> All checks passed!
+uv run ruff format --check .          -> 527 files already formatted
+uv run mypy .                         -> Success: no issues found in 509 source files
+uv run pytest (run in two parts)      -> 3786 passed, 7 skipped
+                                         3557 passed, 261 skipped, 39 errors
+                                         total 7343 passed, 268 skipped, 39 errors
+uv run python -m fanfeed.tools.samples check -> No rule violations (run on its own)
+```
+The 39 errors are the known `HANDMADE_small.har` ones (not in the zip). SHA-256 of all 287 files under `tests/fixtures/` before and after: identical. The service started and `GET /health` answered 200 with the scheduler disabled.
+
+### What was NOT verified
+The full rule 4 line as ONE command (pytest was split because of a time limit here). The database integration tests (skipped). Windows cmd. Anything live or on Render. Request rates, job slot waiting and CPU are arithmetic.
+
+### Decisions and assumptions
+- Every default above. The bounds are builder choices. The budget upper bound 55 s stays under the runner's 60 s limit.
+- The jitter default and bound reuse the A09 ratings constants; the grace default reuses the A09 grace number, but counts from kickoff and is its own setting.
+- No jitter for the watch interval.
+- `no_source_id` is flagged only for a match that would otherwise be open.
+- `.env.example` was not edited (only this file may be); the new variables belong there in step 5.
+
+### Open problems (questions for the next steps)
+1. Hold expiry (600 s) versus watch interval (600 s): agree that a match with a pending hold is polled at the search interval (step 3)?
+2. A lineup still missing when a match goes live is never fetched. Is that wanted?
+3. Set `LINEUPS_MAX_MATCHES_PER_RUN` to 6, or keep 12?
+4. A planning lookahead set below the lineup lead (possible: minimum 1 h) would shorten the window; step 2 should note or check it.
+5. What the real `dlie2` answer is before publication is still not observed (A13e).
+
+## Owner steps for next build
+
+One step, in cmd. Extract the zip over the project folder, run the full check, push (nothing visible changes: there is no lineups job yet):
+```
+tar -xf "%USERPROFILE%\Downloads\build_49.zip" && uv sync --locked && uv run ruff check . && uv run ruff format --check . && uv run mypy . && uv run pytest && uv run python -m fanfeed.tools.samples check && git add -A && git commit -m "A14b step 1, lineup windows" && git push
+```
