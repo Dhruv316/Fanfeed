@@ -9773,3 +9773,276 @@ On the next matchday, paste the `/health` JSON about 60 minutes before a kickoff
 - `errors_blocked` and `errors_cooldown` must be 0. `errors_changed_format` above 0 before a lineup is published is worth reporting.
 - `scheduler.sources.flashscore.blocked` should stay 0.
 - Just after kickoff the matches leave the window; the job then stops running and the last summary stays.
+
+## What the 365Scores team names show
+
+All names come from the real samples. No outside football knowledge was used.
+
+**Which files were read.** 15 json files in `tests/fixtures/scores365/`. 7 have a `games` list and were parsed directly with `parse_scores365_fixtures` (both day lists, 3 statistics answers, the bets teaser, the suggestions). 2 standings files and 2 game data files have game objects elsewhere (`nextMatch`, `detailedRecentForm`, `suggestedGames`, `game`); each such object of competition 7 or 11 was wrapped as `{"games": [object]}` and passed through the same parser (no parse error). 4 files hold no game (lineup insights, comments, news, team catalogue). The names in the 20 standings rows per league were also read as a roster.
+
+**Kickoff evidence** was checked against `parse_fixtures` on the two Flashscore pages of the A08 seed (110 and 120 fixtures). The 3 statistics answers were left out of it (their `startTime` is wrong, see "A17a step 1").
+
+**Counts** (distinct `(league, name, id)` over all parsed records and standings rows):
+
+| League | Names | (a) key equal | (b) kickoff | (c) curated | No counterpart | Official teams without a name |
+|---|---|---|---|---|---|---|
+| premier-league | 20 | 15 | 5 | 0 | 0 | 0 |
+| la-liga | 20 | 15 | 5 | 0 | 0 | 0 |
+
+- **Ids and spellings:** no id appears under two team names and no name under two ids, so no team has two 365Scores spellings. The `name` of competitor objects in all files was compared as well (hits under ids 9 and 11 are player positions that share the number, not teams).
+- **Completeness:** in these samples both lists are complete: each league has 20 names, they equal the 20 standings rows, and they map one to one onto the 20 official teams. This says nothing about spellings the site may send elsewhere.
+- **Cross-check:** 130 distinct 365Scores games (statistics answers excluded). 37 have the same league, kickoff, home and away as a Flashscore fixture under this mapping, 0 conflict, 93 have no Flashscore fixture at that kickoff.
+
+**premier-league**
+
+| 365Scores name | id | Official team | Class | How established (365Scores game / Flashscore match, kickoff UTC) |
+|---|---|---|---|---|
+| Arsenal | 104 | Arsenal | a | Equal name keys. Also agrees by kickoff: 4741992 / Y1N6nuy1, 2026-11-29 16:30, home, `live_list_na_20261129-092659.json` |
+| Aston Villa | 109 | Aston Villa | a | Equal name keys. Also agrees by kickoff: 4741980 / vaQbgmlo, 2026-12-02 20:15, home, `unlabeled_unlabeled_20261129-092718.json` |
+| Bournemouth | 50 | Bournemouth | a | Equal name keys. Also agrees by kickoff: 4741987 / xWHw1vjf, 2026-11-29 14:05, away, `live_list_na_20261129-092659.json` |
+| Brentford | 63 | Brentford | a | Equal name keys. Also agrees by kickoff: 4741979 / vJGhFUA4, 2026-12-02 20:15, home, `unlabeled_unlabeled_20261129-092718.json` |
+| Brighton | 38 | Brighton | a | Equal name keys. Also agrees by kickoff: 4741990 / 6TzEpJ5D, 2026-11-29 14:05, home, `live_list_na_20261129-092659.json` |
+| Chelsea | 106 | Chelsea | a | Equal name keys. Also agrees by kickoff: 4741953 / riPrru25, 2026-12-12 17:30, away, `match_detail_finished_20261211-104008.json` |
+| Coventry | 24 | Coventry | a | Equal name keys. Also agrees by kickoff: 4741977 / 4vX7BnAT, 2026-12-01 20:00, home, `unlabeled_unlabeled_20261129-092718.json` |
+| Crystal Palace | 10 | Crystal Palace | a | Equal name keys. Also agrees by kickoff: 4741989 / YZSa8McK, 2026-11-29 14:05, home, `live_list_na_20261129-092659.json` |
+| Everton | 107 | Everton | a | Equal name keys. Also agrees by kickoff: 4741988 / U5EV20Ls, 2026-11-29 12:00, home, `live_list_na_20261129-092659.json` |
+| Fulham | 120 | Fulham | a | Equal name keys. Also agrees by kickoff: 4741987 / xWHw1vjf, 2026-11-29 14:05, home, `live_list_na_20261129-092659.json` |
+| Hull City | 11 | Hull | b | 4741989 / YZSa8McK, 2026-11-29 14:05, away, `live_list_na_20261129-092659.json`; 4 matches share the kickoff; settled by the opponent Crystal Palace, whose key matches |
+| Ipswich | 9 | Ipswich | a | Equal name keys. Also agrees by kickoff: 4741977 / 4vX7BnAT, 2026-12-01 20:00, away, `unlabeled_unlabeled_20261129-092718.json` |
+| Leeds United | 36 | Leeds | b | 4741954 / AwRzp1Xh, 2026-12-12 15:00, away, `match_detail_finished_20261211-104008.json`; 3 matches share the kickoff; settled by the opponent Liverpool, whose key matches |
+| Liverpool | 108 | Liverpool | a | Equal name keys. Also agrees by kickoff: 4741988 / U5EV20Ls, 2026-11-29 12:00, away, `live_list_na_20261129-092659.json` |
+| Manchester City | 110 | Manchester City | a | Equal name keys. Also agrees by kickoff: 4741992 / Y1N6nuy1, 2026-11-29 16:30, away, `live_list_na_20261129-092659.json` |
+| Manchester United | 105 | Manchester Utd | b | 4741973 / McCuQoPM, 2026-12-02 20:15, away, `unlabeled_unlabeled_20261129-092718.json`; 4 matches share the kickoff; settled by the opponent Newcastle United, itself settled earlier by kickoff evidence (chain) |
+| Newcastle United | 116 | Newcastle | b | 4741990 / 6TzEpJ5D, 2026-11-29 14:05, away, `live_list_na_20261129-092659.json`; 4 matches share the kickoff; settled by the opponent Brighton, whose key matches |
+| Nottingham Forest | 29 | Nottingham | b | 4741976 / zNNw6QXj, 2026-12-02 19:30, away, `unlabeled_unlabeled_20261129-092718.json`; 4 matches share the kickoff; settled by the opponent Hull City, itself settled earlier by kickoff evidence (chain) |
+| Sunderland | 117 | Sunderland | a | Equal name keys. Also agrees by kickoff: 4741982 / MayL0VeB, 2026-11-29 14:05, home, `live_list_na_20261129-092659.json` |
+| Tottenham | 114 | Tottenham | a | Equal name keys. Also agrees by kickoff: 4741982 / MayL0VeB, 2026-11-29 14:05, away, `live_list_na_20261129-092659.json` |
+
+**la-liga**
+
+| 365Scores name | id | Official team | Class | How established (365Scores game / Flashscore match, kickoff UTC) |
+|---|---|---|---|---|
+| Alaves | 168 | Alaves | a | Equal name keys. Also agrees by kickoff: 4750771 / UXKJEyE5, 2026-12-04 20:00, home, `fixtures_na_20261211-104139.json` |
+| Athletic Bilbao | 144 | Ath Bilbao | b | 4750770 / xbORCFrI, 2026-12-06 15:15, home, `fixtures_na_20261211-104139.json`; only match of the league at that kickoff |
+| Atletico Madrid | 134 | Atl. Madrid | b | 4750684 / 4v9a9AC6, 2026-12-02 20:30, away, `fixtures_na_20261211-104139.json`; only match of the league at that kickoff |
+| Celta Vigo | 158 | Celta Vigo | a | Equal name keys. Also agrees by kickoff: 4750768 / YNxoIAKc, 2026-12-05 20:00, away, `fixtures_na_20261211-104139.json` |
+| Deportivo A Coruña | 148 | Dep. A Coruna | b | 4750765 / ppVW86sp, 2026-12-05 13:00, away, `fixtures_na_20261211-104139.json`; only match of the league at that kickoff |
+| Elche | 156 | Elche | a | Equal name keys. Also agrees by kickoff: 4750766 / lEq1ESJM, 2026-12-06 13:00, away, `fixtures_na_20261211-104139.json` |
+| Espanyol | 136 | Espanyol | a | Equal name keys. Also agrees by kickoff: 4750771 / UXKJEyE5, 2026-12-04 20:00, away, `fixtures_na_20261211-104139.json` |
+| FC Barcelona | 132 | Barcelona | b | 4750684 / 4v9a9AC6, 2026-12-02 20:30, home, `fixtures_na_20261211-104139.json`; only match of the league at that kickoff |
+| Getafe | 140 | Getafe | a | Equal name keys. Also agrees by kickoff: 4750767 / tltgGlkA, 2026-12-06 17:30, home, `fixtures_na_20261211-104139.json` |
+| Levante | 150 | Levante | a | Equal name keys. Also agrees by kickoff: 4750764 / IBrv7pCd, 2026-12-05 15:15, away, `fixtures_na_20261211-104139.json` |
+| Malaga | 152 | Malaga | a | Equal name keys. Also agrees by kickoff: 4750763 / pIzQUm43, 2026-12-07 20:00, away, `fixtures_na_20261211-104139.json` |
+| Osasuna | 143 | Osasuna | a | Equal name keys. Also agrees by kickoff: 4750766 / lEq1ESJM, 2026-12-06 13:00, home, `fixtures_na_20261211-104139.json` |
+| Racing Santander | 137 | Racing Santander | a | Equal name keys. Also agrees by kickoff: 4750765 / ppVW86sp, 2026-12-05 13:00, home, `fixtures_na_20261211-104139.json` |
+| Rayo Vallecano | 174 | Rayo Vallecano | a | Equal name keys. Also agrees by kickoff: 4750764 / IBrv7pCd, 2026-12-05 15:15, home, `fixtures_na_20261211-104139.json` |
+| Real Betis | 146 | Betis | b | 4750769 / tUkaf7Sj, 2026-12-06 20:00, away, `fixtures_na_20261211-103835.json`; only match of the league at that kickoff |
+| Real Madrid | 131 | Real Madrid | a | Equal name keys. Also agrees by kickoff: 4750685 / SYXHE5ln, 2026-12-02 18:00, away, `fixtures_na_20261211-104139.json` |
+| Real Sociedad | 154 | Real Sociedad | a | Equal name keys. Also agrees by kickoff: 4750685 / SYXHE5ln, 2026-12-02 18:00, home, `fixtures_na_20261211-104139.json` |
+| Sevilla | 135 | Sevilla | a | Equal name keys. Also agrees by kickoff: 4750763 / pIzQUm43, 2026-12-07 20:00, home, `fixtures_na_20261211-104139.json` |
+| Valencia | 139 | Valencia | a | Equal name keys. Also agrees by kickoff: 4750767 / tltgGlkA, 2026-12-06 17:30, away, `fixtures_na_20261211-104139.json` |
+| Villarreal | 133 | Villarreal | a | Equal name keys. Also agrees by kickoff: 4750762 / IVYXSRYF, 2026-12-05 17:30, home, `fixtures_na_20261211-104139.json` |
+
+### Needs owner review
+
+Empty: no name needed a curated entry. Two class (b) rows rest on a chain and are worth a glance: Manchester United (opponent Newcastle United) and Nottingham Forest (opponent Hull City).
+
+## A18 step 1: team names study
+
+### What changed
+`docs/BUILD_LOG.md` only. No file under `src/`, no data file, no migration, no dependency. No new test: the session guards in `tests/unit/conftest.py` already hash every file of the Flashscore and 365Scores folders (`test_the_guards_together_cover_every_flashscore_file`, `test_the_guard_holds_a_hash_for_every_real_sample`).
+
+### Checks
+Python 3.13.14, run in the build container.
+
+```
+uv sync --locked            Resolved 39 packages, Checked 37 packages
+ruff check .                All checks passed!
+ruff format --check .       533 files already formatted
+mypy .                      Success: no issues found in 515 source files
+pytest                      7369 passed, 271 skipped, 39 errors (all the missing HANDMADE_small.har)
+samples check (run apart)   No rule violations.
+```
+The pytest errors stop the `&&` chain, so `samples check` was run by itself. Sample checksums: 287 files before and after, none differs. The service started and `GET /health` answered 200.
+
+### NOT verified
+- No live site and no owner database was read.
+- Spellings in requests with another `langId` or from endpoints with no sample.
+- The integration tests are skipped here (no PostgreSQL).
+- The meaning of "same kickoff and position" as identity is evidence, not a statement by either source.
+
+### Decisions and assumptions
+- Game objects outside a `games` list were wrapped and parsed by the existing parser.
+- A team already settled by kickoff evidence may settle its opponent (the two chain rows).
+- The seed needs all 40 names, key-equal ones too, because `AliasMatcher` looks only at the aliases of the asked source.
+
+### Open problems
+- 39 pytest errors: `tests/fixtures/tool_tests/HANDMADE_small.har` is not in the zip (known).
+
+### PROPOSED alias seed for step 2 (source scores365, NOT yet written to any data file)
+
+| League | 365Scores text | Official team | Evidence class |
+|---|---|---|---|
+| premier-league | Arsenal | Arsenal | a |
+| premier-league | Aston Villa | Aston Villa | a |
+| premier-league | Bournemouth | Bournemouth | a |
+| premier-league | Brentford | Brentford | a |
+| premier-league | Brighton | Brighton | a |
+| premier-league | Chelsea | Chelsea | a |
+| premier-league | Coventry | Coventry | a |
+| premier-league | Crystal Palace | Crystal Palace | a |
+| premier-league | Everton | Everton | a |
+| premier-league | Fulham | Fulham | a |
+| premier-league | Hull City | Hull | b |
+| premier-league | Ipswich | Ipswich | a |
+| premier-league | Leeds United | Leeds | b |
+| premier-league | Liverpool | Liverpool | a |
+| premier-league | Manchester City | Manchester City | a |
+| premier-league | Manchester United | Manchester Utd | b |
+| premier-league | Newcastle United | Newcastle | b |
+| premier-league | Nottingham Forest | Nottingham | b |
+| premier-league | Sunderland | Sunderland | a |
+| premier-league | Tottenham | Tottenham | a |
+| la-liga | Alaves | Alaves | a |
+| la-liga | Athletic Bilbao | Ath Bilbao | b |
+| la-liga | Atletico Madrid | Atl. Madrid | b |
+| la-liga | Celta Vigo | Celta Vigo | a |
+| la-liga | Deportivo A Coruña | Dep. A Coruna | b |
+| la-liga | Elche | Elche | a |
+| la-liga | Espanyol | Espanyol | a |
+| la-liga | FC Barcelona | Barcelona | b |
+| la-liga | Getafe | Getafe | a |
+| la-liga | Levante | Levante | a |
+| la-liga | Malaga | Malaga | a |
+| la-liga | Osasuna | Osasuna | a |
+| la-liga | Racing Santander | Racing Santander | a |
+| la-liga | Rayo Vallecano | Rayo Vallecano | a |
+| la-liga | Real Betis | Betis | b |
+| la-liga | Real Madrid | Real Madrid | a |
+| la-liga | Real Sociedad | Real Sociedad | a |
+| la-liga | Sevilla | Sevilla | a |
+| la-liga | Valencia | Valencia | a |
+| la-liga | Villarreal | Villarreal | a |
+
+## A18 step 2: the scores365 seed data file
+
+### What changed
+- New `src/fanfeed/matching/data/scores365_alias_seed.json`: the reviewed alias data, source `scores365`.
+- New `src/fanfeed/matching/alias_seed.py` (format, `Evidence`, `AliasSeedRow`) and `alias_seed_reader.py` (`parse_alias_seed`, `load_alias_seed`).
+- `src/fanfeed/matching/errors.py`: added `AliasSeedError`, `AliasSeedFormatError`, `AliasSeedEntryError`. This is the only change to earlier code.
+- New `tests/unit/test_matching_scores365_alias_seed.py`.
+- No migration, no SQL, no database code, no dependency.
+
+### The file and its format
+JSON, UTF-8 without BOM, LF, one alias per line, edited by hand (no generator). Top level: `comment`, `source` (`scores365`), `aliases`. Each entry: `league_key`, `alias` (exactly as in the samples), `flashscore_team_id` (the A08 seed's team identifier), `evidence` (`key`, `kickoff`, `curated`), `verified`, `scores365_team_id`. Study class (a) is `key`, (b) is `kickoff`, (c) is `curated`.
+
+### Rows
+
+| League | key | kickoff | curated |
+|---|---|---|---|
+| premier-league | 15 | 5 | 0 |
+| la-liga | 15 | 5 | 0 |
+
+40 rows, all `verified` true, all with a 365Scores team id. Each league has 20 distinct teams. All 40 proposed rows checked out again against the samples; none was dropped.
+
+### UNRESOLVED names
+The list is empty.
+
+### Kickoff cross-check
+130 distinct 365Scores games (statistics answers excluded): 37 have a Flashscore fixture at the same league and kickoff and all 37 agree, 0 disagree, 93 have no fixture at that kickoff. Where several fixtures share a kickoff, the mapped (home, away) pair must be one of them. A made-up swap of two seed teams is caught.
+
+The `kickoff` rows were established from these same games, so for those rows the cross-check protects against drift and is not independent evidence.
+
+### Checks
+Python 3.13.18, uv 0.11.32, run in the build container (Linux).
+
+```
+uv sync --locked            ok
+ruff check .                All checks passed!
+ruff format --check .       536 files already formatted
+mypy .                      Success: no issues found in 518 source files
+pytest                      7407 passed, 271 skipped, 39 errors (all the missing HANDMADE_small.har)
+samples check (run apart)   No rule violations.
+```
+The pytest errors stop the `&&` chain, so `samples check` was run by itself. Sample checksums: 287 files in `tests/fixtures/` before and after, none differs. The service started and `GET /health` answered 200.
+
+### NOT verified
+- No live site and no owner database was read.
+- Spellings the site may send that no sample holds.
+- The integration tests are skipped (no PostgreSQL here). Nothing was run on Windows.
+
+### Decisions and assumptions
+- A sibling loader, not a change to the A08 reader. Ambiguous keys raise the matcher's own `AmbiguousAliasError`.
+- Approved curated rows are a constant, `APPROVED_CURATED_ALIASES`, empty now.
+- The loader also refuses a repeated key for one team, and one 365Scores id on two teams. Two different spellings of one team under one id are allowed.
+- `league_key` is stored per row, as in the A08 seed, and must match the official team's league.
+- As in step 1, game objects outside a `games` list are wrapped and parsed by the existing parser.
+- The cross-check uses the two Flashscore fixtures pages of the A08 seed.
+- One test reads the UNRESOLVED list of this section, so the log and the tests cannot drift apart.
+
+### Open problems
+- 39 pytest errors: `tests/fixtures/tool_tests/HANDMADE_small.har` is not in the zip (known).
+- Manchester United and Nottingham Forest rest on a chain of kickoff evidence (see "Needs owner review" above).
+
+## A18 step 3: the alias migration and the matcher helper
+
+### What changed
+- NEW `supabase/migrations/20261224120000_seed_scores365_team_aliases.sql` (migration 6), and its `-text` line in `supabase/migrations/.gitattributes` (so Windows keeps it byte-exact).
+- NEW `src/fanfeed/matching/scores365_alias_sql.py` (pure generator) and `regenerate_scores365_alias_sql.py` (command), following the A08 pair `team_seed_sql.py` / `regenerate_team_seed_sql.py`. A08 also generated its migration and checked it byte for byte.
+- NEW `tests/unit/test_matching_scores365_alias_sql.py`.
+- CHANGED, expectations only, because there is now a sixth migration: `test_matching_team_seed_sql.py`, `test_source_mappings_migration.py`, `test_match_events_migration.py` (the new name added to the lists) and `test_match_lineups_migration.py` (its "listed last" test now asserts "followed only by the new migration", and is renamed to say so).
+- CHANGED, expectations only, because the database now holds 80 aliases, not 40: `tests/integration/test_teams_integration.py`, `test_repositories_integration.py`, `test_match_events_integration.py` (6 migrations). In the teams tests: each team must now have exactly its Flashscore AND its 365Scores alias; a variant of a Flashscore name matches for 365Scores only when it equals that team's own 365Scores key (test renamed to `..._per_source`); the "no fallback" example is now `Ath Bilbao`, a spelling only Flashscore has. No test was removed. No new integration test was written (step 4).
+- No change to the data file, the matcher, the loader, any table, a dependency, a ruff setting or a sample.
+
+### The migration
+- One insert of 40 rows (20 per league) into `public.team_aliases`, source `scores365`.
+- Idempotent: `on conflict do nothing`, relying on `team_aliases_pkey`, primary key (source, alias).
+- Teams are referenced by `teams.id`, the Flashscore team id that the A08 migration inserts. There is no surrogate id to look up.
+- A missing team fails the file: plain `values` rows and the foreign key `team_aliases_team_id_fkey`, which `on conflict do nothing` does not cover.
+- Generated: `uv run python -m fanfeed.matching.regenerate_scores365_alias_sql`. The command validates the data file with the step 2 loader and writes nothing if that fails. A test compares the generator output with the committed file byte for byte.
+
+### The matcher helper
+None added. A08 has `AliasMatcher` (the prompt calls it `TeamMatcher`) and `load_alias_matcher(conn)`, which builds from all alias rows; `match(Source.SCORES365, name)` looks only at that source's rows. A text that both sources write the same way (`Arsenal`) has one row per source, and each source answers only from its own row. Two teams on one key of one source raise `AmbiguousAliasError`.
+
+### Checks
+Python 3.13.14, uv 0.11.32, ruff 0.17.6, Linux build container.
+
+```
+uv sync --locked            Resolved 39 packages, Checked 37 packages
+ruff check .                All checks passed!
+ruff format --check .       539 files already formatted
+mypy .                      Success: no issues found in 521 source files
+pytest                      7441 passed, 271 skipped, 39 errors (all the missing HANDMADE_small.har)
+samples check (run apart)   No rule violations.
+```
+The 39 errors stop the `&&` chain, so `samples check` was run by itself (exit 0). Before the change: 7407 passed, 271 skipped, 39 errors.
+
+Extra, on a throw-away local PostgreSQL 16 (not Supabase):
+- Existing integration tests: 257 passed, 7 skipped before the change; 9 failed right after adding the migration; 257 passed, 7 skipped after the expectation updates. One of the 9 (`test_health_scheduler_integration.py`) compares a connection count right after the pool closes; it passed on every rerun and was not edited, so it looks timing dependent.
+- Upgrade from five migrations to six, then a second run: "Nothing to apply". Running the new SQL again by hand: `INSERT 0 0`. 40 Flashscore and 40 365Scores aliases, 40 teams each.
+- One team removed: the foreign key error names the missing id and no 365Scores row is kept.
+
+Sample checksums: 287 files in `tests/fixtures/` before and after, none differs. The service started without a database and `GET /health` answered 200.
+
+### NOT verified
+- The new migration has NOT been run against Supabase or any owner database. Only against the throw-away local PostgreSQL.
+- What the Supabase database holds now (which migrations are applied, whether any `scores365` alias exists).
+- Nothing was run on Windows.
+- Spellings that no sample holds. The UNRESOLVED list is empty, so the test of it is empty too; unknown names are tested with made-up ones.
+
+### Decisions and assumptions
+- "One insert per seed row" was read as one inserted row per entry, in one statement, as A08 does.
+- The team id is written as a literal, not looked up with a select: a select or join could skip a row silently.
+- The generator also refuses blank or control character texts, a non-plain league key and a repeated alias text.
+- The matcher tests build from the rows of both seed migration files, which is what the database holds after all migrations (the integration tests confirm the totals).
+- The real-name tests reuse the step 2 sample reader (all game objects through `parse_scores365_fixtures`), because the files with their own `games` list hold only part of the teams.
+
+### Open problems
+- `on conflict do nothing` keeps an existing `scores365` row even if it points to ANOTHER team (seen on the local database). Nothing in the code writes such rows, so none is expected. Step 4 should check before applying: `select alias, team_id from public.team_aliases where source = 'scores365';` should return no row.
+- After the migration is applied anywhere it must not change. A later change of the data file then needs a new migration, and the generator and its drift test must be extended for that.
+- The service's fixtures load reads all alias rows, so after applying, an ambiguity among `scores365` rows would also stop the Flashscore load. The tests show there is none in this file.
+- 39 pytest errors: `tests/fixtures/tool_tests/HANDMADE_small.har` is not in the zip (known).
+
+## Owner steps for next build
+
+1. In cmd: extract `build_50.zip` over the project folder, then in that folder run `uv sync --locked && uv run ruff check . && uv run ruff format --check . && uv run mypy . && uv run pytest && uv run python -m fanfeed.tools.samples check`, then push to GitHub. If pytest reports errors that mention `HANDMADE_small.har`, run `uv run python -m fanfeed.tools.samples check` on its own. The new migration is NOT applied to Supabase yet (that is step 4, after the real-database tests have run), so do not run `fanfeed.db.migrate` against Supabase now. Nothing in the running service uses the new aliases yet.

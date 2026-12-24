@@ -147,3 +147,43 @@ class DuplicateSeedEntryError(TeamSeedEntryError):
         super().__init__(position, problem, field)
         self.args = (position, first_position, field)
         self.first_position = first_position
+
+
+class AliasSeedError(FanFeedError):
+    """The 365Scores alias seed file cannot be used as it is (A18 step 2)."""
+
+
+class AliasSeedFormatError(AliasSeedError):
+    """The file as a whole is unusable. `problem` is a fixed sentence written in the code."""
+
+    def __init__(self, problem: str) -> None:
+        message = f"alias seed: {problem}"
+        super().__init__(message)
+        # Passing every value keeps the error picklable and copyable.
+        self.args = (problem,)
+        self.message = message
+        self.problem = problem
+
+    def __str__(self) -> str:
+        return self.message
+
+
+class AliasSeedEntryError(AliasSeedError):
+    """ONE entry is unusable. `position` counts from 0, `field` is one of our field names or None.
+
+    `problem` is written in the code. No text of the file is ever in the message.
+    """
+
+    def __init__(self, position: int, problem: str, field: str | None = None) -> None:
+        where = f"entry at position {position} (the first entry is position 0)"
+        message = f"alias seed: the {where} {problem}"
+        super().__init__(message)
+        # Passing every value keeps the error picklable and copyable.
+        self.args = (position, problem, field)
+        self.message = message
+        self.position = position
+        self.problem = problem
+        self.field = field
+
+    def __str__(self) -> str:
+        return self.message

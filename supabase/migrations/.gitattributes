@@ -9,3 +9,5 @@
 20261219120000_create_match_events.sql -text
 # Same rule for the match_lineups migration (A14a): byte-exact, LF only.
 20261221120000_create_match_lineups.sql -text
+# Same rule for the 365Scores alias migration (A18 step 3): byte-exact, LF only.
+20261224120000_seed_scores365_team_aliases.sql -text

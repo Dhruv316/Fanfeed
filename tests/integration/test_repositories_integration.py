@@ -35,6 +35,8 @@ KICKOFF = datetime(2030, 1, 1, 15, 0, tzinfo=UTC)
 SEEN = datetime(2030, 1, 1, 10, 0, tzinfo=UTC)
 # The seed migration (A08) puts 40 real teams, with one alias each, into every migrated database.
 SEEDED_TEAMS = 40
+# A18 step 3 adds one 365Scores alias per team.
+SEEDED_ALIASES = 80
 
 
 def make_match(**overrides: Any) -> Match:
@@ -242,7 +244,7 @@ def test_aliases_can_be_added_looked_up_and_never_moved(
                 await add_team_alias(conn, Source.FLASHSCORE, "Ghost", "no-such-team")
 
     run_with_db(scenario)
-    assert count_aliases(migrated) == SEEDED_TEAMS + 1
+    assert count_aliases(migrated) == SEEDED_ALIASES + 1
 
 
 def count_aliases(conn: Conn) -> int:

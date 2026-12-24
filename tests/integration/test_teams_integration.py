@@ -45,6 +45,8 @@ from fanfeed.domain.errors import DatabaseConstraintError
 from fanfeed.domain.models import Team
 from fanfeed.matching.alias_loader import load_alias_matcher
 from fanfeed.matching.alias_matcher import AliasRow, SourceCounts, TeamMatch, UnknownTeam
+from fanfeed.matching.alias_seed_reader import load_alias_seed
+from fanfeed.matching.name_key import name_key
 from fanfeed.matching.team_seed import SEED_PATH
 from fanfeed.sources.fetch.models import FetchRequest
 from fanfeed.sources.flashscore.config import LA_LIGA_KEY, PREMIER_LEAGUE_KEY, build_fixtures_url
@@ -66,6 +68,8 @@ PAGES = {
 EXPECTED_FIXTURES = {PREMIER_LEAGUE_KEY: 110, LA_LIGA_KEY: 120}
 EXPECTED_TEAMS = {PREMIER_LEAGUE_KEY: 20, LA_LIGA_KEY: 20}
 EXPECTED_TOTAL = 40
+# One Flashscore alias per team (A08) and one 365Scores alias per team (A18 step 3).
+EXPECTED_ALIASES = 2 * EXPECTED_TOTAL
 # SHA-256 of the first migration as it was in A04. It must never change.
 FIRST_MIGRATION = "20261128120000_create_core_tables.sql"
 FIRST_SHA256 = "469f78ba9b007b9b7f425ecf2d4ebad54c75d97cf7629f69f1bfa9999f136919"
@@ -203,11 +207,12 @@ def test_team_counts_equal_the_seed_counts_per_league_and_in_total(migrated: Con
         )
         assert in_league == EXPECTED_TEAMS[league], league
     assert scalar(migrated, "SELECT count(*) FROM public.teams") == EXPECTED_TOTAL
-    assert scalar(migrated, "SELECT count(*) FROM public.team_aliases") == EXPECTED_TOTAL
-    flashscore = scalar(
-        migrated, "SELECT count(*) FROM public.team_aliases WHERE source = %s", ("flashscore",)
-    )
-    assert flashscore == EXPECTED_TOTAL
+    assert scalar(migrated, "SELECT count(*) FROM public.team_aliases") == EXPECTED_ALIASES
+    for source in ("flashscore", "scores365"):
+        of_source = scalar(
+            migrated, "SELECT count(*) FROM public.team_aliases WHERE source = %s", (source,)
+        )
+        assert of_source == EXPECTED_TOTAL, source
 
 
 def test_team_every_seeded_team_has_exactly_one_flashscore_alias_equal_to_its_name(
@@ -219,10 +224,14 @@ def test_team_every_seeded_team_has_exactly_one_flashscore_alias_equal_to_its_na
         aliases_of.setdefault(team_id, []).append((source, alias))
     team_rows = migrated.execute("SELECT id, name FROM public.teams").fetchall()
     teams = dict(team_rows)
+    scores365 = {row.team_id: row.alias for row in load_alias_seed()}
     for entry in seed_entries():
         team_id = entry["flashscore_team_id"]
         assert teams[team_id] == entry["name"]
-        assert aliases_of[team_id] == [("flashscore", entry["name"])]
+        assert sorted(aliases_of[team_id]) == [
+            ("flashscore", entry["name"]),
+            ("scores365", scores365[team_id]),
+        ]
     assert len(aliases_of) == EXPECTED_TOTAL
 
 
@@ -291,11 +300,12 @@ def team_name_variants(name: str) -> dict[str, str]:
     }
 
 
-def test_team_variants_of_real_names_match_the_same_team_and_only_for_flashscore(
+def test_team_variants_of_real_names_match_the_same_team_per_source(
     migrated: Conn, run_with_db: Runner
 ) -> None:
     id_by_name = seed_id_by_name()
     checked: list[int] = []
+    scores365_keys = {row.team_id: name_key(row.alias) for row in load_alias_seed()}
 
     async def scenario(db: Database) -> None:
         async with db.connection() as conn:
@@ -307,8 +317,12 @@ def test_team_variants_of_real_names_match_the_same_team_and_only_for_flashscore
                 found = matcher.match(Source.FLASHSCORE, variant)
                 assert isinstance(found, TeamMatch), f"{label}: {variant!r}"
                 assert found.team_id == team_id, f"{label}: {variant!r}"
+                # 365Scores answers only by its own alias of that team.
                 other = matcher.match(Source.SCORES365, variant)
-                assert other == UnknownTeam(Source.SCORES365, variant)
+                if name_key(variant) == scores365_keys[team_id]:
+                    assert isinstance(other, TeamMatch) and other.team_id == team_id
+                else:
+                    assert other == UnknownTeam(Source.SCORES365, variant)
                 checked.append(1)
 
     run_with_db(scenario)
@@ -326,12 +340,12 @@ def test_team_alias_listing_has_a_stable_byte_order(migrated: Conn, run_with_db:
             first = await list_aliases(conn)
             second = await list_aliases(conn)
         assert first == second
-        assert len(first) == EXPECTED_TOTAL
+        assert len(first) == EXPECTED_ALIASES
         in_order = sorted(first, key=lambda row: (row.source.value.encode(), row.alias.encode()))
         assert first == in_order
         assert {(row.source, row.alias, row.team_id) for row in first} == {
             (Source.FLASHSCORE, name, team_id) for name, team_id in id_by_name.items()
-        }
+        } | {(Source.SCORES365, row.alias, row.team_id) for row in load_alias_seed()}
 
     run_with_db(scenario)
 
@@ -421,7 +435,7 @@ def test_team_alias_with_hostile_text_is_stored_and_read_back_exactly(
     assert stored == MADE_UP_HOSTILE_ALIAS
     # The text did not run as SQL: both tables still hold every real row, plus the one alias.
     assert scalar(migrated, "SELECT count(*) FROM public.teams") == EXPECTED_TOTAL
-    assert scalar(migrated, "SELECT count(*) FROM public.team_aliases") == EXPECTED_TOTAL + 1
+    assert scalar(migrated, "SELECT count(*) FROM public.team_aliases") == EXPECTED_ALIASES + 1
 
 
 def test_team_alias_of_another_source_matches_only_for_its_own_source(
@@ -438,7 +452,9 @@ def test_team_alias_of_another_source_matches_only_for_its_own_source(
         for name in names:
             assert after.match(Source.FLASHSCORE, name) == before.match(Source.FLASHSCORE, name)
         assert after.counts()[Source.FLASHSCORE] == SourceCounts(aliases=40, teams=40)
-        assert after.counts()[Source.SCORES365] == SourceCounts(aliases=1, teams=1)
+        assert after.counts()[Source.SCORES365] == SourceCounts(
+            aliases=EXPECTED_TOTAL + 1, teams=EXPECTED_TOTAL
+        )
         found = after.match(Source.SCORES365, MADE_UP_ALIAS.upper())
         assert isinstance(found, TeamMatch)
         assert found.team_id == team_id
@@ -448,15 +464,16 @@ def test_team_alias_of_another_source_matches_only_for_its_own_source(
         assert after.match(Source.RUBISCORE, MADE_UP_ALIAS) == UnknownTeam(
             Source.RUBISCORE, MADE_UP_ALIAS
         )
-        # No fallback: an official Flashscore name is unknown for the other source.
-        official = seed_entries()[0]["name"]
+        # No fallback: a spelling only Flashscore has is unknown for the other source.
+        official = "Ath Bilbao"
+        assert isinstance(after.match(Source.FLASHSCORE, official), TeamMatch)
         assert after.match(Source.SCORES365, official) == UnknownTeam(Source.SCORES365, official)
 
     try:
         run_with_db(scenario)
     finally:
         migrated.execute("DELETE FROM public.team_aliases WHERE alias LIKE 'MADE UP%'")
-    assert scalar(migrated, "SELECT count(*) FROM public.team_aliases") == EXPECTED_TOTAL
+    assert scalar(migrated, "SELECT count(*) FROM public.team_aliases") == EXPECTED_ALIASES
 
 
 # ---- Row Level Security ------------------------------------------------------------------------

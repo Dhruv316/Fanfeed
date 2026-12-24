@@ -230,9 +230,9 @@ def test_all_migrations_applied_twice_the_second_time_does_nothing(
     second = apply_migrations(
         test_database_url, MIGRATIONS_DIR, connect_timeout_seconds=5, say=quiet
     )
-    assert first == len(discover_migrations(MIGRATIONS_DIR)) == 5
+    assert first == len(discover_migrations(MIGRATIONS_DIR)) == 6
     assert second == 0
-    assert scalar(conn, "SELECT count(*) FROM fanfeed_internal.applied_migrations") == 5
+    assert scalar(conn, "SELECT count(*) FROM fanfeed_internal.applied_migrations") == 6
     assert scalar(conn, "SELECT to_regclass('public.match_events') IS NOT NULL") is True
 
 

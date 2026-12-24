@@ -24,6 +24,7 @@ NEW_NAME = "20261205150000_create_source_mappings.sql"
 NEW_PATH = MIGRATIONS / NEW_NAME
 EVENTS_NAME = "20261219120000_create_match_events.sql"  # A14c step 1
 LINEUPS_NAME = "20261221120000_create_match_lineups.sql"  # A14a
+SCORES365_NAME = "20261224120000_seed_scores365_team_aliases.sql"  # A18 step 3
 # SHA-256 of the two earlier migrations as they were before this build. They must never change.
 EARLIER_SHA256 = {
     FIRST_NAME: "469f78ba9b007b9b7f425ecf2d4ebad54c75d97cf7629f69f1bfa9999f136919",
@@ -75,7 +76,7 @@ def test_git_keeps_the_file_byte_exact() -> None:
 def test_the_file_name_follows_the_numbering_and_is_the_third_in_order() -> None:
     assert FILE_NAME.match(NEW_NAME) is not None
     names = sorted(path.name for path in MIGRATIONS.glob("*.sql"))
-    assert names == [FIRST_NAME, SEED_NAME, NEW_NAME, EVENTS_NAME, LINEUPS_NAME]
+    assert names == [FIRST_NAME, SEED_NAME, NEW_NAME, EVENTS_NAME, LINEUPS_NAME, SCORES365_NAME]
     assert names[2] == NEW_NAME
 
 
@@ -87,6 +88,7 @@ def test_the_runner_lists_the_four_files_in_the_right_order() -> None:
         NEW_NAME,
         EVENTS_NAME,
         LINEUPS_NAME,
+        SCORES365_NAME,
     ]
     assert [migration.name for migration in found] == [
         "create_core_tables",
@@ -94,6 +96,7 @@ def test_the_runner_lists_the_four_files_in_the_right_order() -> None:
         "create_source_mappings",
         "create_match_events",
         "create_match_lineups",
+        "seed_scores365_team_aliases",
     ]
     versions = [migration.version for migration in found]
     assert versions == sorted(set(versions))

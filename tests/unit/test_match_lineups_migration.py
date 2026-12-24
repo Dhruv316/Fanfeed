@@ -17,6 +17,8 @@ MIGRATIONS = ROOT / "supabase" / "migrations"
 NAME = "20261221120000_create_match_lineups.sql"
 PATH = MIGRATIONS / NAME
 EVENTS_NAME = "20261219120000_create_match_events.sql"
+# Added after this one (A18 step 3). Its own tests: test_matching_scores365_alias_sql.py.
+LATER_NAME = "20261224120000_seed_scores365_team_aliases.sql"
 # SHA-256 of the events migration as it was in build 47. A14a must not change it.
 EVENTS_SHA256 = "5026ca4c33364d252b4a098e88a10bb34ed0948b6a429f467ce913e4304d193b"
 COLUMNS = {
@@ -64,11 +66,12 @@ def test_the_file_is_clean_bytes_and_git_keeps_it_exact() -> None:
     assert f"{NAME} -text" in lines
 
 
-def test_the_name_follows_the_numbering_and_the_runner_lists_it_last() -> None:
+def test_the_name_follows_the_numbering_and_only_a_later_migration_follows_it() -> None:
     assert FILE_NAME.match(NAME) is not None
     found = discover_migrations(MIGRATIONS)
-    assert found[-1].path.name == NAME and found[-1].name == "create_match_lineups"
-    assert found[-1].checksum == compute_checksum(PATH.read_bytes())
+    assert [m.path.name for m in found[-2:]] == [NAME, LATER_NAME]
+    assert found[-2].name == "create_match_lineups"
+    assert found[-2].checksum == compute_checksum(PATH.read_bytes())
     assert [m.path.name for m in found] == sorted(m.path.name for m in found)
 
 

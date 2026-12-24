@@ -39,7 +39,10 @@ EARLIER_SHA256 = {
     EARLIER[2]: "f85ffbcc9f0e3b1722ee10434f7ec362a15f13edb147bc14bfa0afbe6aae70b1",
 }
 # Migrations added after this one (A14a). Their own tests are in test_match_lineups_migration.py.
-LATER = ("20261221120000_create_match_lineups.sql",)
+LATER = (
+    "20261221120000_create_match_lineups.sql",
+    "20261224120000_seed_scores365_team_aliases.sql",  # A18 step 3
+)
 COLUMNS = [
     ("id", "text"),
     ("match_id", "text"),
