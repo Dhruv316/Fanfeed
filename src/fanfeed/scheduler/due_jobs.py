@@ -46,13 +46,11 @@ THE RULES
   LIVE is moved to `now` plus that longest step (no draw), so a match going live is not kept
   waiting for a slow finished-phase step. Without `events` (the default) the kind is never
   planned: every plan of A09 and A12 stays exactly as it was.
-- `lineups_poll` (A14b step 2, Flashscore, ONE per source, no match id): one run polls the
-  matches in turn (the handler is step 3). It exists only when the optional `lineups` input is
-  given (the lineups settings and the lineup windows of the same `now`) AND `lineups_enabled` is
-  true AND at least one lineup window is open. A window without a Flashscore id is closed
-  (`no_source_id`), so it never counts. Its step is the search interval plus a random extra of
-  at most the jitter fraction. The planner does not know which matches already have a stored
-  lineup (the handler throttles per match). Without `lineups` the kind is never planned.
+- `lineups_poll` (A14b, Flashscore, ONE per source, no match id): it exists only when the optional
+  `lineups` input is given, `lineups_enabled` is true and AT LEAST ONE lineup window
+  (`lineup_windows.py`) is open. Its step is the search interval plus up to the jitter fraction of
+  it (default 120 to 132 s). The planner does not know which matches already have a lineup: the
+  handler decides what to request. Without `lineups` (the default) the kind is never planned.
 """
 
 from collections.abc import Collection, Iterable
@@ -163,21 +161,16 @@ class EventsPlanning:
 
 
 @dataclass(frozen=True, slots=True)
-class LineupsPlanning:
-    """What the planner needs to plan `lineups_poll` (A14b step 2).
-
-    `windows` are the lineup windows (`plan_lineup_windows`) computed for the same `now`.
-    """
+class LineupPlanning:
+    """What the planner needs to plan `lineups_poll` (A14b): the settings and the lineup windows."""
 
     settings: "LineupsPollSettings"
     windows: tuple["LineupWindow", ...]
 
-
-def lineups_wanted(lineups: LineupsPlanning | None) -> bool:
-    """True when the lineups poll has work: switched on and a lineup window is open (pure)."""
-    if lineups is None or not lineups.settings.lineups_enabled:
-        return False
-    return any(window.is_open for window in lineups.windows)
+    @property
+    def wanted(self) -> bool:
+        """True when the job should exist: switched on and at least one window open."""
+        return self.settings.lineups_enabled and any(window.is_open for window in self.windows)
 
 
 class EventsPhase(StrEnum):
@@ -243,7 +236,7 @@ def _desired_keys(
     windows: Iterable["WatchWindow"],
     enabled_kinds: frozenset[JobKind] | None,
     events_phase_now: EventsPhase | None = None,
-    lineups_open: bool = False,
+    lineups_wanted: bool = False,
 ) -> set[JobKey]:
     """The keys that should exist. A kind that is not enabled gets no key (None: all enabled)."""
 
@@ -268,8 +261,7 @@ def _desired_keys(
     if events_phase_now is not None and wanted(JobKind.EVENTS_POLL):
         # One job for the whole source: no match id (one run polls the matches in turn).
         keys.add(JobKey.of(JobKind.EVENTS_POLL, None, JOB_SOURCE[JobKind.EVENTS_POLL]))
-    if lineups_open and wanted(JobKind.LINEUPS_POLL):
-        # One job for the whole source: no match id. It does not depend on the watch windows.
+    if lineups_wanted and wanted(JobKind.LINEUPS_POLL):
         keys.add(JobKey.of(JobKind.LINEUPS_POLL, None, JOB_SOURCE[JobKind.LINEUPS_POLL]))
     return keys
 
@@ -279,15 +271,14 @@ def _max_step_seconds(
     settings: "SchedulerSettings",
     events: EventsPlanning | None = None,
     phase: EventsPhase | None = None,
-    lineups: LineupsPlanning | None = None,
+    lineups: LineupPlanning | None = None,
 ) -> float:
     """The longest step of a kind: the span the first-due phase is spread over."""
+    if kind == JobKind.LINEUPS_POLL.value and lineups is not None:
+        config = lineups.settings
+        return config.lineups_search_interval_seconds * (1 + config.lineups_search_jitter_fraction)
     if kind == JobKind.EVENTS_POLL.value:
         return _events_max_step(settings, events, phase)
-    if kind == JobKind.LINEUPS_POLL.value and lineups is not None:
-        return lineups.settings.lineups_search_interval_seconds * (
-            1 + lineups.settings.lineups_search_jitter_fraction
-        )
     if kind == JobKind.LIVE_POLL.value:
         return settings.live_poll_base_seconds + settings.live_poll_jitter_seconds
     if kind == JobKind.RATINGS_POLL.value:
@@ -309,11 +300,12 @@ def _step_seconds(
     rng: RandomSource,
     events: EventsPlanning | None = None,
     phase: EventsPhase | None = None,
-    lineups: LineupsPlanning | None = None,
+    lineups: LineupPlanning | None = None,
 ) -> float:
     if kind == JobKind.LINEUPS_POLL.value and lineups is not None:
-        extra = _draw(rng) * lineups.settings.lineups_search_jitter_fraction
-        return lineups.settings.lineups_search_interval_seconds * (1 + extra)
+        config = lineups.settings
+        extra = _draw(rng) * config.lineups_search_jitter_fraction
+        return config.lineups_search_interval_seconds * (1 + extra)
     if kind == JobKind.EVENTS_POLL.value:
         if phase is EventsPhase.FINISHED and events is not None:
             return events.settings.events_finished_interval_seconds
@@ -334,7 +326,7 @@ def plan_due_jobs(
     rng: RandomSource,
     enabled_kinds: Collection[JobKind] | None = None,
     events: EventsPlanning | None = None,
-    lineups: LineupsPlanning | None = None,
+    lineups: LineupPlanning | None = None,
 ) -> DuePlan:
     """The jobs due at `now` and the updated state. See the module text for the rules.
 
@@ -350,7 +342,7 @@ def plan_due_jobs(
     phase: EventsPhase | None = None
     if events is not None and events.settings.events_enabled:
         phase = events_phase(window_list, events.mapped_match_ids)
-    desired = _desired_keys(window_list, enabled, phase, lineups_wanted(lineups))
+    desired = _desired_keys(window_list, enabled, phase, lineups is not None and lineups.wanted)
     known = {job.key: job for job in state.jobs}
 
     due: list[DueJob] = []

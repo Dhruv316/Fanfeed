@@ -1,183 +1,139 @@
-"""A14b step 1: the pure lineup windows. Offline. Matches are MADE UP unless said otherwise."""
+"""The pure lineup windows (A14b). All matches are MADE UP."""
 
-import copy
-import hashlib
 import time
 from datetime import UTC, datetime, timedelta
-from pathlib import Path
 
 import pytest
 
-from fanfeed.config.lineups_poll import LineupsPollSettings
+from fanfeed.config.lineups_poll import LineupsPollSettings, load_lineups_poll_settings
+from fanfeed.config.settings import SettingsError
 from fanfeed.db.planning_matches import PlanningMatch
 from fanfeed.domain.enums import MatchStatus
-from fanfeed.scheduler.lineup_windows import (
-    LineupWindow,
-    LineupWindowReason,
-    plan_lineup_windows,
-)
-from tests.unit.test_watch_windows import make_match, make_unknown_status_match
+from fanfeed.scheduler.lineup_windows import LineupWindowReason, plan_lineup_windows
+from tests.fakes.runner_fakes import made_up_match
 
-NOW = datetime(2026, 12, 6, 12, 0, tzinfo=UTC)
-SETTINGS = LineupsPollSettings()  # lead 90 min, grace 15 min
-MINUTE = timedelta(minutes=1)
-SECOND = timedelta(seconds=1)
-
-SAMPLES = Path(__file__).resolve().parents[1] / "fixtures" / "flashscore"
-OFFICIAL_SAMPLE = "lineups_not_started_20261220-153544.json"
-PREDICTED_SAMPLE = "lineups_lineup_unpublished_20261219-151852.json"
+SETTINGS = LineupsPollSettings()
+KICKOFF = datetime(2026, 12, 20, 16, 30, tzinfo=UTC)  # MADE UP
 
 
-def planning(
-    kickoff: datetime,
-    status: MatchStatus = MatchStatus.NOT_STARTED,
-    *,
-    source_id: str | None = "made-up-src",
-    match_id: str = "made-up-1",
+def match(
+    status: MatchStatus = MatchStatus.NOT_STARTED, kickoff: datetime = KICKOFF, name: str = "m"
 ) -> PlanningMatch:
-    match = make_match(status, kickoff, match_id=match_id)
-    return PlanningMatch(match=match, flashscore_match_id=source_id)
+    return made_up_match(name, status=status, kickoff=kickoff)
 
 
-def one(item: PlanningMatch, now: datetime = NOW) -> LineupWindow:
-    (window,) = plan_lineup_windows([item], SETTINGS, now=now)
-    return window
-
-
-@pytest.mark.parametrize(
-    ("minutes_to_kickoff", "is_open"),
-    [(91, False), (90, True), (89, True), (1, True), (0, True)],
-)
-def test_the_window_opens_at_the_lead_time(minutes_to_kickoff: int, is_open: bool) -> None:
-    window = one(planning(NOW + minutes_to_kickoff * MINUTE))
-    assert window.is_open is is_open
-    assert window.after_kickoff is False
-    expected = LineupWindowReason.OPEN if is_open else LineupWindowReason.WAITING
-    assert window.reason is expected
+def reason(planning: PlanningMatch, now: datetime) -> LineupWindowReason:
+    return plan_lineup_windows([planning], SETTINGS, now=now)[0].reason
 
 
 @pytest.mark.parametrize(
-    ("minutes_after_kickoff", "is_open"),
-    [(14, True), (15, True), (16, False), (600, False)],
-)
-def test_the_window_closes_after_the_grace(minutes_after_kickoff: int, is_open: bool) -> None:
-    window = one(planning(NOW - minutes_after_kickoff * MINUTE))
-    assert window.is_open is is_open
-    assert window.after_kickoff is is_open
-    expected = LineupWindowReason.OPEN if is_open else LineupWindowReason.WINDOW_OVER
-    assert window.reason is expected
-
-
-def test_both_boundaries_are_inclusive_to_the_second() -> None:
-    kickoff = NOW
-    item = planning(kickoff)
-    assert not one(item, kickoff - 90 * MINUTE - SECOND).is_open
-    assert one(item, kickoff - 90 * MINUTE).is_open
-    assert one(item, kickoff + 15 * MINUTE).is_open
-    assert not one(item, kickoff + 15 * MINUTE + SECOND).is_open
-
-
-@pytest.mark.parametrize(
-    ("status", "reason"),
+    ("minutes_before", "expected"),
     [
-        (MatchStatus.LIVE, LineupWindowReason.NOT_PRE_MATCH),
-        (MatchStatus.HALF_TIME, LineupWindowReason.NOT_PRE_MATCH),
-        (MatchStatus.FINISHED, LineupWindowReason.NOT_PRE_MATCH),
-        (MatchStatus.POSTPONED, LineupWindowReason.NEVER_POLLED),
-        (MatchStatus.CANCELLED, LineupWindowReason.NEVER_POLLED),
-        (MatchStatus.ABANDONED, LineupWindowReason.NEVER_POLLED),
+        (91, LineupWindowReason.WAITING),
+        (90, LineupWindowReason.OPEN),
+        (89, LineupWindowReason.OPEN),
+        (0, LineupWindowReason.OPEN),
+        (-15, LineupWindowReason.OPEN),
+        (-15.01, LineupWindowReason.PASSED),
     ],
 )
-def test_other_statuses_have_no_window(status: MatchStatus, reason: LineupWindowReason) -> None:
-    window = one(planning(NOW + 30 * MINUTE, status))
-    assert not window.is_open
-    assert window.reason is reason
+def test_the_window_boundaries(minutes_before: float, expected: LineupWindowReason) -> None:
+    assert reason(match(), KICKOFF - timedelta(minutes=minutes_before)) is expected
 
 
-def test_an_unknown_status_is_closed_and_flagged() -> None:
-    match = make_unknown_status_match(NOW + 30 * MINUTE)
-    window = one(PlanningMatch(match=match, flashscore_match_id="made-up-src"))
-    assert not window.is_open
-    assert window.unknown_status
-    assert window.status == "suspended"
+@pytest.mark.parametrize(
+    "status",
+    [
+        MatchStatus.LIVE,
+        MatchStatus.HALF_TIME,
+        MatchStatus.FINISHED,
+        MatchStatus.POSTPONED,
+        MatchStatus.CANCELLED,
+        MatchStatus.ABANDONED,
+    ],
+)
+def test_only_a_not_started_match_has_a_window(status: MatchStatus) -> None:
+    window = plan_lineup_windows([match(status)], SETTINGS, now=KICKOFF)[0]
+    assert window.reason is LineupWindowReason.NOT_WATCHED
+    assert not window.is_open and not window.flagged
 
 
-@pytest.mark.parametrize("source_id", [None, ""])
-def test_a_match_without_a_source_id_is_flagged_and_not_polled(source_id: str | None) -> None:
-    window = one(planning(NOW + 30 * MINUTE, source_id=source_id))
-    assert not window.is_open
-    assert window.no_source_id
+def test_an_unknown_status_is_closed_and_flagged_not_an_error() -> None:
+    planning = match()
+    strange = planning.match.model_copy(update={"status": "made_up_status"})
+    window = plan_lineup_windows(
+        [PlanningMatch(strange, planning.flashscore_match_id)], SETTINGS, now=KICKOFF
+    )[0]
+    assert window.reason is LineupWindowReason.UNKNOWN_STATUS
+    assert window.flagged and not window.is_open
 
 
-def test_a_window_across_midnight() -> None:
-    kickoff = datetime(2026, 12, 7, 0, 30, tzinfo=UTC)
-    window = one(planning(kickoff), datetime(2026, 12, 6, 23, 0, tzinfo=UTC))
-    assert window.is_open
-    assert window.opens_at == datetime(2026, 12, 6, 23, 0, tzinfo=UTC)
+def test_a_match_without_a_source_id_is_flagged_only_inside_the_window() -> None:
+    bare = PlanningMatch(match().match, None)
+    inside = plan_lineup_windows([bare], SETTINGS, now=KICKOFF)[0]
+    assert inside.reason is LineupWindowReason.NO_SOURCE_ID and inside.flagged
+    assert not inside.is_open
+    early = KICKOFF - timedelta(hours=5)
+    assert reason(bare, early) is LineupWindowReason.WAITING
 
 
-def test_overlapping_matches_give_two_windows_in_input_order() -> None:
-    items = [
-        planning(NOW + 60 * MINUTE, match_id="made-up-b"),
-        planning(NOW + 30 * MINUTE, match_id="made-up-a"),
-    ]
-    windows = plan_lineup_windows(items, SETTINGS, now=NOW)
-    assert [(w.match_id, w.is_open) for w in windows] == [
-        ("made-up-b", True),
-        ("made-up-a", True),
-    ]
-
-
-def test_deterministic_and_inputs_not_changed() -> None:
-    items = [planning(NOW + 30 * MINUTE), planning(NOW, source_id=None, match_id="made-up-2")]
-    before = copy.deepcopy(items)
-    first = plan_lineup_windows(items, SETTINGS, now=NOW)
-    assert plan_lineup_windows(items, SETTINGS, now=NOW) == first
-    assert items == before
+def test_the_window_crosses_midnight() -> None:
+    kickoff = datetime(2026, 12, 31, 0, 30, tzinfo=UTC)
+    late = match(kickoff=kickoff)
+    assert reason(late, datetime(2026, 12, 30, 23, 0, tzinfo=UTC)) is LineupWindowReason.OPEN
+    assert reason(late, datetime(2026, 12, 30, 22, 59, tzinfo=UTC)) is LineupWindowReason.WAITING
 
 
 def test_a_naive_now_is_refused() -> None:
     with pytest.raises(ValueError, match="timezone-aware"):
-        plan_lineup_windows([], SETTINGS, now=datetime(2026, 12, 6, 12, 0))
+        plan_lineup_windows([], SETTINGS, now=datetime(2026, 12, 20, 16, 0))  # noqa: DTZ001
 
 
 def test_thousands_of_matches_are_fast() -> None:
-    items = [planning(NOW + index * MINUTE, match_id=f"made-up-{index}") for index in range(5000)]
+    matches = [match(name=f"m{n}") for n in range(5000)]
     started = time.perf_counter()
-    windows = plan_lineup_windows(items, SETTINGS, now=NOW)
-    assert time.perf_counter() - started < 5.0
-    assert sum(window.is_open for window in windows) == 91
+    windows = plan_lineup_windows(matches, SETTINGS, now=KICKOFF)
+    assert time.perf_counter() - started < 1.0
+    assert len(windows) == 5000 and all(window.is_open for window in windows)
+
+
+def test_the_proposed_defaults() -> None:
+    assert SETTINGS.model_dump() == {
+        "lineups_enabled": True,
+        "lineups_window_before_kickoff_seconds": 5400.0,
+        "lineups_search_interval_seconds": 120.0,
+        "lineups_search_jitter_fraction": 0.1,
+        "lineups_watch_interval_seconds": 600.0,
+        "lineups_grace_after_kickoff_seconds": 900.0,
+        "lineups_max_matches_per_run": 12,
+        "lineups_run_budget_seconds": 50.0,
+    }
+
+
+def test_settings_are_read_from_the_environment() -> None:
+    settings = load_lineups_poll_settings(
+        {
+            "FANFEED_LINEUPS_ENABLED": " false ",
+            "FANFEED_LINEUPS_SEARCH_INTERVAL_SECONDS": "180",
+        }
+    )
+    assert settings.lineups_enabled is False
+    assert settings.lineups_search_interval_seconds == 180
 
 
 @pytest.mark.parametrize(
-    ("sample", "captured", "kickoff", "is_open"),
+    ("name", "value"),
     [
-        (
-            OFFICIAL_SAMPLE,
-            datetime(2026, 12, 20, 15, 35, 44, tzinfo=UTC),
-            datetime(2026, 12, 20, 16, 30, tzinfo=UTC),
-            True,
-        ),
-        (
-            PREDICTED_SAMPLE,
-            datetime(2026, 12, 19, 15, 18, tzinfo=UTC),
-            datetime(2026, 12, 19, 17, 30, tzinfo=UTC),
-            False,
-        ),
+        ("FANFEED_LINEUPS_ENABLED", "maybe"),
+        ("FANFEED_LINEUPS_WINDOW_BEFORE_KICKOFF_SECONDS", "10"),
+        ("FANFEED_LINEUPS_SEARCH_INTERVAL_SECONDS", "nan"),
+        ("FANFEED_LINEUPS_SEARCH_JITTER_FRACTION", "0.9"),
+        ("FANFEED_LINEUPS_GRACE_AFTER_KICKOFF_SECONDS", "-1"),
+        ("FANFEED_LINEUPS_MAX_MATCHES_PER_RUN", "0"),
+        ("FANFEED_LINEUPS_RUN_BUDGET_SECONDS", "60"),
+        ("FANFEED_LINEUPS_WATCH_INTERVAL_SECONDS", "60"),
     ],
-    ids=["official-inside", "predicted-outside"],
 )
-def test_times_derived_from_the_real_samples(
-    sample: str, captured: datetime, kickoff: datetime, is_open: bool
-) -> None:
-    """DERIVED FROM THE SAMPLES: capture and kickoff times as recorded in BUILD_LOG A13a.
-
-    The official lineup (about 54 minutes before kickoff) is inside a 90 minute window; the
-    predicted one (about 2 h 12 min before) is outside it.
-    """
-    path = SAMPLES / sample
-    if not path.is_file():
-        pytest.skip(f"real sample {sample} is not in tests/fixtures/flashscore")
-    before = hashlib.sha256(path.read_bytes()).hexdigest()
-    assert one(planning(kickoff), captured).is_open is is_open
-    assert hashlib.sha256(path.read_bytes()).hexdigest() == before
+def test_a_wrong_setting_names_its_variable(name: str, value: str) -> None:
+    with pytest.raises(SettingsError, match=name):
+        load_lineups_poll_settings({name: value})

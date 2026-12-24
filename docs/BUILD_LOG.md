@@ -9631,171 +9631,145 @@ set DATABASE_URL=
 ```
 Paste back only the printed output (it must not contain the secret).
 
-## How the lineups poll works (written before coding, A14b step 1, build 49)
+# Build 49: A14b, lineup polling window in the scheduler
 
-**Sample evidence for the window start** (recomputed from the A13a table and `tests/fixtures/flashscore/_notes.md`; all times UTC):
-- OFFICIAL: Arsenal v Manchester United, `lineups_not_started_20261220-153544.json`, captured 2026-12-20 15:35:44, kickoff 16:30: present 54 min 16 s ("about 55 minutes") before kickoff.
-- PREDICTED: Liverpool v Tottenham, `lineups_lineup_unpublished_20261219-151852.json`, captured 2026-12-19 about 15:18 (no notes entry), kickoff 17:30: shown about 2 h 12 min before kickoff.
-- **Uncertainty.** The official publication time is NOT known. One capture only proves "published by -54 min". The start of -90 min is a PROPOSAL that leaves about 35 minutes of margin; it is not confirmed. The predicted capture is OUTSIDE a 90 minute window, so at the default start a predicted lineup of that age would not even be fetched; the availability outcome `predicted` matters mainly after a window change. (The adapter uses the `dlie2` query, which has no observed predicted answer; A13e.)
+## How the lineups poll works (written before coding, A14b, build 49)
 
-**Design the later steps will build.**
-- One source-level job `lineups_poll` (key: kind plus source, no match id). One request at a time, round-robin, with a per-run cap and time budget.
-- The handler throttles per match: no official lineup stored means polled in every run; one stored means polled only every watch interval.
-- After kickoff only matches without a stored official lineup are polled, until the grace ends.
-- Errors as in A14d: a typed error for one match writes nothing for it and does not stop the others; `blocked` and cool-down stop the rest of the run; a database error fails the run with a safe message.
-- PROPOSED addition (needed, see "Hold expiry" below): a match with a pending removal hold is polled at the search interval.
+**Window start: 90 minutes before kickoff (PROPOSAL).** Sample evidence (kickoffs read from the saved day feed `fixtures_na_20261129-091451.html`):
+- Arsenal v Manchester Utd (event `byL7b0nn`), kickoff 2026-12-20 16:30 UTC: the OFFICIAL lineup was in the answer captured 15:35:44 UTC, 54 minutes before kickoff.
+- Liverpool v Tottenham (event `OK3mBwWi`), kickoff 2026-12-19 17:30 UTC: a PREDICTED lineup was in the answer captured 15:18:52 UTC, 2 h 11 min before kickoff. (The A14b prompt says about 2 h 12 min.)
+- UNCERTAINTY. The samples do NOT show when an official lineup is first published. 54 minutes only proves "published by then". 90 minutes leaves 36 minutes of margin and is a choice, not an observation. A predicted lineup at 2 h 11 min shows that data exists earlier, but it is never stored.
 
-**Numbers per run.**
-- Requests: one per polled match, at most 12. Retries (A06a, up to 3 attempts) come on top.
-- Bytes per response (decoded, observed): 49,982 official before kickoff; 68,182 finished. An unpublished `dlie2` answer was never observed. Ten matches: about 0.5 MB per run.
-- Parse time (A13e, build container): median 1.50 ms, max 5.22 ms (finished sample).
-- Rows (design estimate): 40 to 46 stored rows read per match with a lineup; about 40 inserted once per match; later runs normally write 0.
-- Queries (design estimate, not built): 1 match list read per run, about 1 lineup read per match, at most 1 write transaction. A14a measured 2 queries for a first save, 1 for a repeat, at most 4 for a removal round.
+**One job.** `lineups_poll` is one source-level job (kind + source, like `live_poll` and `events_poll`), planned while at least one lineup window is open. A window is open from kickoff - 90 min to kickoff + 15 min (both inclusive) while the status is `not_started` and the match has a Flashscore id. The handler decides per match: no stored lineup = every run (every 120 to 132 s); stored lineup = every 600 s, and not after kickoff.
 
-**Request rate, together with the other polls.** A06a: 2.0 s between request starts and 2 at a time for the whole Flashscore source, so the ceiling is 1,800 requests per hour. All figures below are arithmetic, not measured. Live poll: every 15 to 20 s (average 206/h, at most 240/h). Events poll: at most 6 matches per run fit its 12 s budget (A14d). Lineups: 10 matches every 120 to 132 s (average 286/h, at most 300/h).
+**One rule that differs from the A14b prompt.** A match with a PENDING HOLD (a removal waiting for confirmation) is polled in every run, not every 600 s. The A14a hold expires after 600 s (strictly more). A next poll 600 s or more later would find it expired or about to expire, start a new hold, and the removal would never be applied. The A14a rules are not changed.
 
-| Case | Live | Events | Lineups | Total per hour | Of ceiling |
-|---|---|---|---|---|---|
-| 10 in the lineup window, nothing live | 0 | 0 | 286 | 286 | 16% |
-| 4 live and 4 in the window | 206 | 823 | 114 | 1,143 | 64% |
-| 10 live and 10 in the window, average, cap 12 | 206 | 1,234 | 286 | 1,726 | 96% |
-| Same, no jitter drawn, cap 12 | 240 | 1,440 | 300 | 1,980 | 110% |
-| 10 live and 10 in the window, average, cap 6 | 206 | 1,234 | 171 | 1,611 | 90% |
+**Numbers per run.** Requests: one per chosen match, at most 12. Bytes: the official sample is 49,982 bytes decoded, the largest lineup sample 68,182 (wire size not observed). Parse: median 1.50 ms for 68,182 bytes (A13e, measured there). Rows read: the matches in window and their stored entries (40 for the official sample). Rows written: the first official answer inserts about 40 rows; later polls write 0 unless something changed. Queries: 1 read of matches, 1 read of lineups, at most 1 write transaction (at most 3 statements), for any number of matches.
 
-- **Verdict: the extreme case does NOT fit comfortably.** At 96 to 110% of the ceiling the spacing delays all three polls, and a lineups run would probably not finish ten requests inside its 50 s. It needs ten live matches AND ten more within 90 minutes of kickoff. The events poll is the main load (1,440/h even without lineups).
-- **Smallest remedy (owner decision, not applied):** `FANFEED_LINEUPS_MAX_MATCHES_PER_RUN=6`. Each waiting match is then polled about every 3.5 minutes. It lowers the peak but does not remove it (103% with no jitter). The defaults stay as the prompt proposed and A06a is unchanged.
-- **Job slots (new finding).** `max_concurrent_jobs` is 2 for all jobs. A lineups run can hold one slot for up to 50 s, so the live and events polls would share the other one and the live poll could wait behind an events run (up to about 12 s). Step 4 should measure this; a value of 3 is one remedy.
-- **Time limit.** The runner cancels a job after 60 s. Step 3 must not let a request started near the end of the 50 s budget run past it.
-- **CPU (arithmetic, borrowing the unmeasured 14 ms per request of the events write-up):** 10 matches, about 140 ms per 126 s, about 0.7% of 0.15 CPU. CPU is not the limit.
+**Worst case request rate (arithmetic, not measured on a network).** The A06a spacing is 2.0 s per source, so Flashscore gets at most 30 request starts per minute whatever the jobs ask.
 
-**Hold expiry (found while writing this).** A14a drops a removal hold older than 600 s (`now - since > expiry`). The watch interval is also 600 s, and with job timing the next poll comes slightly LATER than that. A throttled match would then restart its hold each time and a removal would never be confirmed. Hence the proposed addition above: at 120 s, both 2 and 3 confirmation polls fit inside 600 s.
-
-**After kickoff.** A window exists only while the status is `not_started`. Once the live poll marks a match live, its lineup window closes even without a stored lineup. So the 15 minute grace only helps a delayed or late-reported kickoff.
-
-## A14b step 1: write-up, settings, lineup windows (build 49)
-
-**Environment.** I could run code and ruff. No local PostgreSQL was available. Internet: package hosts only; no source site was contacted.
-
-### What changed
-- New `src/fanfeed/config/lineups_poll.py` (`LineupsPollSettings`), `src/fanfeed/scheduler/lineup_windows.py` (`plan_lineup_windows`).
-- New tests `tests/unit/test_lineups_poll_settings.py`, `tests/unit/test_lineup_windows.py` (42 tests together).
-- Docs: this file only. No new dependency. **No change to earlier code.** The A09 read result (`PlanningMatch`) already carries `flashscore_match_id`, so no field was added.
-- Nothing is wired: no job, handler, registration or health change.
-
-### Settings (`FANFEED_` prefix; EVERY default is a PROPOSAL)
-| Setting | Default | Allowed |
+| Job | Demand | Per minute |
 |---|---|---|
-| `LINEUPS_ENABLED` | true | true or false |
-| `LINEUPS_WINDOW_LEAD_SECONDS` | 5400 (90 min) | 60 to 14400, not below the grace |
-| `LINEUPS_SEARCH_INTERVAL_SECONDS` | 120 | 60 to 600 |
-| `LINEUPS_SEARCH_JITTER_FRACTION` | 0.10 (up to 10% extra) | 0 to 0.5 |
-| `LINEUPS_WATCH_INTERVAL_SECONDS` | 600 | up to 3600, not below the search interval |
-| `LINEUPS_GRACE_SECONDS` | 900 (15 min after kickoff) | 0 to 3600 |
-| `LINEUPS_MAX_MATCHES_PER_RUN` | 12 | 1 to 50 |
-| `LINEUPS_RUN_BUDGET_SECONDS` | 50 | 5 to 55 |
+| live poll | 1 per 15 to 20 s | 3 to 4 |
+| events poll, 10 live matches | about 6 per run (12 s budget), a run every 15 to 20 s | about 18 to 24 |
+| lineups poll, 10 matches searching | 10 per 120 to 132 s | 4.5 to 5 |
+| lineups poll, 12 matches (the cap) | 12 per 120 to 132 s | 5.5 to 6 |
+| total with 10 lineup matches | | about 26 to 33 |
 
-### Window rules
-One window per match given, same order. Both boundaries INCLUSIVE. `not_started`: open from kickoff - lead to kickoff + grace. `live`, `half_time`, `finished`: no window. `postponed`, `cancelled`, `abandoned`: never. Unknown status: closed, flagged. A match inside its window without a Flashscore id (none or empty): closed, flagged `no_source_id`. `after_kickoff` marks an open window past kickoff, for the step 3 handler. `lineups_enabled` and stored lineups are not read by this function.
+So with 10 live AND 10 approaching matches at once the demand is about equal to, or above, the 30 the spacing allows. The rate to Flashscore can not go above 30 (the limiter queues), but every job slows down, mostly the events poll. That worst case does NOT fit comfortably. It needs both ten live matches and ten others within 90 minutes of kickoff, which two leagues rarely give. Without live matches, lineups plus nothing else is about 6 per minute at most. Smallest remedy if `/health` shows it: `FANFEED_LINEUPS_SEARCH_INTERVAL_SECONDS=180` (10 matches: 3 to 3.3 per minute). A06a defaults are not changed.
 
-### Sample evidence and worst case
-See "How the lineups poll works". Official sample inside the 90 minute window, predicted sample outside it (both asserted in a test). The publication time of an official lineup is not known. The extreme case (10 live and 10 waiting) reaches 96 to 110% of the Flashscore ceiling; remedy: `LINEUPS_MAX_MATCHES_PER_RUN=6` (90 to 103%), not applied.
+**Job slots.** `max_concurrent_jobs` is 2 (A09). A lineups run over 10 matches lasts at least 18 s (spacing), longer when other jobs also use the source, and holds one slot. Then the live and events polls share the other slot, so a live poll can wait for one events run (up to about 12 s). Remedy if seen: `FANFEED_MAX_CONCURRENT_JOBS=3` (existing setting, not changed here).
 
-### Real output of the checks (Linux, Python 3.13)
-```
-uv sync --locked                      -> Checked 37 packages
-uv run ruff check .                   -> All checks passed!
-uv run ruff format --check .          -> 527 files already formatted
-uv run mypy .                         -> Success: no issues found in 509 source files
-uv run pytest (run in two parts)      -> 3786 passed, 7 skipped
-                                         3557 passed, 261 skipped, 39 errors
-                                         total 7343 passed, 268 skipped, 39 errors
-uv run python -m fanfeed.tools.samples check -> No rule violations (run on its own)
-```
-The 39 errors are the known `HANDMADE_small.har` ones (not in the zip). SHA-256 of all 287 files under `tests/fixtures/` before and after: identical. The service started and `GET /health` answered 200 with the scheduler disabled.
+**Time limits.** A run starts no new request after 50 s. A request still running at 55 s is cut off (counted as `timeout`), so the run can still save before the runner's 60 s job limit. Without this cut, a request started at 49 s with the 20 s source deadline could cancel the whole run and lose its decisions.
 
-### What was NOT verified
-The full rule 4 line as ONE command (pytest was split because of a time limit here). The database integration tests (skipped). Windows cmd. Anything live or on Render. Request rates, job slot waiting and CPU are arithmetic.
+**CPU.** Parse time at 1.5 ms per match and 12 matches is under 20 ms per run of 120 s; 0.15 CPU gives 18,000 ms in that time. The measured numbers are in the step report below.
 
-### Decisions and assumptions
-- Every default above. The bounds are builder choices. The budget upper bound 55 s stays under the runner's 60 s limit.
-- The jitter default and bound reuse the A09 ratings constants; the grace default reuses the A09 grace number, but counts from kickoff and is its own setting.
-- No jitter for the watch interval.
-- `no_source_id` is flagged only for a match that would otherwise be open.
-- `.env.example` was not edited (only this file may be); the new variables belong there in step 5.
+**Restart.** Lost: hold state, last-polled times, availability memory, round-robin position. Effect: stored matches are polled again at once, holds start again, a removal comes later, never earlier.
 
-### Open problems (questions for the next steps)
-1. Hold expiry (600 s) versus watch interval (600 s): agree that a match with a pending hold is polled at the search interval (step 3)?
-2. A lineup still missing when a match goes live is never fetched. Is that wanted?
-3. Set `LINEUPS_MAX_MATCHES_PER_RUN` to 6, or keep 12?
-4. A planning lookahead set below the lineup lead (possible: minimum 1 h) would shorten the window; step 2 should note or check it.
-5. What the real `dlie2` answer is before publication is still not observed (A13e).
+## Build 49 report (A14b)
 
-## A14b step 2: planner change and dev switch (build 49)
-
-**Environment.** I could run code and ruff (Linux, Python 3.13). A local PostgreSQL 16 was available. Internet: package hosts only; no source site was contacted.
+Environment: code and ruff could run (yes), local PostgreSQL 16.16 was available (yes), internet only for package registries through a proxy. No request was made to Flashscore or any live site, and the owner's database was not reached.
 
 ### What changed
-- `scheduler/due_jobs.py`: `JobKind.LINEUPS_POLL` (`lineups_poll`, Flashscore), `LineupsPlanning` (settings and the lineup windows), `lineups_wanted`, optional `lineups` argument of `plan_due_jobs`.
-- `scheduler/runner.py`: optional `lineups_settings`; the runner keeps the cached planning rows and computes `plan_lineup_windows` for each tick's `now`. No new query.
-- `pipeline/load_fixtures_command.py`: `build_samples_lineups` and the two sample names and predicted id.
-- `scheduler/service_wiring.py`: `SourceSide.lineups`, set by the SAMPLES side only (and closed with it). The network side gets it with the handler (step 4). Nothing reads it yet.
-- `tests/fakes/runner_fakes.py`: `make_runner` takes `lineups_settings`.
-- New tests: `tests/unit/test_lineups_poll_planner.py`, `tests/unit/test_lineups_dev_switch.py` (34 tests together).
-- No handler, registration, health, settings, parser, adapter or replay fetcher change. No new dependency. The service wiring does NOT pass `lineups_settings` to the runner yet, so the running service never plans the job (it logs once `job_kind_ignored` for `lineups_poll` when the scheduler is on).
+New:
+- `src/fanfeed/config/lineups_poll.py` (settings)
+- `src/fanfeed/scheduler/lineup_windows.py` (pure windows)
+- `src/fanfeed/scheduler/lineups_job.py` (handler and factory)
+- `src/fanfeed/db/lineups_poll_matches.py` (one read query)
+- `tests/fakes/lineups_fakes.py`, `tests/unit/test_lineup_windows.py`, `tests/unit/test_lineups_planner.py`, `tests/unit/test_lineups_handler.py`, `tests/unit/test_lineups_wiring_health.py`, `tests/integration/test_lineups_handler_integration.py`
 
-### How the planner decides `lineups_poll`
-It is planned only when the `lineups` input is given, `lineups_enabled` is true and at least one lineup window of step 1 is open (a match without a Flashscore id has a closed window). One key: kind plus source, no match id. It does not depend on the watch windows. A new key gets a random first phase over the longest step; each later step is `search interval x (1 + u x jitter fraction)`, 120 to 132 s at defaults. Stored lineups are not known to the planner. When the last window closes the key is dropped. A restart is safe.
+Changed (all A09, A12 or A12a behaviour changes are these):
+- `scheduler/due_jobs.py`: job kind `lineups_poll`, `LineupPlanning`, optional `lineups` argument. Without it every plan is as before.
+- `scheduler/runner.py`: optional `lineups_settings`; keeps the planning list to build the lineup windows.
+- `config/service.py`, `scheduler/service_wiring.py`, `scheduler/run_command.py`: load the settings, build the adapter on the SAME Flashscore fetcher, register the handler.
+- `scheduler/health_report.py`, `monitoring/scheduler_report.py`: `lineups_poll` in `/health` while it has a handler; counts only.
+- `pipeline/load_fixtures_command.py`: `build_samples_lineups` (dev switch).
+- Tests changed on purpose, because they list the exact set of job kinds: `test_runner_jobs.py` (`test_a_kind_without_a_handler_is_ignored_with_one_log_line`, `test_snapshot_is_plain_data_that_json_can_write`), `test_service_wiring.py` (handler set; renamed from "three" to "four" handlers), `test_events_wiring.py` (`test_the_events_poll_is_not_registered_when_events_are_disabled`). `tests/fakes/runner_fakes.py` got a `lineups_settings` parameter.
+- Docs: `04_ARCHITECTURE.md` (polling design line), `07_ROADMAP_AND_BUILD_PLAN.md` (A20 now needs A14b; the A14b row is unchanged), `08_DECISIONS_LOG.md` (D95 to D99), `README.md` (eight settings). `09_OPEN_ITEMS.md`: nothing removed, this build answers none of its items. `.env.example` not changed.
 
-Keys are processed in sorted order and `lineups_poll` sorts before `live_poll` and `ratings_poll`. So with a sequential random source, while a lineup window is open, the random PHASES of later keys differ from a run without it (the same effect A14d recorded for `events_poll`). Rules, intervals and bounds are unchanged; with no open window even the draws are identical (both tested).
+Not changed: the A14a rules and table, the lineups parser and adapter, `plan` command output, Dockerfile, render.yaml, sample tools, pyproject.toml.
 
-### Earlier tests changed (2, both list every job kind; only the expected lists grew)
-`tests/unit/test_runner_jobs.py::test_a_kind_without_a_handler_is_ignored_with_one_log_line` and `::test_snapshot_is_plain_data_that_json_can_write`. No planner test changed. No test weakened or deleted.
+### Choices
+- Team names given to the adapter: `teams.name`, as in the events poll (D28).
+- "Has a stored lineup" means at least one stored Flashscore row for the match.
+- A flag count in the summary is the number of matches that raised the code in that run.
+- `lineup_not_official` alone never writes a log line (it repeats at every poll before publication).
+- The predicted sample's event id `OK3mBwWi` is taken from the og:url of the page saved 3 seconds earlier; it has no `_notes.md` entry. A test checks this.
+- A settings error for one wrong value stops the start only when the scheduler is on, like the other scheduler settings.
+- Proposed defaults (all can be changed with `FANFEED_LINEUPS_*`): enabled true; window 5400 s before kickoff; search 120 s; jitter 0.1; watch 600 s; grace 900 s; 12 matches per run; budget 50 s; request cut-off at budget + 5 s.
 
-### Dev switch
-| Event id | Sample served | Where the id comes from | Outcome after parsing |
-|---|---|---|---|
-| `byL7b0nn` | `lineups_not_started_20261220-153544.json` (Arsenal v Manchester Utd) | the sample's own request URL in `_notes.md`, read at run time | official, 40 records |
-| `OK3mBwWi` | `lineups_lineup_unpublished_20261219-151852.json` (Liverpool v Tottenham) | NO `_notes.md` entry: the A13a match page URL (`?mid=`), also the `eventId` in the companion `...151849.html` (tested) | predicted, 0 records |
-| any other | none: typed empty-result error | | |
+### Checks (real output)
+- `uv sync --locked`: ok
+- `uv run ruff check .`: All checks passed
+- `uv run ruff format --check .`: 533 files already formatted
+- `uv run mypy .`: Success: no issues found in 515 source files
+- `uv run pytest`: 7369 passed, 271 skipped, 39 errors. All 39 errors are in `test_samples_inspect.py` (8), `test_samples_poll.py` (1), `test_samples_request_and_check.py` (8), `test_samples_save.py` (22): `tests/fixtures/tool_tests/HANDMADE_small.har` is not in the zip (`*.har` is excluded). The untouched build 48 gives the same 39.
+- `uv run python -m fanfeed.tools.samples check` (run on its own, because the errors above stop the `&&` chain): No rule violations.
+- Integration, real PostgreSQL 16.16, all migrations: 257 passed, 7 skipped (the live smoke tests, each needs its own variable).
+- Lineups integration proof: run 1: 3 statements, 40 rows inserted for the official match, nothing for the predicted one, 2 requests. Run 2 (120 s later): 2 statements, 0 write transactions, 1 request (the predicted match only), rows identical including `updated_at` and `xmin`. 2 and 12 matches: 3 statements on the first run, 2 on the second.
+- Service with the scheduler off: `/health` answered 200; no `lineups_poll` entry, as before.
+- Sample files: SHA-256 of all 287 files under `tests/fixtures` identical before and after.
 
-`tUkaf7Sj` (finished) and `Y1N6nuy1` (live) also hold official lineups but are not served: the step asked for one official and one predicted sample. No replay fetcher change was needed: the adapter asks one URL per event id, so URL routes with `unrouted="empty_result"` serve by event id.
+### Measurements
+| What | Result | Status |
+|---|---|---|
+| CPU of one handler run, 2 matches, replay of the 68,182-byte sample, first run (writes) | median 4.7 ms, max 5.9 ms | measured (30 repeats, fake database, this cloud machine) |
+| Same, second run (no change) | median 4.2 ms, max 4.6 ms | measured |
+| CPU, 12 matches, first run | median 25.9 ms, max 26.9 ms | measured |
+| CPU, 12 matches, second run | median 24.1 ms, max 25.1 ms | measured |
+| Integration run time, all integration tests | about 30 to 34 s | measured |
+| CPU on Render (0.15 CPU) | | NOT measured |
+| Combined Flashscore request rate | about 26 to 33 per minute demanded, limit 30 | NOT measured: arithmetic only, see "How the lineups poll works" |
 
-**Relation to the events switch.** Events and lineups are ONE `dlie2` answer (A13a). Each adapter has its own replay fetcher, so the rules cannot conflict and the events switch is unchanged: it serves `byL7b0nn` too (a valid empty event list, checked), and `OK3mBwWi` stays unknown to it. The predicted sample came from a query whose URL is not known; serving it on the `dlie2` URL is a rehearsal device and does NOT show that the real `dlie2` answers that way.
+Conclusion on the rate: the normal case fits. The worst case (ten live matches and ten or more approaching ones at once) does not fit comfortably; the limiter keeps the rate at 30, and jobs slow down. Remedy: `FANFEED_LINEUPS_SEARCH_INTERVAL_SECONDS=180`.
 
-The production refusal of `SOURCES_FROM_SAMPLES` is unchanged. With the switch on, the service now also needs the two lineup samples to start.
+### NOT verified
+- Nothing against the live site: the lineups adapter has still never run against Flashscore.
+- When an official lineup is first published.
+- What `dlie2` answers before any lineup exists. If it is a shape the parser rejects, `lineups_poll` shows `errors_changed_format` until a lineup appears, and a run where every request fails counts as failed.
+- A lineup changing before kickoff (only made-up sequences).
+- Render, Supabase, Windows.
+- The dev switch was tested in unit and integration tests, not by running the whole service (the sample matches are in the past).
 
-### Real output of the checks
-Full line with `TEST_DATABASE_URL` set (database tests included):
-```
-uv sync --locked                      -> Checked 37 packages
-uv run ruff check .                   -> All checks passed!
-uv run ruff format --check .          -> 529 files already formatted
-uv run mypy .                         -> Success: no issues found in 511 source files
-uv run pytest                         -> 1 failed, 7630 passed, 14 skipped, 39 errors
-uv run python -m fanfeed.tools.samples check -> No rule violations (run separately; the chain stops at pytest)
-```
-Without a database (as on a machine with no `TEST_DATABASE_URL`): `pytest` -> 7377 passed, 268 skipped, 39 errors (step 1: 7343 passed, 268 skipped, 39 errors).
-
-- The 39 errors are the known `HANDMADE_small.har` ones.
-- The 1 failure is `test_events_wired_service_integration.py::test_with_events_switched_off_...` at `assert pool_is_closed(...)`. It is intermittent and NOT caused by this step: running that file 3 times gave 1 failure and 2 passes, on this build and on an untouched copy of the input build alike. Not fixed (outside this step).
-- Fixtures: 287 files under `tests/fixtures/`, SHA-256 before and after identical.
-- Service: `/health` answered 200 with the scheduler off, and on with samples against a local database; same JSON key set and job list as the input build.
-
-### What was NOT verified
-The owner's cmd chain and Windows. Render. Anything live. A real `dlie2` answer before publication. A rehearsal that runs a lineups job (no handler yet). Database tests on the owner's machine.
-
-### Decisions and assumptions
-- The planner receives ready lineup windows, like it receives watch windows.
-- The samples-side `lineups` adapter is wired now; the network side waits for step 4.
-- The predicted id is a constant in code, because no notes entry exists for that sample.
-- If `planning_lookahead_seconds` is set below the lineup lead (default 48 h against 90 min; minimum 1 h), a match is read late and its window opens late. Noted, not checked in code.
-
-### Open problems (block or shape step 3)
-The step 1 questions are unanswered: (1) poll a match with a pending removal hold at the search interval? (2) is it intended that a lineup still missing at live time is never fetched? (3) per-run cap 12 or 6? Also the intermittent test above.
+### Open problems
+- The grace time helps only while the status is still `not_started`. The live poll usually flips it at kickoff, so a lineup missing at kickoff is then never fetched.
+- A change in the last 10 minutes can be missed, and a removal first seen in the last minutes cannot be confirmed (no removal after kickoff).
+- A long lineups run holds one of the two job slots. If `FANFEED_JOB_TIMEOUT_SECONDS` were set below about 60 s, a long run would be cancelled and save nothing.
 
 ## Owner steps for next build
 
-One step, in cmd, from the project folder (check first that the new download is named `build_49.zip`, not `build_49 (1).zip`, and is this one). It extracts the zip, runs the full check and pushes. Nothing visible changes: the job is planned but there is no lineups handler yet, so no lineups are polled.
+One step, in Command Prompt (cmd).
+
+1. Extract `build_49.zip` over your project folder, then run these in the project folder.
+
+   Full check:
 ```
-tar -xf "%USERPROFILE%\Downloads\build_49.zip" && uv sync --locked && uv run ruff check . && uv run ruff format --check . && uv run mypy . && uv run pytest && uv run python -m fanfeed.tools.samples check && git add -A && git commit -m "A14b step 2, lineups planner and dev switch" && git push
+uv sync --locked && uv run ruff check . && uv run ruff format --check . && uv run mypy . && uv run pytest && uv run python -m fanfeed.tools.samples check
 ```
+   If pytest reports errors that mention `HANDMADE_small.har`, paste that back and run `uv run python -m fanfeed.tools.samples check` on its own.
+
+   Confirm the A14a migration on Supabase. Type the secret only in your own window; never paste it into any chat.
+```
+set DATABASE_URL=<the Supabase connection string>
+uv run python -m fanfeed.db.migrate
+set DATABASE_URL=
+```
+   It must say there is nothing to apply, or apply it.
+
+   Then push to GitHub. Render redeploys, and lineup polling starts by itself when a match is within 90 minutes of kickoff.
+
+   OPTIONAL but recommended, with Docker Desktop running (paste back the pytest summary):
+```
+docker run -d --name fanfeed-pg -e POSTGRES_PASSWORD=localpw7391 -e POSTGRES_DB=fanfeed_test -p 54329:5432 postgres:16
+set TEST_DATABASE_URL=postgresql://postgres:localpw7391@localhost:54329/fanfeed_test
+uv run pytest tests\integration
+set TEST_DATABASE_URL=
+docker stop fanfeed-pg & docker rm fanfeed-pg
+```
+
+On the next matchday, paste the `/health` JSON about 60 minutes before a kickoff and again just after it (the setup chat says when). In `scheduler.jobs.lineups_poll` read:
+- `last_outcome` should be `ok`; `ok` should grow and `failed` stay 0.
+- `summary.in_window`: matches near kickoff. `availability_predicted` or `availability_official` says what was found. `inserted` is about 40 per match only in the run that first found the official lineup; later runs show `skipped_throttled` instead.
+- `errors_blocked` and `errors_cooldown` must be 0. `errors_changed_format` above 0 before a lineup is published is worth reporting.
+- `scheduler.sources.flashscore.blocked` should stay 0.
+- Just after kickoff the matches leave the window; the job then stops running and the last summary stays.

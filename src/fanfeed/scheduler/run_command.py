@@ -7,7 +7,9 @@ the fixtures refresh handler and (A14d step 3) the events poll handler in the re
 `Runner` and prints a short plain report. The events poll is registered only when
 FANFEED_EVENTS_ENABLED is true (default true); its adapter uses the SAME Flashscore fetcher as the
 fixtures adapter. With `--from-samples` it serves the real events sample only for the event id it
-belongs to. It contains no scheduling rule. It is NOT part of the Render service (A12 wires it in).
+belongs to. The lineups poll handler (A14b) is registered the same way when
+FANFEED_LINEUPS_ENABLED is true (default true). It contains no scheduling rule. It is NOT part of
+the Render service (A12 wires it in).
 
 OPTIONS
 - no option: loop until Ctrl+C (or SIGTERM), then a clean shutdown.
@@ -51,6 +53,8 @@ from typing import Any, Final
 
 from fanfeed.config.event_update import EventUpdateSettings, load_event_update_settings
 from fanfeed.config.events_poll import EventsPollSettings, load_events_poll_settings
+from fanfeed.config.lineup_update import LineupUpdateSettings, load_lineup_update_settings
+from fanfeed.config.lineups_poll import LineupsPollSettings, load_lineups_poll_settings
 from fanfeed.config.runner import RunnerSettings, load_runner_settings
 from fanfeed.config.scheduler import SchedulerSettings, load_scheduler_settings
 from fanfeed.config.settings import LogLevel, Settings, SettingsError, load_settings
@@ -69,18 +73,21 @@ from fanfeed.pipeline.load_fixtures_command import (
     build_live_access,
     build_samples_access,
     build_samples_events,
+    build_samples_lineups,
 )
 from fanfeed.scheduler.clock import RunnerClock, SystemClock
 from fanfeed.scheduler.due_jobs import JobKind, RandomSource
 from fanfeed.scheduler.events_job import EventsSource, build_events_poll_handler
 from fanfeed.scheduler.fixtures_job import LEAGUE_KEYS, FixturesRefresh, LoadFunction
 from fanfeed.scheduler.jobs import HandlerRegistry
+from fanfeed.scheduler.lineups_job import LineupsSource, build_lineups_poll_handler
 from fanfeed.scheduler.match_reader import DatabaseMatchReader
 from fanfeed.scheduler.runner import Runner
 from fanfeed.scheduler.signals import InstallSignals, install_signal_handlers
 from fanfeed.shared.logging_setup import configure_logging
 from fanfeed.shared.redact import redact, secret_parts
 from fanfeed.sources.flashscore.events_adapter import FlashscoreEventsAdapter
+from fanfeed.sources.flashscore.lineups_adapter import FlashscoreLineupsAdapter
 from fanfeed.sources.registry import AdapterRegistry
 
 PROG = "python -m fanfeed.scheduler run"
@@ -173,6 +180,13 @@ def events_from_access(access: FixturesAccess) -> EventsSource | None:
     return None
 
 
+def lineups_from_access(access: FixturesAccess) -> LineupsSource | None:
+    """The lineups adapter on the SAME Flashscore fetcher (see `events_from_access`)."""
+    if isinstance(access, AdapterRegistry):
+        return FlashscoreLineupsAdapter(access.fetcher(Source.FLASHSCORE))
+    return None
+
+
 @dataclass(frozen=True, slots=True)
 class Wiring:
     """Everything outside the command that a test may replace. The defaults are the real ones."""
@@ -188,6 +202,7 @@ class Wiring:
     setup_logging: Callable[[LogLevel], None] = configure_logging
     runner_settings_update: Mapping[str, float] | None = None
     events_factory: Callable[[FixturesAccess], EventsSource | None] = events_from_access
+    lineups_factory: Callable[[FixturesAccess], LineupsSource | None] = lineups_from_access
 
 
 def _default_database(settings: Settings) -> OpenableDatabase:
@@ -262,6 +277,8 @@ async def _execute(
     runner_settings: RunnerSettings,
     events_settings: EventsPollSettings,
     event_rules: EventUpdateSettings,
+    lineups_settings: LineupsPollSettings,
+    lineup_rules: LineupUpdateSettings,
     wiring: Wiring,
     say: Callable[[str], None],
     secrets: Sequence[str],
@@ -304,6 +321,23 @@ async def _execute(
                     rules=event_rules,
                 ),
             )
+        lineups_adapter: LineupsSource | None = None
+        if lineups_settings.lineups_enabled:
+            if options.from_samples:
+                lineups_adapter, close_lineups = build_samples_lineups(wiring.samples_dir)
+                closers.append(close_lineups)
+            else:
+                lineups_adapter = wiring.lineups_factory(access)
+        if lineups_adapter is not None:
+            handlers.register(
+                JobKind.LINEUPS_POLL,
+                build_lineups_poll_handler(
+                    database=database,
+                    adapter=lineups_adapter,
+                    poll_settings=lineups_settings,
+                    rules=lineup_rules,
+                ),
+            )
         runner = Runner(
             settings=scheduler,
             runner_settings=runner_settings,
@@ -315,6 +349,7 @@ async def _execute(
             fetcher_closers=closers,
             secrets=secrets,
             events_settings=events_settings if events_adapter is not None else None,
+            lineups_settings=lineups_settings if lineups_adapter is not None else None,
         )
     except BaseException:
         for close in closers:
@@ -368,6 +403,8 @@ def main(
         runner_settings = load_runner_settings(environ)
         events_settings = load_events_poll_settings(environ)
         event_rules = load_event_update_settings(environ)
+        lineups_settings = load_lineups_poll_settings(environ)
+        lineup_rules = load_lineup_update_settings(environ)
     except SettingsError as exc:
         say(f"run: {exc}", write_err)
         return EXIT_USAGE
@@ -384,6 +421,8 @@ def main(
                 runner_settings,
                 events_settings,
                 event_rules,
+                lineups_settings,
+                lineup_rules,
                 wiring,
                 say,
                 secrets,

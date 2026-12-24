@@ -58,6 +58,14 @@ Environment variables, see `.env.example`:
 | `FANFEED_DB_CONNECT_TIMEOUT_SECONDS` | `5` | Connect timeout, 1 to 30 |
 | `TEST_DATABASE_URL` | not set | Only for the integration tests (a throw-away local PostgreSQL) |
 | `FANFEED_SCHEDULER_ENABLED` | `false` | `true` starts the scheduler (fixtures refresh and live poll) inside the web service. Words: true, false, 1, 0, yes, no, on, off. A missing variable means off. `render.yaml` holds `"false"` until you switch it on on purpose |
+| `FANFEED_LINEUPS_ENABLED` | `true` | `false` switches the lineups poll off (no lineups requests, no `lineups_poll` entry in `/health`). It matters only while `FANFEED_SCHEDULER_ENABLED` is `true` |
+| `FANFEED_LINEUPS_WINDOW_BEFORE_KICKOFF_SECONDS` | `5400` | How long before kickoff lineups are first asked for, 60 to 21600 |
+| `FANFEED_LINEUPS_SEARCH_INTERVAL_SECONDS` | `120` | Seconds between polls while a match has no official lineup stored, 30 to 3600 |
+| `FANFEED_LINEUPS_SEARCH_JITTER_FRACTION` | `0.1` | Random share added to that interval, 0 to 0.5 |
+| `FANFEED_LINEUPS_WATCH_INTERVAL_SECONDS` | `600` | Seconds between polls of a match that has its lineup, 60 to 3600, not below the search interval |
+| `FANFEED_LINEUPS_GRACE_AFTER_KICKOFF_SECONDS` | `900` | How long after kickoff a match with no lineup is still asked, 0 to 3600 |
+| `FANFEED_LINEUPS_MAX_MATCHES_PER_RUN` | `12` | Most matches asked in one lineups run, 1 to 50 |
+| `FANFEED_LINEUPS_RUN_BUDGET_SECONDS` | `50` | A lineups run starts no new request after this, 1 to 55 |
 | `FANFEED_EVENTS_ENABLED` | `true` | `false` switches the events poll off (no events requests, no `events_poll` entry in `/health`). It matters only while `FANFEED_SCHEDULER_ENABLED` is `true`; events are polled only while a match is live or just finished |
 | `FANFEED_EVENTS_FINISHED_INTERVAL_SECONDS` | `60` | Seconds between polls of a finished match during its grace time, 10 to 3600 |
 | `FANFEED_EVENTS_RUN_BUDGET_FRACTION` | `0.8` | Share of the live base interval one events run may use for its requests, 0.1 to 1.0 |

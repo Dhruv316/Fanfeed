@@ -25,6 +25,8 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_valida
 
 from fanfeed.config.event_update import EventUpdateSettings, load_event_update_settings
 from fanfeed.config.events_poll import EventsPollSettings, load_events_poll_settings
+from fanfeed.config.lineup_update import LineupUpdateSettings, load_lineup_update_settings
+from fanfeed.config.lineups_poll import LineupsPollSettings, load_lineups_poll_settings
 from fanfeed.config.live_update import LiveUpdateSettings, load_live_update_settings
 from fanfeed.config.runner import RunnerSettings, load_runner_settings
 from fanfeed.config.scheduler import SchedulerSettings, load_scheduler_settings
@@ -108,6 +110,7 @@ class WiringConfig:
 
     `events` and `event_rules` (A14d step 3) are the events poll settings and the A14 event
     update rules; they are read with the others, so a wrong value stops the start early.
+    `lineups` and `lineup_rules` (A14b) are the same for the lineups poll and the A14a rules.
     """
 
     service: ServiceSettings
@@ -116,10 +119,12 @@ class WiringConfig:
     live_update: LiveUpdateSettings | None
     events: EventsPollSettings | None = None
     event_rules: EventUpdateSettings | None = None
+    lineups: LineupsPollSettings | None = None
+    lineup_rules: LineupUpdateSettings | None = None
 
 
 def load_wiring_config(environment: str, env: Mapping[str, str] | None = None) -> WiringConfig:
-    """The service settings, plus the scheduler, runner, live and events settings when it is on.
+    """The service settings, plus the settings of the scheduler and its jobs when it is on.
 
     A wrong value is a `SettingsError`. With the scheduler off nothing else is read, so a wrong
     scheduler variable cannot change how the service starts while the scheduler is off.
@@ -134,4 +139,6 @@ def load_wiring_config(environment: str, env: Mapping[str, str] | None = None) -
         load_live_update_settings(env),
         load_events_poll_settings(env),
         load_event_update_settings(env),
+        load_lineups_poll_settings(env),
+        load_lineup_update_settings(env),
     )

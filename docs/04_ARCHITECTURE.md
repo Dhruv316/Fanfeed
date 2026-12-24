@@ -112,7 +112,7 @@ The same match and the same player have different ids and spellings on each site
 
 ## Polling design (proposed, tune after measuring)
 - Fixtures refresh a few times a day. The scheduler then opens a watch window per match: from about 10 minutes before kickoff to about 15 minutes after the final whistle.
-- Lineups are fetched in a window that opens well before kickoff (the exact start is proposed and confirmed from samples in A14b).
+- Lineups are polled by ONE source-level job inside a window that opens 90 minutes before kickoff (chosen from the samples: an official lineup was there 54 minutes before; the publication time itself is not known), searching every two minutes until an official lineup is stored and then watching every ten minutes until kickoff.
 - The live poll is ONE source-level job per source (not one per match): one day feed request serves every match, every 15 to 20 s with jitter, while at least one watch window is open. The fixtures refresh no longer changes the status or scores of a match that has started; only the live pipeline does.
 - Live score/events: every 15 to 20 s per live match, with random jitter. Ratings: about every 5 minutes [OWNER] (changed from the proposed 60 s).
 - Events are polled by ONE source-level job per source (not one per match): the live matches, and the finished matches inside the grace time, are polled in turn, one request at a time, within a time budget per run, and a finished match is polled on a slower interval than a live one. A goals-versus-score mismatch is reported only when it lasts the configured number of polls, and it never blocks or changes a decision.

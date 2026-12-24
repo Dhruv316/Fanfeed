@@ -118,6 +118,7 @@ async def test_the_events_poll_is_not_registered_when_events_are_disabled(
     assert {kind for kind, stats in jobs.items() if stats["handler"]} == {
         "fixtures_refresh",
         "live_poll",
+        "lineups_poll",  # A14b: its own switch, FANFEED_LINEUPS_ENABLED, defaults to true
     }
     assert jobs["events_poll"]["handler"] is False
 

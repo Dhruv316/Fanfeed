@@ -20,12 +20,20 @@ from fanfeed.monitoring.scheduler_report import (
 )
 from fanfeed.pipeline.load_fixtures import FixturesAccess
 from fanfeed.scheduler.events_job import EventsSource
+from fanfeed.scheduler.lineups_job import LineupsSource
 from fanfeed.scheduler.live_job import LiveStateSource
 from fanfeed.scheduler.service_status import SchedulerStatusHolder
 from fanfeed.scheduler.source_error_codes import error_code
 from fanfeed.sources.parsing import ParseResult
-from fanfeed.sources.records import EventRecord, FixtureRecord, LiveStateRecord, SourceMatchRef
+from fanfeed.sources.records import (
+    EventRecord,
+    FixtureRecord,
+    LineupEntryRecord,
+    LiveStateRecord,
+    SourceMatchRef,
+)
 from fanfeed.validate.event_update_flags import EventFlagCode
+from fanfeed.validate.lineup_update_flags import LineupFlagCode
 from fanfeed.validate.live_update_flags import LiveFlagCode
 
 _JOB_COUNTS = ("started", "ok", "failed", "skipped_overlap", "timed_out")
@@ -59,6 +67,37 @@ EVENTS_SUMMARY_KEYS = frozenset(
     }
     | {f"flag_{code.value}" for code in EventFlagCode}
 )
+# The public summary keys of the lineups poll (A14b): counts and flag codes only.
+LINEUPS_SUMMARY_KEYS = frozenset(
+    {
+        "in_window",
+        "polled",
+        "requests",
+        "skipped_cap",
+        "skipped_budget",
+        "skipped_throttled",
+        "skipped_error",
+        "availability_official",
+        "availability_predicted",
+        "availability_absent",
+        "inserted",
+        "updated",
+        "removed",
+        "unchanged",
+        "held",
+        "not_found",
+        "write_transactions",
+        "errors_blocked",
+        "errors_timeout",
+        "errors_changed_format",
+        "errors_empty",
+        "errors_cooldown",
+        "errors_other",
+        "flag_lineup_outcome_conflict",
+        "flag_no_source_id",
+    }
+    | {f"flag_{code.value}" for code in LineupFlagCode}
+)
 # Only these summary keys are public. A key with "minute" in it is left out on purpose.
 SUMMARY_KEYS = frozenset(
     {
@@ -82,6 +121,7 @@ SUMMARY_KEYS = frozenset(
     }
     | {f"flag_{code.value}" for code in LiveFlagCode if "minute" not in code.value}
     | EVENTS_SUMMARY_KEYS
+    | LINEUPS_SUMMARY_KEYS
 )
 
 
@@ -165,6 +205,30 @@ class RecordingEventsSource:
             raise
 
 
+class RecordingLineupsSource:
+    """The lineups adapter, noting the code of every error. The error passes unchanged."""
+
+    def __init__(self, inner: LineupsSource, telemetry: SourceTelemetry) -> None:
+        self._inner = inner
+        self._telemetry = telemetry
+
+    @property
+    def source(self) -> Source:
+        return self._inner.source
+
+    async def fetch_lineups(
+        self,
+        match: SourceMatchRef,
+        home_team_name: str | None = None,
+        away_team_name: str | None = None,
+    ) -> ParseResult[LineupEntryRecord]:
+        try:
+            return await self._inner.fetch_lineups(match, home_team_name, away_team_name)
+        except Exception as error:
+            self._telemetry.note_error(self.source, error)
+            raise
+
+
 class _RecordingFixtures:
     def __init__(self, inner: Any, source: Source, telemetry: SourceTelemetry) -> None:
         self._inner = inner
@@ -220,6 +284,14 @@ def _events_job(data: Mapping[str, Any]) -> JobReport | None:
     return _job(entry)
 
 
+def _lineups_job(data: Mapping[str, Any]) -> JobReport | None:
+    """The lineups poll, listed only while it has a handler."""
+    entry = data["jobs"].get("lineups_poll")
+    if entry is None or not entry.get("handler", False):
+        return None
+    return _job(entry)
+
+
 def _read[T](reader: Callable[[], T]) -> T | None:
     try:
         return reader()
@@ -250,6 +322,7 @@ def build_scheduler_report(
                 fixtures_refresh=_job(data["jobs"]["fixtures_refresh"]),
                 live_poll=_job(data["jobs"]["live_poll"]),
                 events_poll=_events_job(data),
+                lineups_poll=_lineups_job(data),
             )
         )
     return SchedulerReport(

@@ -62,7 +62,7 @@ from fanfeed.scheduler.due_jobs import (
     EventsPlanning,
     JobKey,
     JobKind,
-    LineupsPlanning,
+    LineupPlanning,
     RandomSource,
     ScheduleState,
     plan_due_jobs,
@@ -167,8 +167,8 @@ class Runner:
 
         self._schedule = ScheduleState()
         self._matches: tuple[Match, ...] = ()
-        self._mapped_ids: frozenset[str] = frozenset()
         self._planning: tuple[PlanningMatch, ...] = ()
+        self._mapped_ids: frozenset[str] = frozenset()
         self._live_matches = 0
         self._windows_open = 0
         self._running: dict[JobKey, asyncio.Task[None]] = {}
@@ -233,7 +233,7 @@ class Runner:
 
     def _read_ok(self, started: datetime, planning: Sequence[PlanningMatch]) -> None:
         self._planning = tuple(planning)
-        self._matches = tuple(item.match for item in self._planning)
+        self._matches = tuple(item.match for item in planning)
         self._mapped_ids = frozenset(
             item.match.id for item in planning if item.flashscore_match_id is not None
         )
@@ -321,15 +321,16 @@ class Runner:
             if self._events_settings is None
             else EventsPlanning(self._events_settings, self._mapped_ids)
         )
+        lineups = (
+            None
+            if self._lineups_settings is None
+            else LineupPlanning(
+                self._lineups_settings,
+                plan_lineup_windows(self._planning, self._lineups_settings, now=now),
+            )
+        )
         plan = plan_due_jobs(
-            now,
-            windows,
-            self._settings,
-            self._schedule,
-            self._rng,
-            self._enabled,
-            events,
-            self._lineups_planning(now),
+            now, windows, self._settings, self._schedule, self._rng, self._enabled, events, lineups
         )
         self._schedule = plan.state
         self._limit = plan.max_concurrent_jobs
@@ -340,14 +341,6 @@ class Runner:
             self._offer(due)
         self._start_waiting(now)
         self._maybe_log_summary(now)
-
-    def _lineups_planning(self, now: datetime) -> LineupsPlanning | None:
-        """The lineups input of the planner, from the cached list. None: never planned."""
-        settings = self._lineups_settings
-        if settings is None or not settings.lineups_enabled:
-            return None
-        windows = plan_lineup_windows(self._planning, settings, now=now)
-        return LineupsPlanning(settings, tuple(windows))
 
     def _offer(self, due: DueJob) -> None:
         """A job is due. Running key: skip. Otherwise it waits for a slot (one entry per key)."""

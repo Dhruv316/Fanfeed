@@ -68,7 +68,7 @@ P0 is the owner saving real samples (06_SAMPLE_COLLECTION_GUIDE.md). It runs in 
 | A17d | 365Scores adapter part 5: adapters for fixtures, live state, events and lineups, registry entry, smoke test | A17c | Adapter tests pass and the smoke test returns data |
 | A18 | Cross-source match linking, `source_mappings`, 365Scores normalized into the same format | A08b, A17d | Real samples link the same match across sources. Unknowns flagged |
 | A19 | Source health and fallback: switching to 365Scores (assists empty) and back (lineups and substitutions only if the 365Scores samples show them) | A14d, A18 | A simulated main-source failure switches and recovers |
-| A20 | Pipeline hardening: stale-data and zero-result detection, `scrape_runs`, structured logs, restart recovery, full pipeline run on a real match, lineups included in the real-match comparison | A16, A19 | Real match compared with reality. Restart recovery and stale-data alert proven |
+| A20 | Pipeline hardening: stale-data and zero-result detection, `scrape_runs`, structured logs, restart recovery, full pipeline run on a real match, lineups included in the real-match comparison | A14b, A16, A19 | Real match compared with reality. Restart recovery and stale-data alert proven |
 
 ## Part B: API infrastructure (B01 to B20 plus B06a)
 Starts when A20 is done.
