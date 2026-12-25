@@ -10733,9 +10733,76 @@ The 39 errors are the known missing `HANDMADE_small.har`. Sample checksums: 287 
 - One run reads today's list only, so most matches in the 7 day coverage will show as unlinked.
 - `scores365_max_attempts` defaults to 3, so one adapter call can be up to 3 requests. The command sets it to 1; step 3 must decide for the job.
 
+## A18b step 3: error isolation, summary, health, dev switch, registration (build 52)
+
+Code and ruff could be run (Linux). No local PostgreSQL was available in this session. Internet: package mirrors only; no source site.
+
+**What changed.**
+- `pipeline/links_job.py`: error isolation, summary additions, the `links_refresh_activity` line.
+- `scheduler/service_wiring.py`, `scheduler/run_command.py`: registration; one 365Scores attempt per request.
+- `scheduler/health_report.py`, `monitoring/scheduler_report.py`: `links_refresh` in `/health`, its public keys, last source error.
+- `pipeline/link_fixtures_command.py`: `LazySampleDayLists` (dev switch, reuses `build_samples_access`).
+- `config/service.py`: loads the link settings and link rules when the scheduler is on.
+- `scheduler/plan_command.py`: one `links_refresh job` line.
+- `scheduler/jobs.py`: `MAX_SUMMARY_ITEMS` 40 to 64.
+- New `tests/unit/test_links_step3.py`, `test_links_wiring_health.py`.
+
+**Error rules.**
+
+| error | written for that league | rest of the run | retry hint |
+|---|---|---|---|
+| timeout, changed format, empty result, other source error | nothing | next league runs | yes |
+| blocked, cool-down | nothing | stops; remaining league `skipped_error` | yes |
+| unexpected non-source exception (`other`) | nothing from that league's failure point | next league runs | no |
+| database error | that save's transaction is rolled back; an earlier league's save stays | run fails, stops | none of its own |
+| cancellation | nothing more | propagates | no |
+
+- Outcome: `failed` on a database error or when no league succeeded, else `ok`.
+- After a database error there is no hint, so the runner's failure rule applies: the run counts as failed and the next one comes at the normal interval (6 h plus jitter). Exception: if an earlier league in the same run had a source error, its hint is still set.
+- No retry in the run. In the scheduler 365Scores now gets ONE attempt per request (was `scores365_max_attempts`, default 3), so at most one request per league.
+
+**Summary.** Earlier fields unchanged. New: `<league>.errors_<code>`, `<league>.skipped_error`, `<league>.coverage_percent` (integer, rounded down, left out when there is nothing to cover), `total.games_read`, `total.linked_new`, `total.already_linked`, `total.conflicts`, `total.skipped_<code>`. A failed league has only its error key: no counts and no coverage.
+
+**Log.** One line `links_refresh_activity`, only for new links, a conflict, an error or a coverage warning (info for new links only, else warning). Internal match ids (at most 20 per league), counts, codes. Coverage warning: a league has unlinked matches and their number differs from the previous run of this handler instance (in memory; after a restart it is logged once). A failed league keeps its remembered number.
+
+**Health.** `scheduler.jobs.links_refresh`, listed only while registered. No new query. Measured with compact JSON: entry 758 bytes after a two-league run with fakes; whole body with only this job 1,824 bytes; a made-up entry with all 47 non-error keys 1,794 bytes; scheduler-off body 1,051 bytes (no `links_refresh`). The test bound is 4,096 bytes.
+
+**Dev switch.** `FANFEED_SOURCES_FROM_SAMPLES` (service) and `run --from-samples` replay the newest saved day list per league through `ReplayFetcher`. No network client. Production refusal unchanged. A missing samples folder stops the start.
+
+**Registration.** Service wiring and `python -m fanfeed.scheduler run`, only when `FANFEED_LINKS_ENABLED` is true, on the registry's 365Scores fetcher (shared spacing and cool-down). The service starts it only when the scheduler is on.
+
+**Earlier tests changed.**
+- `test_links_handler.py`: the TWO tests of the temporary step 2 behaviour (source error leaves the run; second league error keeps the first save) became one test of the isolated behaviour. The second case is covered in `test_links_step3.py`.
+- `test_service_wiring.py`: the expected handler set gained `links_refresh`; the test was renamed (`..._exactly_the_registered_handlers`).
+- `test_events_wiring.py`: the same addition to its expected set.
+
+**Checks.**
+```
+uv sync --locked          ok
+ruff check .              All checks passed!
+ruff format --check .     564 files already formatted
+mypy .                    Success: no issues found in 546 source files
+pytest                    7694 passed, 295 skipped, 39 errors (before: 7653, 295, 39)
+samples check (run apart) No rule violations.
+```
+The 39 errors are the known missing `HANDMADE_small.har`; they stop the `&&` chain before the samples check. Sample checksums: 287 files, none differs. The service started with the scheduler off and `/health` answered 200.
+
+**NOT verified.** Windows, Docker, Render, Supabase, PostgreSQL integration tests (skipped here), any live 365Scores request, the link job in a live service.
+
+**Decisions and assumptions.**
+- The dev switch builds its sample adapter at the first request, because the source side is built without awaiting.
+- `FailureStage` was not extended; the handler has its own `LeagueError` record.
+- `.env.example` does not list the `FANFEED_LINKS_` variables (not edited in this step).
+
+**Open problems.**
+- The A18a unique index question is still unanswered (the migration is in the project).
+- One run reads today's list only, so most matches in the 7 day horizon will show as unlinked, and the coverage warning appears whenever that number changes.
+- `run --help` and some older module texts still say only the fixtures refresh exists.
+
 ## Owner steps for next build
 
-In cmd: extract `build_52.zip` over the project folder, run the line below in that folder, then push to GitHub. **Nothing visible changes and no link job runs:** the handler is built but NOT registered. (If pytest stops the chain on `HANDMADE_small.har`, run the last command on its own.)
+In cmd: extract `build_52.zip` over the project folder, run the line below in that folder, then push to GitHub.
 ```
 uv sync --locked && uv run ruff check . && uv run ruff format --check . && uv run mypy . && uv run pytest && uv run python -m fanfeed.tools.samples check
 ```
+The link job is now registered. `FANFEED_SCHEDULER_ENABLED` is false by default and `render.yaml` holds false, so a push starts nothing unless you have already switched the scheduler on (A12a Part B). If the scheduler is ON in production, the link job starts by itself about a minute after the scheduler starts and then every six hours: about 15 minutes after the deploy, open `/health` and paste the JSON into the chat.

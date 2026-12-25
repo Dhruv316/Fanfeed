@@ -29,18 +29,19 @@ class JobReport(_Part):
 
 
 class JobsReport(_Part):
-    """The job kinds that have a handler. `events_poll` (A14d step 3) and `lineups_poll` (A14b)
-    are listed only while registered: with no handler they are left out of the JSON."""
+    """The job kinds that have a handler. `events_poll` (A14d step 3), `lineups_poll` (A14b) and
+    `links_refresh` (A18b) are listed only while registered, else left out of the JSON."""
 
     fixtures_refresh: JobReport = JobReport()
     live_poll: JobReport = JobReport()
     events_poll: JobReport | None = None
     lineups_poll: JobReport | None = None
+    links_refresh: JobReport | None = None
 
     @model_serializer(mode="wrap")
     def _leave_out_a_missing_job(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
         data: dict[str, Any] = handler(self)
-        for name in ("events_poll", "lineups_poll"):
+        for name in ("events_poll", "lineups_poll", "links_refresh"):
             if getattr(self, name) is None:
                 data.pop(name, None)
         return data

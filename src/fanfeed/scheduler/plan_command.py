@@ -50,6 +50,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Final, Protocol
 
 from fanfeed.config.events_poll import EventsPollSettings, load_events_poll_settings
+from fanfeed.config.links import LinksSettings, load_links_settings
 from fanfeed.config.scheduler import (
     MAX_PLANNING_LOOKAHEAD_SECONDS,
     MIN_PLANNING_LOOKAHEAD_SECONDS,
@@ -357,6 +358,17 @@ def events_lines(
     ]
 
 
+def links_lines(links: LinksSettings) -> list[str]:
+    """The link job (A18b). A standing job: match windows do not matter. Pure."""
+    if not links.links_enabled:
+        return ["  links_refresh job: off (FANFEED_LINKS_ENABLED is false)"]
+    return [
+        f"  links_refresh job: first run {_human(links.links_start_delay_seconds)} after the "
+        f"scheduler starts, then every {_human(links.links_interval_seconds)} plus up to "
+        f"{links.links_jitter_fraction:.0%}, not tied to match windows  [PROPOSAL]",
+    ]
+
+
 def _table_header() -> str:
     titles = (
         "kickoff (UTC)",
@@ -399,6 +411,7 @@ def format_plan(
     range_end: datetime,
     hours_override: float | None,
     events: EventsPollSettings | None = None,
+    links: LinksSettings | None = None,
 ) -> list[str]:
     """The whole printed plan. Pure."""
     origin = "from --now" if now_from_option else "real clock, read once"
@@ -430,6 +443,7 @@ def format_plan(
         "Job intervals (what the later scheduler would use; nothing runs now):",
         *_interval_lines(settings),
         *([] if events is None else events_lines(rows, settings, events)),
+        *([] if links is None else links_lines(links)),
         "RESULT: OK (read only)",
     ]
     return lines
@@ -508,6 +522,7 @@ def main(
     try:
         scheduler = load_scheduler_settings(environ)
         events = load_events_poll_settings(environ)
+        links = load_links_settings(environ)
     except SettingsError as exc:
         say(f"plan: {exc}", write_err)
         return EXIT_USAGE
@@ -548,6 +563,7 @@ def main(
         range_end=range_end,
         hours_override=options.hours,
         events=events,
+        links=links,
     )
     for line in lines:
         say(line)

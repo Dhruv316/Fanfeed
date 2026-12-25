@@ -7,8 +7,8 @@ settings stay exactly as they were. Variables are named FANFEED_<FIELD>:
   service start the scheduler runner inside the web process.
 - FANFEED_SCHEDULER_START_DELAY_SECONDS: seconds to wait after the web server started before the
   scheduler starts working (default 10, 0 to 300), so the server and `/health` come up first.
-- FANFEED_SOURCES_FROM_SAMPLES: true or false (default false). DEVELOPMENT ONLY. The Flashscore
-  fixtures and live adapters read the real saved samples instead of the network, so the whole
+- FANFEED_SOURCES_FROM_SAMPLES: true or false (default false). DEVELOPMENT ONLY. The source
+  adapters read the real saved samples instead of the network, so the whole
   wired service can be rehearsed with no network. The service REFUSES to start with it on when
   the environment name is `production`.
 
@@ -27,7 +27,9 @@ from fanfeed.config.event_update import EventUpdateSettings, load_event_update_s
 from fanfeed.config.events_poll import EventsPollSettings, load_events_poll_settings
 from fanfeed.config.lineup_update import LineupUpdateSettings, load_lineup_update_settings
 from fanfeed.config.lineups_poll import LineupsPollSettings, load_lineups_poll_settings
+from fanfeed.config.links import LinksSettings, load_links_settings
 from fanfeed.config.live_update import LiveUpdateSettings, load_live_update_settings
+from fanfeed.config.match_link import MatchLinkSettings, load_match_link_settings
 from fanfeed.config.runner import RunnerSettings, load_runner_settings
 from fanfeed.config.scheduler import SchedulerSettings, load_scheduler_settings
 from fanfeed.config.settings import SettingsError, variable_name
@@ -111,6 +113,7 @@ class WiringConfig:
     `events` and `event_rules` (A14d step 3) are the events poll settings and the A14 event
     update rules; they are read with the others, so a wrong value stops the start early.
     `lineups` and `lineup_rules` (A14b) are the same for the lineups poll and the A14a rules.
+    `links` and `link_rules` (A18b) are the same for the link job and the A18a rules.
     """
 
     service: ServiceSettings
@@ -121,6 +124,8 @@ class WiringConfig:
     event_rules: EventUpdateSettings | None = None
     lineups: LineupsPollSettings | None = None
     lineup_rules: LineupUpdateSettings | None = None
+    links: LinksSettings | None = None
+    link_rules: MatchLinkSettings | None = None
 
 
 def load_wiring_config(environment: str, env: Mapping[str, str] | None = None) -> WiringConfig:
@@ -141,4 +146,6 @@ def load_wiring_config(environment: str, env: Mapping[str, str] | None = None) -
         load_event_update_settings(env),
         load_lineups_poll_settings(env),
         load_lineup_update_settings(env),
+        load_links_settings(env),
+        load_match_link_settings(env),
     )

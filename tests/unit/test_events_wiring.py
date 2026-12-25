@@ -119,6 +119,7 @@ async def test_the_events_poll_is_not_registered_when_events_are_disabled(
         "fixtures_refresh",
         "live_poll",
         "lineups_poll",  # A14b: its own switch, FANFEED_LINEUPS_ENABLED, defaults to true
+        "links_refresh",  # A18b step 3: its own switch, FANFEED_LINKS_ENABLED, defaults to true
     }
     assert jobs["events_poll"]["handler"] is False
 

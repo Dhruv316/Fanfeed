@@ -8,9 +8,11 @@ timeout) and of the parser (changed format, empty) are both seen. Only a fixed w
 """
 
 from collections.abc import Callable, Mapping
+from datetime import date
 from typing import Any
 
 from fanfeed.domain.enums import Source
+from fanfeed.matching.match_link_flags import LinkFlagCode
 from fanfeed.monitoring.scheduler_report import (
     JobReport,
     JobsReport,
@@ -18,12 +20,14 @@ from fanfeed.monitoring.scheduler_report import (
     SourceReport,
     SourcesReport,
 )
+from fanfeed.pipeline.link_fixtures_command import LEAGUE_KEYS
+from fanfeed.pipeline.links_job import LinkSource
 from fanfeed.pipeline.load_fixtures import FixturesAccess
 from fanfeed.scheduler.events_job import EventsSource
 from fanfeed.scheduler.lineups_job import LineupsSource
 from fanfeed.scheduler.live_job import LiveStateSource
 from fanfeed.scheduler.service_status import SchedulerStatusHolder
-from fanfeed.scheduler.source_error_codes import error_code
+from fanfeed.scheduler.source_error_codes import ERROR_CODES, error_code
 from fanfeed.sources.parsing import ParseResult
 from fanfeed.sources.records import (
     EventRecord,
@@ -98,6 +102,27 @@ LINEUPS_SUMMARY_KEYS = frozenset(
     }
     | {f"flag_{code.value}" for code in LineupFlagCode}
 )
+# The public summary keys of the link job (A18b step 3): `<league>.<name>` and the run totals.
+_LINK_FLAGS = tuple(code.value for code in LinkFlagCode)
+_LINK_TOTALS = ("games_read", "linked_new", "already_linked", "conflicts")
+_LINK_LEAGUE_NAMES = (
+    *_LINK_TOTALS,
+    "skipped",
+    "coverage_matches",
+    "coverage_linked",
+    "coverage_unknown_team",
+    "coverage_percent",
+    "stored_during_run",
+    "write_conflicts",
+    "skipped_error",
+    *(f"flag_{code}" for code in _LINK_FLAGS),
+    *(f"errors_{code}" for code in ERROR_CODES),
+)
+LINKS_SUMMARY_KEYS = frozenset(
+    {f"{league}.{name}" for league in LEAGUE_KEYS for name in _LINK_LEAGUE_NAMES}
+    | {f"total.{name}" for name in _LINK_TOTALS}
+    | {f"total.skipped_{code}" for code in _LINK_FLAGS}
+)
 # Only these summary keys are public. A key with "minute" in it is left out on purpose.
 SUMMARY_KEYS = frozenset(
     {
@@ -122,6 +147,7 @@ SUMMARY_KEYS = frozenset(
     | {f"flag_{code.value}" for code in LiveFlagCode if "minute" not in code.value}
     | EVENTS_SUMMARY_KEYS
     | LINEUPS_SUMMARY_KEYS
+    | LINKS_SUMMARY_KEYS
 )
 
 
@@ -229,6 +255,27 @@ class RecordingLineupsSource:
             raise
 
 
+class RecordingLinkSource:
+    """The 365Scores day list adapter of the link job, noting the code of every error."""
+
+    def __init__(self, inner: LinkSource, telemetry: SourceTelemetry) -> None:
+        self._inner = inner
+        self._telemetry = telemetry
+
+    @property
+    def source(self) -> Source:
+        return self._inner.source
+
+    async def fetch_fixtures(
+        self, league_key: str | None = None, day: date | str | None = None
+    ) -> ParseResult[FixtureRecord]:
+        try:
+            return await self._inner.fetch_fixtures(league_key, day)
+        except Exception as error:
+            self._telemetry.note_error(self.source, error)
+            raise
+
+
 class _RecordingFixtures:
     def __init__(self, inner: Any, source: Source, telemetry: SourceTelemetry) -> None:
         self._inner = inner
@@ -292,6 +339,14 @@ def _lineups_job(data: Mapping[str, Any]) -> JobReport | None:
     return _job(entry)
 
 
+def _links_job(data: Mapping[str, Any]) -> JobReport | None:
+    """The link job, listed only while it has a handler."""
+    entry = data["jobs"].get("links_refresh")
+    if entry is None or not entry.get("handler", False):
+        return None
+    return _job(entry)
+
+
 def _read[T](reader: Callable[[], T]) -> T | None:
     try:
         return reader()
@@ -323,6 +378,7 @@ def build_scheduler_report(
                 live_poll=_job(data["jobs"]["live_poll"]),
                 events_poll=_events_job(data),
                 lineups_poll=_lineups_job(data),
+                links_refresh=_links_job(data),
             )
         )
     return SchedulerReport(

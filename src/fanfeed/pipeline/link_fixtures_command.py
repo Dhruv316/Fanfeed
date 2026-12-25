@@ -36,7 +36,7 @@ from contextlib import suppress
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from pathlib import Path
-from typing import Final
+from typing import Final, cast
 from urllib.parse import parse_qs, urlsplit
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -48,6 +48,7 @@ from fanfeed.matching.match_link_flags import LinkAction, LinkFlagCode
 from fanfeed.pipeline.link_fixtures import (
     LINK_SOURCE,
     REAL_LINK_HOOKS,
+    DayFixturesProvider,
     GameNote,
     LeagueLinkReport,
     LinkHooks,
@@ -231,6 +232,36 @@ async def build_samples_access(
         days[key] = chosen[1]
         closers.append(replay.aclose)
     return StaticFixturesAccess(SampleDayLists(adapters), *closers), days
+
+
+class LazySampleDayLists:
+    """The same sample wiring for the link job (A18b), built at the first request.
+
+    `build_samples_access` is async and the service builds its source side without an event loop
+    step. The samples folder is checked at once, so a missing one stops the start. Reads files only.
+    """
+
+    def __init__(self, samples_dir: Path, league_keys: Sequence[str] = LEAGUE_KEYS) -> None:
+        _saved_day_lists(samples_dir)
+        self._samples_dir = samples_dir
+        self._league_keys = tuple(league_keys)
+        self._access: StaticFixturesAccess | None = None
+
+    @property
+    def source(self) -> Source:
+        return LINK_SOURCE
+
+    async def fetch_fixtures(
+        self, league_key: str | None = None, day: date | str | None = None
+    ) -> ParseResult[FixtureRecord]:
+        if self._access is None:
+            self._access, _ = await build_samples_access(self._samples_dir, self._league_keys)
+        adapter = cast(DayFixturesProvider, self._access.fixtures(LINK_SOURCE))
+        return await adapter.fetch_fixtures(league_key, day)
+
+    async def aclose(self) -> None:
+        if self._access is not None:
+            await self._access.aclose()
 
 
 def build_live_access(settings: Settings) -> FixturesAccess:

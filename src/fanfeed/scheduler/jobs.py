@@ -21,7 +21,7 @@ from fanfeed.domain.enums import Source
 from fanfeed.domain.errors import FanFeedError
 from fanfeed.scheduler.due_jobs import JobKey, JobKind
 
-MAX_SUMMARY_ITEMS = 40
+MAX_SUMMARY_ITEMS = 64  # A18b: a two-league link run can hold 45
 MAX_SUMMARY_TEXT = 120
 # The shortest retry hint: never faster than any source spacing that can be configured.
 MIN_RETRY_AFTER_SECONDS = float(MAX_SOURCE_MIN_INTERVAL_SECONDS)

@@ -11,7 +11,8 @@ WHAT IT BUILDS
   APPLICATION's pool, and (A14d step 3) the events poll handler when `FANFEED_EVENTS_ENABLED` is
   true; the events adapter is built on the SAME Flashscore fetcher as the other Flashscore
   adapters. The lineups poll handler (A14b) is added in the same way when
-  `FANFEED_LINEUPS_ENABLED` is true. The ratings poll has no handler and is ignored (A09a).
+  `FANFEED_LINEUPS_ENABLED` is true. The link job (A18b) is added when `FANFEED_LINKS_ENABLED` is
+  true, on the registry's 365Scores fetcher. The ratings poll has no handler and is ignored (A09a).
 - `build_scheduler_service`: the status holder and the supervisor for the service lifespan.
 
 THE POOL IS SHARED, NOT OWNED. The runner would close its database at shutdown, but the pool
@@ -40,13 +41,17 @@ from fanfeed.config.event_update import EventUpdateSettings
 from fanfeed.config.events_poll import EventsPollSettings
 from fanfeed.config.lineup_update import LineupUpdateSettings
 from fanfeed.config.lineups_poll import LineupsPollSettings
+from fanfeed.config.links import LinksSettings
 from fanfeed.config.live_update import LiveUpdateSettings
+from fanfeed.config.match_link import MatchLinkSettings
 from fanfeed.config.runner import RunnerSettings
 from fanfeed.config.scheduler import SchedulerSettings
 from fanfeed.config.service import WiringConfig
 from fanfeed.config.settings import Settings
 from fanfeed.domain.enums import Source
 from fanfeed.monitoring.scheduler_report import SchedulerReport
+from fanfeed.pipeline.link_fixtures_command import LazySampleDayLists
+from fanfeed.pipeline.links_job import LinkSource, build_links_refresh_handler
 from fanfeed.pipeline.load_fixtures import REAL_HOOKS, FixturesAccess, load_fixtures
 from fanfeed.pipeline.load_fixtures_command import (
     DEFAULT_SAMPLES_DIR,
@@ -67,6 +72,7 @@ from fanfeed.scheduler.health_report import (
     RecordingEventsSource,
     RecordingFixturesAccess,
     RecordingLineupsSource,
+    RecordingLinkSource,
     RecordingLiveSource,
     SourceTelemetry,
     build_scheduler_report,
@@ -94,6 +100,7 @@ from fanfeed.sources.flashscore.live_status_config import (
 )
 from fanfeed.sources.replay import ReplayFetcher, ReplaySelection
 from fanfeed.sources.sample_listing import list_samples
+from fanfeed.sources.scores365.fixtures_adapter import Scores365FixturesAdapter
 
 _log = structlog.get_logger("fanfeed.scheduler")
 
@@ -127,6 +134,7 @@ class SourceSide:
     fetchers: Mapping[Source, Fetcher]
     events: EventsSource | None = None
     lineups: LineupsSource | None = None
+    links: LinkSource | None = None
 
 
 def _latest_sample(samples_dir: Path, what: str, state: str) -> str:
@@ -163,22 +171,25 @@ def _build_samples_side(samples_dir: Path) -> SourceSide:
 
     events, close_events = build_samples_events(samples_dir)
     lineups, close_lineups = build_samples_lineups(samples_dir)
+    links = LazySampleDayLists(samples_dir)
 
     async def aclose() -> None:
         await fixtures.aclose()
         await live_replay.aclose()
         await close_events()
         await close_lineups()
+        await links.aclose()
 
     live = FlashscoreLiveStateAdapter(live_replay)
-    return SourceSide(fixtures, live, aclose, {}, events, lineups)
+    return SourceSide(fixtures, live, aclose, {}, events, lineups, links)
 
 
 def _build_network_side(settings: Settings) -> SourceSide:
     """One `ResilientFetcher` per source around a `CurlFetcher`. Building connects to nothing.
 
     The Flashscore attempts are set to 1 on a COPY of the settings (one request per call, the
-    A08b rule), exactly as the A09a command does.
+    A08b rule), exactly as the A09a command does. So are the 365Scores attempts (A18b: the link
+    job, its only user here, makes at most one request per league).
     """
     from fanfeed.sources.default_adapters import build_registry
     from fanfeed.sources.fetch.config import FetchConfig
@@ -186,13 +197,16 @@ def _build_network_side(settings: Settings) -> SourceSide:
 
     config = FetchConfig.from_settings(settings)
     inner = {source: CurlFetcher(source, config) for source in Source}
-    registry = build_registry(settings.model_copy(update={"flashscore_max_attempts": 1}), inner)
+    one_attempt = {"flashscore_max_attempts": 1, "scores365_max_attempts": 1}
+    registry = build_registry(settings.model_copy(update=one_attempt), inner)
     live = FlashscoreLiveStateAdapter(registry.fetcher(Source.FLASHSCORE))
     # The SAME Flashscore fetcher as the other Flashscore adapters: one spacing, one cool-down.
     events = FlashscoreEventsAdapter(registry.fetcher(Source.FLASHSCORE))
     lineups = FlashscoreLineupsAdapter(registry.fetcher(Source.FLASHSCORE))
+    # The registry's own 365Scores fetcher: one spacing, one cool-down with its other adapters.
+    links = Scores365FixturesAdapter(registry.fetcher(Source.SCORES365))
     fetchers = dict(registry.fetchers)
-    return SourceSide(registry, live, registry.aclose, fetchers, events, lineups)
+    return SourceSide(registry, live, registry.aclose, fetchers, events, lineups, links)
 
 
 def build_source_side(
@@ -214,11 +228,13 @@ def build_handlers(
     event_rules: EventUpdateSettings | None = None,
     lineups: LineupsPollSettings | None = None,
     lineup_rules: LineupUpdateSettings | None = None,
+    links: LinksSettings | None = None,
+    link_rules: MatchLinkSettings | None = None,
 ) -> HandlerRegistry:
     """The fixtures refresh, the live poll and (A14d step 3) the events poll, all on the shared
     pool. The events poll is registered only when `events` is given and `events_enabled` is true,
-    the lineups poll (A14b) only when `lineups` is given and `lineups_enabled` is true. Ratings: no
-    handler."""
+    the lineups poll (A14b) only when `lineups` is given and `lineups_enabled` is true, the link
+    job (A18b) only when `links` is given and `links_enabled` is true. Ratings: no handler."""
     shared = _SharedDatabase(pool)
     handlers = HandlerRegistry()
     handlers.register(
@@ -248,6 +264,16 @@ def build_handlers(
                 adapter=side.lineups,
                 poll_settings=lineups,
                 rules=lineup_rules,
+            ),
+        )
+    if links is not None and links.links_enabled and side.links is not None:
+        handlers.register(
+            JobKind.LINKS_REFRESH,
+            build_links_refresh_handler(
+                database=shared,
+                adapter=side.links,
+                match_settings=link_rules,
+                links_settings=links,
             ),
         )
     return handlers
@@ -282,6 +308,7 @@ def build_runner(
             lineups=None
             if side.lineups is None
             else RecordingLineupsSource(side.lineups, telemetry),
+            links=None if side.links is None else RecordingLinkSource(side.links, telemetry),
         )
     shared = _SharedDatabase(pool)
     secrets = (
@@ -301,6 +328,8 @@ def build_runner(
             event_rules=config.event_rules,
             lineups=config.lineups,
             lineup_rules=config.lineup_rules,
+            links=config.links,
+            link_rules=config.link_rules,
         ),
         database=shared,
         read_matches=DatabaseMatchReader(shared, scheduler),
@@ -310,6 +339,7 @@ def build_runner(
         secrets=secrets,
         events_settings=_events_planning(config.events),
         lineups_settings=_lineups_planning(config.lineups),
+        links_settings=_links_planning(config.links),
     )
 
 
@@ -321,6 +351,11 @@ def _events_planning(events: EventsPollSettings | None) -> EventsPollSettings | 
 def _lineups_planning(lineups: LineupsPollSettings | None) -> LineupsPollSettings | None:
     """The settings the planner needs for `lineups_poll`: given only when the poll is enabled."""
     return lineups if lineups is not None and lineups.lineups_enabled else None
+
+
+def _links_planning(links: LinksSettings | None) -> LinksSettings | None:
+    """The settings the planner needs for `links_refresh`: given only when the job is enabled."""
+    return links if links is not None and links.links_enabled else None
 
 
 @dataclass(frozen=True, slots=True)

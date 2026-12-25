@@ -8,7 +8,9 @@ the fixtures refresh handler and (A14d step 3) the events poll handler in the re
 FANFEED_EVENTS_ENABLED is true (default true); its adapter uses the SAME Flashscore fetcher as the
 fixtures adapter. With `--from-samples` it serves the real events sample only for the event id it
 belongs to. The lineups poll handler (A14b) is registered the same way when
-FANFEED_LINEUPS_ENABLED is true (default true). It contains no scheduling rule. It is NOT part of
+FANFEED_LINEUPS_ENABLED is true (default true). The link job (A18b) is registered when
+FANFEED_LINKS_ENABLED is true (default true), on the 365Scores fetcher; with `--from-samples` it
+replays the saved 365Scores day lists. It contains no scheduling rule. It is NOT part of
 the Render service (A12 wires it in).
 
 OPTIONS
@@ -55,10 +57,14 @@ from fanfeed.config.event_update import EventUpdateSettings, load_event_update_s
 from fanfeed.config.events_poll import EventsPollSettings, load_events_poll_settings
 from fanfeed.config.lineup_update import LineupUpdateSettings, load_lineup_update_settings
 from fanfeed.config.lineups_poll import LineupsPollSettings, load_lineups_poll_settings
+from fanfeed.config.links import LinksSettings, load_links_settings
+from fanfeed.config.match_link import MatchLinkSettings, load_match_link_settings
 from fanfeed.config.runner import RunnerSettings, load_runner_settings
 from fanfeed.config.scheduler import SchedulerSettings, load_scheduler_settings
 from fanfeed.config.settings import LogLevel, Settings, SettingsError, load_settings
 from fanfeed.domain.enums import Source
+from fanfeed.pipeline.link_fixtures_command import LazySampleDayLists
+from fanfeed.pipeline.links_job import LinkSource, build_links_refresh_handler
 from fanfeed.pipeline.load_fixtures import (
     REAL_HOOKS,
     FixturesAccess,
@@ -89,6 +95,7 @@ from fanfeed.shared.redact import redact, secret_parts
 from fanfeed.sources.flashscore.events_adapter import FlashscoreEventsAdapter
 from fanfeed.sources.flashscore.lineups_adapter import FlashscoreLineupsAdapter
 from fanfeed.sources.registry import AdapterRegistry
+from fanfeed.sources.scores365.fixtures_adapter import Scores365FixturesAdapter
 
 PROG = "python -m fanfeed.scheduler run"
 EXIT_OK = 0
@@ -187,12 +194,24 @@ def lineups_from_access(access: FixturesAccess) -> LineupsSource | None:
     return None
 
 
+def links_from_access(access: FixturesAccess) -> LinkSource | None:
+    """The 365Scores day list adapter on the registry's 365Scores fetcher (A18b)."""
+    if isinstance(access, AdapterRegistry):
+        return Scores365FixturesAdapter(access.fetcher(Source.SCORES365))
+    return None
+
+
+def build_run_access(settings: Settings) -> FixturesAccess:
+    """The live source side with ONE attempt for 365Scores too (the link job's only user)."""
+    return build_live_access(settings.model_copy(update={"scores365_max_attempts": 1}))
+
+
 @dataclass(frozen=True, slots=True)
 class Wiring:
     """Everything outside the command that a test may replace. The defaults are the real ones."""
 
     database_factory: Callable[[Settings], OpenableDatabase] | None = None
-    live_access_factory: Callable[[Settings], FixturesAccess] = build_live_access
+    live_access_factory: Callable[[Settings], FixturesAccess] = build_run_access
     samples_dir: Path = DEFAULT_SAMPLES_DIR
     hooks: LoadHooks = REAL_HOOKS
     loader: LoadFunction = load_fixtures
@@ -203,6 +222,7 @@ class Wiring:
     runner_settings_update: Mapping[str, float] | None = None
     events_factory: Callable[[FixturesAccess], EventsSource | None] = events_from_access
     lineups_factory: Callable[[FixturesAccess], LineupsSource | None] = lineups_from_access
+    links_factory: Callable[[FixturesAccess], LinkSource | None] = links_from_access
 
 
 def _default_database(settings: Settings) -> OpenableDatabase:
@@ -279,6 +299,8 @@ async def _execute(
     event_rules: EventUpdateSettings,
     lineups_settings: LineupsPollSettings,
     lineup_rules: LineupUpdateSettings,
+    links_settings: LinksSettings,
+    link_rules: MatchLinkSettings,
     wiring: Wiring,
     say: Callable[[str], None],
     secrets: Sequence[str],
@@ -338,6 +360,24 @@ async def _execute(
                     rules=lineup_rules,
                 ),
             )
+        links_adapter: LinkSource | None = None
+        if links_settings.links_enabled:
+            if options.from_samples:
+                sample_lists = LazySampleDayLists(wiring.samples_dir)
+                closers.append(sample_lists.aclose)
+                links_adapter = sample_lists
+            else:
+                links_adapter = wiring.links_factory(access)
+        if links_adapter is not None:
+            handlers.register(
+                JobKind.LINKS_REFRESH,
+                build_links_refresh_handler(
+                    database=database,
+                    adapter=links_adapter,
+                    match_settings=link_rules,
+                    links_settings=links_settings,
+                ),
+            )
         runner = Runner(
             settings=scheduler,
             runner_settings=runner_settings,
@@ -350,6 +390,7 @@ async def _execute(
             secrets=secrets,
             events_settings=events_settings if events_adapter is not None else None,
             lineups_settings=lineups_settings if lineups_adapter is not None else None,
+            links_settings=links_settings if links_adapter is not None else None,
         )
     except BaseException:
         for close in closers:
@@ -405,6 +446,8 @@ def main(
         event_rules = load_event_update_settings(environ)
         lineups_settings = load_lineups_poll_settings(environ)
         lineup_rules = load_lineup_update_settings(environ)
+        links_settings = load_links_settings(environ)
+        link_rules = load_match_link_settings(environ)
     except SettingsError as exc:
         say(f"run: {exc}", write_err)
         return EXIT_USAGE
@@ -423,6 +466,8 @@ def main(
                 event_rules,
                 lineups_settings,
                 lineup_rules,
+                links_settings,
+                link_rules,
                 wiring,
                 say,
                 secrets,

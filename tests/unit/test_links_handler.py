@@ -414,30 +414,20 @@ async def test_made_up_a_refused_link_is_not_counted_as_linked() -> None:
     assert result.summary[f"{PL}.write_conflicts"] == 1
 
 
-# ---- errors (temporary behaviour of step 2) ------------------------------------------------------
+# ---- errors (step 3; the rest is in test_links_step3.py) ----------------------------------------
 
 
-async def test_made_up_a_source_error_leaves_the_run_without_retry_or_write() -> None:
-    """TEMPORARY: step 3 replaces this with error isolation."""
+async def test_made_up_a_source_error_stays_with_its_league_and_is_not_retried() -> None:
+    """Replaces the two tests of the temporary step 2 behaviour (the error left the run)."""
     repository, games = two_leagues()
     games[PL] = SourceTimeoutError(Source.SCORES365, "MADE UP timeout")
     job, adapter = handler(repository, games)
-    with pytest.raises(SourceTimeoutError):
-        await run(job)
-    assert [league for league, _ in adapter.calls] == [PL]  # no retry, no next league
-    assert repository.writes == []
-    assert repository.queries == Counter()
-
-
-async def test_made_up_a_second_league_error_keeps_what_the_first_saved() -> None:
-    """TEMPORARY: step 3 replaces this with error isolation."""
-    repository, games = two_leagues()
-    games[LL] = SourceTimeoutError(Source.SCORES365, "MADE UP timeout")
-    job, adapter = handler(repository, games)
-    with pytest.raises(SourceTimeoutError):
-        await run(job)
-    assert len(adapter.calls) == 2
-    assert repository.links == {f"g-{PL}-0": f"m-{PL}-0"}
+    result = await run(job)
+    assert [league for league, _ in adapter.calls] == [PL, LL]  # one request each, no retry
+    assert repository.links == {f"g-{LL}-0": f"m-{LL}-0"}
+    assert result.summary[f"{PL}.errors_timeout"] == 1
+    assert result.outcome is JobOutcome.OK
+    assert result.retry_after_seconds == 1800.0
 
 
 @pytest.mark.parametrize(
