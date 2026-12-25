@@ -272,15 +272,15 @@ def test_the_file_is_byte_exact_utf8_with_lf() -> None:
     assert f"{MIGRATION_FILE_NAME} -text" in attributes
 
 
-def test_the_runner_lists_it_last_and_plans_only_it_on_an_up_to_date_database() -> None:
+def test_the_runner_lists_it_sixth_and_plans_it_after_the_earlier_five() -> None:
     assert FILE_NAME.match(MIGRATION_FILE_NAME)
     found = discover_migrations(MIGRATIONS)
-    assert len(found) == 6
-    assert found[-1].path.name == MIGRATION_FILE_NAME
-    assert found[-1].checksum == compute_checksum(NEW_PATH.read_bytes())
-    assert found[-1].version > found[-2].version
-    applied = {migration.version: migration.checksum for migration in found[:-1]}
-    assert plan_migrations(found, applied) == found[-1:]
+    assert len(found) == 7  # one later file, A18a step 3
+    assert found[5].path.name == MIGRATION_FILE_NAME
+    assert found[5].checksum == compute_checksum(NEW_PATH.read_bytes())
+    assert found[5].version > found[4].version
+    applied = {migration.version: migration.checksum for migration in found[:5]}
+    assert plan_migrations(found, applied) == found[5:]
 
 
 # ---- the matcher on the rows that both seed migrations insert -----------------------------------

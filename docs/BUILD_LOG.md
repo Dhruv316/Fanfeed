@@ -10136,3 +10136,314 @@ Paste back ONLY the printed output.
 - Problem: any `migrate: FAILED` line, above all one naming `team_aliases_team_id_fkey` (a team is missing: the live database differs from the seed), or more than one migration being applied. Do not retry; paste the output.
 
 Applying it changes nothing you can see in the running service. The service's Flashscore load reads all alias rows, but the new rows do not affect Flashscore matching (tested), and nothing uses them until A18a. It is safe to apply at any time after Part A.
+
+## A18a step 1: settings and the pure link decision
+
+Build 51. Code could be run, ruff could be run. Nothing here reads a live site or a database.
+
+### What changed
+- NEW `src/fanfeed/config/match_link.py`: the three link settings.
+- NEW `src/fanfeed/matching/match_link_flags.py`: the one flag table.
+- NEW `src/fanfeed/matching/match_links.py`: `decide_match_links`, `LinkCandidate`, `LinkDecision`, `LinkResult`.
+- NEW `tests/unit/test_match_links.py` and `test_match_link_settings.py` (83 tests, all input made up).
+- CHANGED: `docs/BUILD_LOG.md` only. No earlier code, test, migration, dependency or ruff setting changed. No change to A02 to A18 behavior.
+
+### Settings (all PROPOSALS, bounds too)
+| Variable | Default | Allowed |
+|---|---|---|
+| `FANFEED_LINK_KICKOFF_WINDOW_MINUTES` | 90 | 1 to 1440 |
+| `FANFEED_LINK_LOOKBACK_DAYS` | 3 | 0 to 365 |
+| `FANFEED_LINK_LOOKAHEAD_DAYS` | 60 | 1 to 365, not smaller than the look-back |
+
+The two day settings are defined now and first used in step 3.
+
+### Flag table (the final one)
+| Code | Severity | Action | Meaning |
+|---|---|---|---|
+| `unknown_team` | error | skip | A team name has no scores365 alias. Carries the raw name or names |
+| `link_disagrees` | error | conflict | The stored link no longer fits, or the linked match is not among the candidates |
+| `match_already_linked` | error | conflict | The match is linked to another game |
+| `ambiguous_candidates` | error | skip | More than one match with this ordered pair inside the window |
+| `kickoff_outside_window` | warning | skip | The ordered pair exists, not inside the window. Carries minutes |
+| `sides_swapped` | warning | skip | Only the reversed pair is inside the window |
+| `no_candidate` | info | skip | We hold no match with this pair |
+
+`link` and `no_change` carry no flag. The severities have their own enum with an `info` level, because the A08a `FlagSeverity` has only error and warning and was not changed.
+
+### A stored link whose match is not among the candidates
+It is `conflict` with `link_disagrees`. A link that cannot be checked must not be reported as agreeing, and a conflict changes nothing. FOR STEP 3: read every already linked match of the batch as a candidate, whatever its kickoff. Otherwise a linked game older than the look-back is reported as a conflict on every run.
+
+### Window boundary
+Inclusive, both directions: a difference of exactly the configured minutes links, one second more does not. The minutes in `kickoff_outside_window` are rounded up, so they are always larger than the window.
+
+### Speed
+400 games against 400 candidates: 2.3 ms in five runs (this container, Python 3.13.14; 1.6 ms in one earlier run). Candidates are indexed by ordered team pair; a test checks that the candidate list is walked once. The test limit is 10 s.
+
+### Real output of the checks (Linux, Python 3.13.14, ruff 0.17.6)
+Before any change (build 50): ruff check ok, 540 files formatted, mypy 522 files ok, pytest 7441 passed, 281 skipped, 39 errors.
+
+After:
+```
+uv sync --locked            Resolved 39 packages, Checked 37 packages
+ruff check .                All checks passed!
+ruff format --check .       545 files already formatted
+mypy .                      Success: no issues found in 527 source files
+pytest                      7524 passed, 281 skipped, 39 errors
+samples check (run apart)   No rule violations.
+```
+The 39 errors are all the missing `tests/fixtures/tool_tests/HANDMADE_small.har` (known). They stop the `&&` chain, so `samples check` was run by itself. Sample checksums: 287 files in `tests/fixtures/` before and after, none differs. The service started without a database and `GET /health` answered 200.
+
+### NOT verified
+- No real 365Scores game was run through the decision (step 2).
+- No database: the stored link shapes and the candidate reading are step 3.
+- Whether 90 minutes, 3 days and 60 days suit real data.
+- Whether the alias migration of A18 is applied on Supabase.
+- Windows, Docker, any live site. The integration tests are skipped here.
+
+### Decisions and assumptions
+- Order of the rules: unknown team first (also for an already linked game, so its link is not checked that round), then the stored link, then new links.
+- The matcher is passed in as the A08 `AliasMatcher` object (the prompt's `TeamMatcher`).
+- More than one candidate inside the window is `ambiguous_candidates`, even if all but one are already linked.
+- "Same pair, wrong time" is decided before "sides swapped". A reversed match outside the window is `no_candidate`.
+- Added rule: two games already stored on one match (bad data) are both `conflict` with `match_already_linked`, not `no_change`.
+- The two link mappings may each be partial, so they are merged. Contradicting ones (one game, two matches) raise.
+- `ValueError` also for a record that is not scores365, a repeated game id and a repeated candidate id. Step 3 must give each candidate once.
+- A candidate of another league is never newly linked; a stored link to one is `link_disagrees`.
+- The match status is carried and not used by any rule.
+- A decision carries no match id for any skip.
+- `.env.example` was not changed (the step allows only BUILD_LOG among the documents).
+
+### Open problems
+- 39 pytest errors: `HANDMADE_small.har` is not in the zip (known).
+- `.env.example` does not list the three new variables yet (step 4 can decide).
+
+## A18a step 2: real-sample overlap and derived cases
+
+Build 51. Code and ruff could be run; no live site and no database was read.
+
+### What changed
+- NEW `tests/unit/match_link_real_helpers.py`: candidates and games from the real samples (test code only).
+- NEW `tests/unit/test_match_links_real_overlap.py` and `test_match_links_real_derived.py` (37 tests).
+- CHANGED: `docs/BUILD_LOG.md` only. No file under `src/`, no sample, no earlier test, no setting, no dependency. The tests found no bug.
+
+### What was read
+- Candidates: the two Flashscore HTML fixtures pages (`fixtures_na_20261129-091451.html`, `fixtures_na_20261130-202219.html`) through the A07 parser, the A08 matcher and the A08a normalizer over an empty lookup. Match ids are MADE UP (`made-up-<source match id>`). The other `fixtures_*` files hold no fixtures feed (a test checks that the parser refuses them).
+- DAY LISTS, the only real 365Scores fixtures samples: `live_list_na_20261129-092659.json` and `fixtures_na_20261211-103835.json`. NO sample lists the games of one competition. `fixtures_na_20261211-104139.json` is a standings table despite its name; `parse_fixtures` refuses it.
+- ALL SAMPLE GAMES (an extra, wider check): every game object of our leagues in every sample, also from standings, game data, suggestions and teaser answers, wrapped one by one as in A18, one per game id. The three statistics answers are excluded (wrong `startTime`).
+
+### Overlap report
+Flashscore teams that could not be matched: 0. Held by the normalizer: 0.
+
+Day lists:
+
+| League | Candidates | Games read | Linked | no_candidate | Every other flag |
+|---|---|---|---|---|---|
+| premier-league | 110 | 6 | 6 | 0 | 0 |
+| la-liga | 120 | 5 | 1 | 4 | 0 |
+
+All sample games:
+
+| League | Candidates | Games read | Linked | no_candidate | Every other flag |
+|---|---|---|---|---|---|
+| premier-league | 110 | 68 | 15 | 53 | 0 |
+| la-liga | 120 | 62 | 22 | 40 | 0 |
+
+"Every other flag" is unknown_team, link_disagrees, match_already_linked, ambiguous_candidates, kickoff_outside_window and sides_swapped. No `no_change` and no conflict in the first run.
+
+**The real overlap is SMALL:** 7 of 11 day-list games and 37 of 130 distinct sample games. The overlap is not zero, so the prompt's fallback test (candidates built from the 365Scores games themselves) was not needed. The four La Liga day-list games without a candidate are of 11-28 and 11-29; the La Liga page starts on 12-02. The 37 equal the 37 of the A18 kickoff cross-check.
+
+What this proves: on these samples every game that has a Flashscore fixture is linked to exactly that one (checked against expectations worked out from the seed file and raw Flashscore team ids), no link goes to another pair, no match is taken twice, and a second run gives `no_change`. It does not prove behavior on finished matches that our database still holds, on moved matches, or on days no sample covers.
+
+### Kickoff differences (365Scores minus Flashscore, same league and ordered pair)
+
+| Set | Same-pair games | Min | Max | Exactly zero |
+|---|---|---|---|---|
+| day lists | 7 | 0 | 0 | 7 |
+| all sample games | 37 | 0 | 0 | 37 |
+
+- No real same-match pair is outside the 90 minute window.
+- **Statistics answers** (not fixtures): their two games, 4750769 and 4741992, are 330 minutes early (the known wrong `startTime`, A17a step 1) and get `kickoff_outside_window` with 330. A test holds this. Step 3 must not feed statistics answers to the decision.
+- **Rescheduled matches:** none visible. No game id has two different kickoffs across the samples used (the tests assert it), and no same-pair game differs between the sources. The La Liga "Round 23" matches on 12-02 (A07) have the same time in both sources; whether they were moved is not shown.
+
+### Derived cases (each on all 130 real games; candidates, links, ids and names not from a game are MADE UP)
+
+| Case | Result |
+|---|---|
+| shift 0, +/-89, +/-90 minutes | link |
+| shift +/-91, +/-180, +/-1440 minutes | skip, kickoff_outside_window (91, 180, 1440) |
+| sides reversed, same kickoff | skip, sides_swapped |
+| sides reversed, one day later | skip, no_candidate |
+| two candidates of the pair inside the window (-30, +45) | skip, ambiguous_candidates |
+| made-up unknown team, home or away | skip, unknown_team (only that name carried) |
+| candidates of every other game, none of this pair | skip, no_candidate |
+| stored link that still agrees | no_change |
+| stored link, match moved 3 hours | conflict, link_disagrees |
+| stored link, match not among the candidates | conflict, link_disagrees |
+| second game id for a linked match | conflict, match_already_linked |
+| two games for one match in one round | first link, second conflict, match_already_linked |
+
+The A18 UNRESOLVED list is empty, so no real name could be used for `unknown_team`. Each test names the step 1 test that covers the rest of its flag.
+
+### Speed
+Reading the samples, building the 230 candidates and deciding: about 0.03 s (day lists) and 0.12 s (all sample games), three runs in this container. The test limit is 60 s.
+
+### Real output of the checks (Linux, Python 3.13.18, ruff 0.17.6)
+Before any change: ruff check ok, 545 files formatted, mypy 527 files ok, pytest 7524 passed, 281 skipped, 39 errors.
+
+After:
+```
+uv sync --locked            Resolved 39 packages, Checked 37 packages
+ruff check .                All checks passed!
+ruff format --check .       548 files already formatted
+mypy .                      Success: no issues found in 530 source files
+pytest                      7561 passed, 281 skipped, 39 errors
+samples check (run apart)   No rule violations.
+```
+The 39 errors are all the missing `tests/fixtures/tool_tests/HANDMADE_small.har` (checked: 39 of 39 name it). They stop the `&&` chain, so `samples check` was run by itself. Sample checksums: 287 files in `tests/fixtures/` before and after, none differs. The service started without a database and `GET /health` answered 200.
+
+### NOT verified
+- A real overlap with finished, live, postponed or moved matches in our own database.
+- Whether 90 minutes is right for such cases: all real differences seen are 0, which gives no information about how wide it must be.
+- A competition games list (no sample).
+- Supabase, Windows, Docker, any live site. The integration tests are skipped here.
+
+### Decisions and assumptions
+- The wider "all sample games" set is an addition to the day lists the prompt asked for, because the day lists alone hold only 11 games. It is reported separately.
+- "The way the A08b pipeline would" was done with the pipeline's own normalizer over an empty lookup.
+- The derived tests reuse the A18 sample reader (`_records_by_file`).
+- Only upcoming-match Flashscore pages exist, so every candidate has status `not_started`, also for games 365Scores shows as finished. The status is used by no rule.
+
+### Open problems
+- 39 pytest errors: `HANDMADE_small.har` is not in the zip (known).
+- The Flashscore `parse_fixtures` labels a page with whatever league key it is given (seen while exploring: the La Liga page parses as `premier-league` too). The adapter picks the URL by the key, so this is not reached in the pipeline. Not changed.
+
+## A18a step 3: link storage, unique index, link command
+
+Build 51. Code and ruff could be run. A throw-away local PostgreSQL 16 was available. No internet request was made to a live site, and Supabase was not touched.
+
+### DECIDE BEFORE STEP 4: the unique index and the Flashscore load
+The premise "a Flashscore match has exactly one Flashscore link" is NOT guaranteed by the code. The A08b save step (`decide_save`) adds a mapping whenever a fixture is found by its natural key, also when that match already has a mapping with another Flashscore id. So if Flashscore ever gives a stored match a new id (same league, teams and kickoff), today a second link is saved, and nothing shows it (the planner takes the smallest id).
+
+Checked on the local PostgreSQL with made-up data on top of the real samples:
+| Case | Result |
+|---|---|
+| second Flashscore id, index present | the save raises `DatabaseConstraintError` (`source_mappings_one_link_per_match`): the WHOLE league's fixtures load rolls back, and again on every later run |
+| second Flashscore id, index absent | saved, a second link |
+| migration applied while such a pair exists | `migrate: FAILED`, nothing changed |
+
+The index was built as asked (all sources). It is not applied anywhere except the scratch database, so it can still be changed. Choose one:
+1. Limit the index to `WHERE source = 'scores365'`. It protects what A18a needs and leaves the Flashscore load as it is. (Recommended.)
+2. Keep it for all sources and first change the A08b save step to hold such a fixture instead of failing the league.
+3. Keep it as it is and accept the failure as the alarm.
+
+Read-only check for the live database before applying (no row is the good answer):
+`select source, kind, match_id, count(*) from public.source_mappings where match_id is not null group by source, kind, match_id having count(*) > 1;`
+
+### What changed
+- NEW `src/fanfeed/db/match_links.py`: the link storage.
+- NEW `src/fanfeed/pipeline/link_fixtures.py` (the run) and `link_fixtures_command.py` (the command), the same pair as `load_fixtures`.
+- NEW `supabase/migrations/20261225120000_add_source_mappings_match_unique_index.sql` (migration 7) and its `-text` line in `.gitattributes`.
+- NEW tests: `tests/unit/test_db_match_links.py`, `test_link_fixtures_command.py`, `test_source_mappings_link_index_migration.py`, `tests/fakes/link_connection.py`.
+- CHANGED, expectations only, because there is a seventh migration: `tests/unit/test_match_events_migration.py`, `test_match_lineups_migration.py`, `test_matching_scores365_alias_sql.py` (one test renamed), `test_matching_team_seed_sql.py`, `test_source_mappings_migration.py`, `tests/integration/test_match_events_integration.py`, `test_scores365_aliases_integration.py`. No test was removed or loosened.
+- No change to earlier code under `src/`, to the decision rules, settings, matcher, adapters, samples, dependencies or ruff settings. No bug was found in earlier code apart from the point above, which was not changed.
+
+### Storage and query count
+| Operation | Queries per league |
+|---|---|
+| `get_link_candidates`: matches of the league in the window, PLUS every match the games are already linked to (step 1 note) | 1 |
+| `get_match_links`: links of those matches and of those games | 1 |
+| `add_match_links`: one transaction, one insert; one read back in it only if a row was left out | 0 or 1 transaction |
+| `get_link_coverage`: end of run summary, all leagues together | 1 per run |
+
+The count is constant because each operation sends all ids as one bound array or one `jsonb` value (tested with 5 and 400 games). The alias read of the A18 matcher is one more query per league. A league with no game reads and writes nothing. The insert has no UPDATE: it skips a match that has another source id (with or without the index) and ends in `ON CONFLICT DO NOTHING`. A row left out is "already present" if stored exactly as asked, else a conflict. Each league is its own transaction.
+
+### The migration and what was verified about existing data
+Before: the primary key (source, kind, source_id) stops one source id being linked twice. `source_mappings_match_id_idx` is not unique. So nothing gave this guarantee and a migration was needed. It indexes (source, kind, match_id). `match_id` is the internal id of `match` rows; `team` rows have NULL there, so they are not restricted (no code writes `team` rows). Flashscore links in one load cannot repeat a match (natural key duplicates are held), but see the point above for later runs. Scores365 links: `decide_match_links` never gives a match twice. On the local database: seven migrations applied, a second run had nothing to do, the SQL re-run by hand was skipped ("already exists").
+
+### The command
+`uv run python -m fanfeed.pipeline.link_fixtures [--source scores365] [--league KEY]... [--dry-run] [--from-samples]`
+
+- ONE DAY PER RUN. The only sampled 365Scores request is the day list, so a live run links TODAY's games (day in `Asia/Calcutta`), one request per league, one attempt.
+- `--from-samples` replays, per league, the newest saved day list that holds a game of the league (Premier League 2026-11-29, La Liga 2026-12-07). The window still counts from now, so `FANFEED_LINK_LOOKBACK_DAYS` must be long enough to reach those days (30 was enough on 2026-12-25).
+- `--dry-run` prints the same report with `would link` lines; it writes nothing.
+- Report per league: day, games read, linked new, already linked, conflicts (game id, both names, code), skipped by code, unknown names, up to 5 smallest differences outside the window, a typed error, elapsed; then matches and linked matches per league from the database.
+- Exit codes: 0 all leagues succeeded (skips and conflicts included; conflicts change the RESULT line); 1 a league failed or an unexpected error; 2 wrong option, league, source or setting, no `DATABASE_URL`, no samples; 130 interrupted.
+- A failed summary read is printed and does not change the exit code (as in `load_fixtures`).
+
+Example from a fake run (made-up data):
+```
+FanFeed match linking: WRITE
+Source: scores365. Games from: live 365Scores. Leagues: premier-league, la-liga
+Matches from 3 days back to 60 days ahead; kickoff within 90 minutes.
+
+League premier-league (day 2026-12-11): DONE
+  games read: 7
+  linked new: 1   already linked (no_change): 1   conflicts: 2
+  skipped: 3 (unknown_team: 1, kickoff_outside_window: 1, no_candidate: 1)
+    unknown team, game 6: MADE UP Unheard
+  smallest kickoff differences outside the window:
+    game 4 | MADE UP Alpha v MADE UP Gamma | 120 minutes
+  CONFLICTS (nothing was changed for these, a person must look):
+    game 3 | MADE UP Epsilon v MADE UP Zeta | link_disagrees
+    game 5 | MADE UP Beta v MADE UP Delta | match_already_linked
+  elapsed: 1.0 s
+
+League la-liga (day 2026-12-11): DONE
+  games read: 0
+  linked new: 0   already linked (no_change): 0   conflicts: 0
+  skipped: 0
+  elapsed: 1.0 s
+
+Database after the run:
+  premier-league: 5 matches, 4 linked to scores365
+  la-liga: 0 matches, 0 linked to scores365
+
+Total elapsed: 5.0 s
+RESULT: OK, WITH 2 CONFLICTS (listed above)
+```
+
+### Extra checks on the local PostgreSQL (scratch, not project tests)
+- Flashscore samples loaded (230 matches), then the command with `--from-samples`: dry run planned 7 links and wrote none; write run linked 7 (6 + 1); a second run linked 0, 7 `no_change`.
+- The insert: identical link "already present"; taken game and taken match both "conflict" (also with the index dropped); unknown match id rolls the batch back; a linked match outside the window is read as a candidate.
+- Existing integration tests: 267 passed, 7 skipped (4 failed first: 3 migration counts, updated; 1 because the scratch URL had no password, passed with one).
+
+### Real output of the checks
+Linux, ruff 0.17.6. Before any change (build 51 after step 2): ruff check ok, 548 files formatted, mypy 530 files ok, pytest 7561 passed, 281 skipped, 39 errors.
+
+After:
+```
+uv sync --locked            Resolved 39 packages, Checked 37 packages
+ruff check .                All checks passed!
+ruff format --check .       555 files already formatted
+mypy .                      Success: no issues found in 537 source files
+pytest                      7602 passed, 281 skipped, 39 errors
+samples check (run apart)   No rule violations.
+```
+The 39 errors are the missing `tests/fixtures/tool_tests/HANDMADE_small.har` (known). They stop the `&&` chain, so `samples check` was run by itself. Sample checksums: 287 files in `tests/fixtures/` before and after, none differs. The service started without a database and `GET /health` answered 200.
+
+### NOT verified
+- The migration and the command have NOT run against Supabase or any real (owner) database.
+- No live 365Scores request. How today's real day list behaves is unknown.
+- Windows (including the time zone data there), Docker, the real `CurlFetcher` path of this command.
+- No integration test for the new storage or command exists yet (step 4). No measurement on the small host.
+
+### Decisions and assumptions
+- The candidate read includes already linked matches, as the step 1 note asked.
+- The window is counted from now in both modes. The day is today at the source; no `--day` option was added.
+- A league with no game succeeds with "games read: 0".
+- The matcher is built once per league, as `load_fixtures` does.
+- The command imports small helpers of `load_fixtures_command` (two of them private) instead of copying them.
+
+### Open problems
+- The index decision above.
+- One day per run: linking the coming weeks needs a run per day (A18b) or a `--day` option.
+- 39 pytest errors: `HANDMADE_small.har` is not in the zip (known).
+- `.env.example` does not list the three link variables.
+
+## Owner steps for next build
+
+One step, in cmd. Extract `build_51.zip` over the project folder, then in that folder run the line below and push to GitHub.
+```
+uv sync --locked && uv run ruff check . && uv run ruff format --check . && uv run mypy . && uv run pytest && uv run python -m fanfeed.tools.samples check
+```
+The new migration is NOT applied to Supabase yet (do not run `fanfeed.db.migrate`) and the link command has NOT been run against the live database. Both happen in step 4, after the real-database tests have run and the index question above is answered. Nothing in the running service uses links yet.

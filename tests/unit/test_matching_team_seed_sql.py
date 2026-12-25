@@ -46,6 +46,7 @@ MAPPINGS_NAME = "20261205150000_create_source_mappings.sql"
 EVENTS_NAME = "20261219120000_create_match_events.sql"  # A14c step 1
 LINEUPS_NAME = "20261221120000_create_match_lineups.sql"  # A14a
 SCORES365_NAME = "20261224120000_seed_scores365_team_aliases.sql"  # A18 step 3
+INDEX_NAME = "20261225120000_add_source_mappings_match_unique_index.sql"  # A18a step 3
 # SHA-256 of the first migration as it was before this build (A04). It must never change.
 FIRST_SHA256 = "469f78ba9b007b9b7f425ecf2d4ebad54c75d97cf7629f69f1bfa9999f136919"
 # SHA-256 of the real Flashscore samples as they were before this build.
@@ -241,6 +242,7 @@ def test_the_file_name_follows_the_numbering_and_is_the_second_in_order() -> Non
         EVENTS_NAME,
         LINEUPS_NAME,
         SCORES365_NAME,
+        INDEX_NAME,
     ]
     assert names[1] == MIGRATION_FILE_NAME
     assert NEW_PATH.name > FIRST_NAME
@@ -261,6 +263,7 @@ def test_the_runner_lists_the_new_file_after_the_first_one() -> None:
         EVENTS_NAME,
         LINEUPS_NAME,
         SCORES365_NAME,
+        INDEX_NAME,
     ]
     names = [migration.name for migration in found]
     assert names == [
@@ -270,6 +273,7 @@ def test_the_runner_lists_the_new_file_after_the_first_one() -> None:
         "create_match_events",
         "create_match_lineups",
         "seed_scores365_team_aliases",
+        "add_source_mappings_match_unique_index",
     ]
     assert found[1].version == MIGRATION_FILE_NAME.split("_", 1)[0]
     assert found[1].checksum == compute_checksum(NEW_PATH.read_bytes())

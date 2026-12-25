@@ -177,7 +177,8 @@ def test_the_alias_migration_leaves_the_a08_rows_as_they_were(
     apply(test_database_url, older_migrations(tmp_path))
     before = teams_and_flashscore_rows(conn)
     assert scores365_rows(conn) == []
-    assert apply(test_database_url, MIGRATIONS_DIR) == 1
+    # The alias migration and the later index migration (A18a step 3).
+    assert apply(test_database_url, MIGRATIONS_DIR) == 2
     assert teams_and_flashscore_rows(conn) == before
     seed = load_team_seed()
     assert {(team_id, name) for team_id, name, _ in before[0]} == {
@@ -306,7 +307,7 @@ def test_a_scores365_alias_never_changes_flashscore_matching(
 def test_the_migration_fails_clearly_when_an_official_team_is_missing(
     conn: Conn, test_database_url: str, tmp_path: Path
 ) -> None:
-    apply(test_database_url, older_migrations(tmp_path))
+    older = apply(test_database_url, older_migrations(tmp_path))
     # TEST SETUP: remove one official team (and its alias) from this scratch database.
     team_id = load_alias_seed()[0].team_id
     conn.execute("DELETE FROM public.team_aliases WHERE team_id = %s", (team_id,))
@@ -316,5 +317,5 @@ def test_the_migration_fails_clearly_when_an_official_team_is_missing(
     assert ALIAS_MIGRATION in str(info.value)
     assert scores365_rows(conn) == []
     applied = conn.execute("SELECT count(*) FROM fanfeed_internal.applied_migrations").fetchone()
-    assert applied == (len(discover_migrations(MIGRATIONS_DIR)) - 1,)
+    assert applied == (older,)  # neither the alias migration nor a later one
     print(f"MISSING TEAM: {info.value}")

@@ -11,3 +11,5 @@
 20261221120000_create_match_lineups.sql -text
 # Same rule for the 365Scores alias migration (A18 step 3): byte-exact, LF only.
 20261224120000_seed_scores365_team_aliases.sql -text
+# Same rule for the one-link-per-match index migration (A18a step 3): byte-exact, LF only.
+20261225120000_add_source_mappings_match_unique_index.sql -text

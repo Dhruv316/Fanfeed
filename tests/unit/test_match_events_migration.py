@@ -42,6 +42,7 @@ EARLIER_SHA256 = {
 LATER = (
     "20261221120000_create_match_lineups.sql",
     "20261224120000_seed_scores365_team_aliases.sql",  # A18 step 3
+    "20261225120000_add_source_mappings_match_unique_index.sql",  # A18a step 3
 )
 COLUMNS = [
     ("id", "text"),
