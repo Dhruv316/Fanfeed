@@ -8,6 +8,7 @@ A job kind with NO registered handler is ignored by the runner (it is never plan
 not use up its schedule). Today only `fixtures_refresh` has a handler.
 """
 
+import math
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass, field
@@ -15,12 +16,15 @@ from datetime import datetime
 from enum import StrEnum
 from typing import Protocol
 
+from fanfeed.config.settings import MAX_SOURCE_MIN_INTERVAL_SECONDS
 from fanfeed.domain.enums import Source
 from fanfeed.domain.errors import FanFeedError
 from fanfeed.scheduler.due_jobs import JobKey, JobKind
 
 MAX_SUMMARY_ITEMS = 40
 MAX_SUMMARY_TEXT = 120
+# The shortest retry hint: never faster than any source spacing that can be configured.
+MIN_RETRY_AFTER_SECONDS = float(MAX_SOURCE_MIN_INTERVAL_SECONDS)
 _SUMMARY_KEY = re.compile(r"[A-Za-z0-9_.:\-]{1,64}")
 
 
@@ -64,13 +68,20 @@ class JobResult:
 
     `summary` holds counts (int) and short identifiers (str). `errors` holds short, already
     redacted error lines (for a failed result). The checks below keep the data small and plain.
+
+    `retry_after_seconds` (A18b) asks for the next run of this key that soon. The runner only
+    ever brings the planned time forward, never back. None (default): the normal schedule.
     """
 
     outcome: JobOutcome
     summary: Mapping[str, int | str] = field(default_factory=dict)
     errors: tuple[str, ...] = ()
+    retry_after_seconds: float | None = None
 
     def __post_init__(self) -> None:
+        retry = self.retry_after_seconds
+        if retry is not None and not (math.isfinite(retry) and retry >= MIN_RETRY_AFTER_SECONDS):
+            raise ValueError("a job retry hint is too short or not a number")
         if len(self.summary) > MAX_SUMMARY_ITEMS:
             raise ValueError("a job summary has too many items")
         for name, value in self.summary.items():

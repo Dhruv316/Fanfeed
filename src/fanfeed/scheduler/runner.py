@@ -21,6 +21,9 @@ THE RULES
 - Global limit. At most `max_concurrent_jobs` jobs run at once. A due job that has no free slot
   waits (one waiting entry per key) and starts as soon as a slot is free. It is dropped if its
   key is no longer planned (the window closed).
+- Retry hint (A18b). A result with `retry_after_seconds` moves the next due time of its key to
+  that long after the run finished, if that is earlier than the planned time. It lives in the
+  in-memory schedule only, so a restart drops it. A run that raised or timed out has no hint.
 - No catch-up. After a long gap the planner reports a job once (A09), so a job fires at most once.
 - Failure isolation. A handler may raise anything, including typed source errors and the A06a
   cool-down error. The runner catches it, logs kind, key, error type and a safe message, counts
@@ -41,7 +44,7 @@ clock (`now`, `sleep`) and the random source are injected.
 
 import asyncio
 from collections.abc import Awaitable, Callable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from enum import StrEnum
 from typing import Any, Protocol
@@ -50,6 +53,7 @@ import structlog
 
 from fanfeed.config.events_poll import EventsPollSettings
 from fanfeed.config.lineups_poll import LineupsPollSettings
+from fanfeed.config.links import LinksSettings
 from fanfeed.config.runner import RunnerSettings
 from fanfeed.config.scheduler import SchedulerSettings
 from fanfeed.db.planning_matches import PlanningMatch
@@ -145,10 +149,12 @@ class Runner:
         secrets: Sequence[str] = (),
         events_settings: EventsPollSettings | None = None,
         lineups_settings: LineupsPollSettings | None = None,
+        links_settings: LinksSettings | None = None,
     ) -> None:
         self._settings = settings
         self._events_settings = events_settings
         self._lineups_settings = lineups_settings
+        self._links_settings = links_settings
         self._runner = runner_settings
         self._handlers = handlers
         self._enabled = handlers.kinds()
@@ -330,7 +336,15 @@ class Runner:
             )
         )
         plan = plan_due_jobs(
-            now, windows, self._settings, self._schedule, self._rng, self._enabled, events, lineups
+            now,
+            windows,
+            self._settings,
+            self._schedule,
+            self._rng,
+            self._enabled,
+            events,
+            lineups,
+            self._links_settings,
         )
         self._schedule = plan.state
         self._limit = plan.max_concurrent_jobs
@@ -462,6 +476,9 @@ class Runner:
             stats.last_errors = tuple(lines)
             if lines:
                 fields["errors"] = lines
+            if result.retry_after_seconds is not None:
+                self._retry_sooner(key, finished, result.retry_after_seconds)
+                fields["retry_after_seconds"] = result.retry_after_seconds
         stats.last_outcome = outcome
         stats.last_finished_at = finished
         fields["outcome"] = outcome
@@ -471,6 +488,18 @@ class Runner:
             self._log.warning("job_finished", **fields)
         if context.kind is JobKind.FIXTURES_REFRESH:
             self._reread_requested = True  # a refresh may have saved matches: read the list now
+
+    def _retry_sooner(self, key: JobKey, finished: datetime, seconds: float) -> None:
+        """Bring the next due time of `key` forward. It is never moved later."""
+        retry_at = finished + timedelta(seconds=seconds)
+        self._schedule = ScheduleState(
+            jobs=tuple(
+                replace(job, next_due_at=retry_at)
+                if job.key == key and retry_at < job.next_due_at
+                else job
+                for job in self._schedule.jobs
+            )
+        )
 
     # ---- the loops ----------------------------------------------------------------------------
 

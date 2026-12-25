@@ -119,6 +119,40 @@ set DATABASE_URL=
 Type the real connection string only in your own window, each `set` on its own line. In cmd a
 password with `&`, `%` or `^` in it must have those characters URL-encoded (`%26`, `%25`, `%5E`).
 
+## Link 365Scores matches (Windows Command Prompt, cmd)
+
+`python -m fanfeed.pipeline.link_fixtures` links 365Scores games to the matches already in the
+database in `DATABASE_URL` (run `load_fixtures` first). A live run asks for TODAY's games, one
+request per league. A stored link is never changed. Options:
+
+- `--league KEY`: only this league; repeat it for several. Keys: `premier-league`, `la-liga`
+  (default: both).
+- `--source scores365`: the only source so far (and the default).
+- `--dry-run`: print the plan, write nothing.
+- `--from-samples`: no network. It replays saved real day lists. They are old, so make the
+  look-back long enough with `FANFEED_LINK_LOOKBACK_DAYS`.
+
+```
+set DATABASE_URL=postgresql://USER:PASSWORD@HOST:PORT/DBNAME
+uv run python -m fanfeed.pipeline.link_fixtures --dry-run
+uv run python -m fanfeed.pipeline.link_fixtures
+uv run python -m fanfeed.pipeline.link_fixtures --league la-liga
+set DATABASE_URL=
+```
+
+With the saved samples:
+
+```
+set DATABASE_URL=postgresql://USER:PASSWORD@HOST:PORT/DBNAME
+set FANFEED_LINK_LOOKBACK_DAYS=60
+uv run python -m fanfeed.pipeline.link_fixtures --source scores365 --from-samples --dry-run
+set FANFEED_LINK_LOOKBACK_DAYS=
+set DATABASE_URL=
+```
+
+`set NAME=` with nothing after it removes the variable. Type the real connection string only in
+your own window.
+
 ## Run the scheduler inside the service, locally (Windows Command Prompt, cmd)
 
 Rehearsal with no network: the scheduler runs inside `python -m fanfeed` on the saved real samples

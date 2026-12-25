@@ -226,6 +226,7 @@ async def test_a_kind_without_a_handler_is_ignored_with_one_log_line() -> None:
         "events_poll",
         "fixtures_refresh",
         "lineups_poll",
+        "links_refresh",
         "ratings_poll",
     ]
     jobs = setup.runner.snapshot()["jobs"]
@@ -333,6 +334,7 @@ async def test_snapshot_is_plain_data_that_json_can_write() -> None:
         "events_poll",
         "fixtures_refresh",
         "lineups_poll",
+        "links_refresh",
         "live_poll",
         "ratings_poll",
     }

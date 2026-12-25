@@ -106,3 +106,7 @@ Decisions already made. Reopen one only with concrete evidence, for example a re
 | D101 | Each alias row carries its evidence: its class in the seed data file and the study in docs/BUILD_LOG.md (A18) | Every row can be checked later | Never |
 | D102 | An unresolved or unverified name is left out or flagged, never guessed (A18) | An unknown team is visible; a wrong team is not | Never |
 | D103 | The alias migration is generated from the reviewed seed data file and checked against it byte for byte by a drift test (A18) | The SQL cannot differ from what was reviewed | A later data change, which needs a new migration |
+| D104 | A match of another source is linked by league, ordered team pair and a kickoff window (A18a) | Team aliases and the time identify a match; no fuzzy matching | A real same match falls outside the rules |
+| D105 | The window is a setting, `FANFEED_LINK_KICKOFF_WINDOW_MINUTES`, 90 by default (a proposal) (A18a) | Real samples show only 0 minutes of difference, so they cannot fix the number | Real runs show games flagged outside the window |
+| D106 | A link is never overwritten; a disagreeing or rescheduled link is flagged for a human (A18a) | A wrong automatic move would attach data to the wrong match | Manual cases become frequent |
+| D107 | One internal match has one link per source (A18a) | Two ids for one match would mix two data series | A source is found to use two ids for one match |

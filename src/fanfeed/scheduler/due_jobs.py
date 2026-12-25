@@ -51,6 +51,10 @@ THE RULES
   (`lineup_windows.py`) is open. Its step is the search interval plus up to the jitter fraction of
   it (default 120 to 132 s). The planner does not know which matches already have a lineup: the
   handler decides what to request. Without `lineups` (the default) the kind is never planned.
+- `links_refresh` (A18b, 365Scores, ONE per source, no match id): a standing job like the
+  fixtures refresh, independent of the windows. It exists only when the optional `links` input is
+  given and `links_enabled` is true. With no history it is due after the start delay (no draw),
+  then at the interval plus up to the jitter fraction of it.
 """
 
 from collections.abc import Collection, Iterable
@@ -65,6 +69,7 @@ from fanfeed.scheduler.windows import WindowReason
 if TYPE_CHECKING:
     from fanfeed.config.events_poll import EventsPollSettings
     from fanfeed.config.lineups_poll import LineupsPollSettings
+    from fanfeed.config.links import LinksSettings
     from fanfeed.config.scheduler import SchedulerSettings
     from fanfeed.scheduler.lineup_windows import LineupWindow
     from fanfeed.scheduler.windows import WatchWindow
@@ -78,6 +83,7 @@ class JobKind(StrEnum):
     RATINGS_POLL = "ratings_poll"
     EVENTS_POLL = "events_poll"
     LINEUPS_POLL = "lineups_poll"
+    LINKS_REFRESH = "links_refresh"
 
 
 # The source each kind reads from (A09 prompt: Flashscore for fixtures and live, Rubiscore ratings).
@@ -87,6 +93,7 @@ JOB_SOURCE: dict[JobKind, Source] = {
     JobKind.RATINGS_POLL: Source.RUBISCORE,
     JobKind.EVENTS_POLL: Source.FLASHSCORE,
     JobKind.LINEUPS_POLL: Source.FLASHSCORE,
+    JobKind.LINKS_REFRESH: Source.SCORES365,
 }
 
 
@@ -237,6 +244,7 @@ def _desired_keys(
     enabled_kinds: frozenset[JobKind] | None,
     events_phase_now: EventsPhase | None = None,
     lineups_wanted: bool = False,
+    links_wanted: bool = False,
 ) -> set[JobKey]:
     """The keys that should exist. A kind that is not enabled gets no key (None: all enabled)."""
 
@@ -263,6 +271,8 @@ def _desired_keys(
         keys.add(JobKey.of(JobKind.EVENTS_POLL, None, JOB_SOURCE[JobKind.EVENTS_POLL]))
     if lineups_wanted and wanted(JobKind.LINEUPS_POLL):
         keys.add(JobKey.of(JobKind.LINEUPS_POLL, None, JOB_SOURCE[JobKind.LINEUPS_POLL]))
+    if links_wanted and wanted(JobKind.LINKS_REFRESH):
+        keys.add(JobKey.of(JobKind.LINKS_REFRESH, None, JOB_SOURCE[JobKind.LINKS_REFRESH]))
     return keys
 
 
@@ -301,7 +311,10 @@ def _step_seconds(
     events: EventsPlanning | None = None,
     phase: EventsPhase | None = None,
     lineups: LineupPlanning | None = None,
+    links: "LinksSettings | None" = None,
 ) -> float:
+    if kind == JobKind.LINKS_REFRESH.value and links is not None:
+        return links.links_interval_seconds * (1 + _draw(rng) * links.links_jitter_fraction)
     if kind == JobKind.LINEUPS_POLL.value and lineups is not None:
         config = lineups.settings
         extra = _draw(rng) * config.lineups_search_jitter_fraction
@@ -327,6 +340,7 @@ def plan_due_jobs(
     enabled_kinds: Collection[JobKind] | None = None,
     events: EventsPlanning | None = None,
     lineups: LineupPlanning | None = None,
+    links: "LinksSettings | None" = None,
 ) -> DuePlan:
     """The jobs due at `now` and the updated state. See the module text for the rules.
 
@@ -342,7 +356,13 @@ def plan_due_jobs(
     phase: EventsPhase | None = None
     if events is not None and events.settings.events_enabled:
         phase = events_phase(window_list, events.mapped_match_ids)
-    desired = _desired_keys(window_list, enabled, phase, lineups is not None and lineups.wanted)
+    desired = _desired_keys(
+        window_list,
+        enabled,
+        phase,
+        lineups is not None and lineups.wanted,
+        links is not None and links.links_enabled,
+    )
     known = {job.key: job for job in state.jobs}
 
     due: list[DueJob] = []
@@ -352,6 +372,8 @@ def plan_due_jobs(
         if entry is None:
             if key.kind == JobKind.FIXTURES_REFRESH.value:
                 first_due = now
+            elif key.kind == JobKind.LINKS_REFRESH.value and links is not None:
+                first_due = now + timedelta(seconds=links.links_start_delay_seconds)
             else:
                 spread = _max_step_seconds(key.kind, settings, events, phase, lineups)
                 first_due = now + timedelta(seconds=_draw(rng) * spread)
@@ -365,7 +387,9 @@ def plan_due_jobs(
             new_jobs.append(entry)
             continue
         due_at = entry.next_due_at
-        step = timedelta(seconds=_step_seconds(key.kind, settings, rng, events, phase, lineups))
+        step = timedelta(
+            seconds=_step_seconds(key.kind, settings, rng, events, phase, lineups, links)
+        )
         next_due = due_at + step
         if next_due <= now:
             next_due = now + step

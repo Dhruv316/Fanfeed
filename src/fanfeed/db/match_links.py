@@ -5,7 +5,7 @@ Same style as the other batch functions: an open connection, bound parameters, f
 typed errors without driver text.
 
 QUERIES PER LEAGUE, whatever the number of games or matches:
-- `get_link_candidates`: 1 query (none without a game id);
+- `get_link_candidates`: 1 query (none without a game id, unless the caller asks for it);
 - `get_match_links`: 1 query (none when both id lists are empty);
 - `add_match_links`: 1 transaction with 1 statement, plus 1 read in the same transaction only
   when a row was not inserted. No link to write: no transaction and no query.
@@ -135,13 +135,15 @@ async def get_link_candidates(
     start: datetime,
     end: datetime,
     source_ids: Sequence[str],
+    read_without_source_ids: bool = False,
 ) -> tuple[LinkCandidate, ...]:
     """The matches of one league with `start <= kickoff <= end`, plus every match that one of
-    `source_ids` is already linked to. A read only, ONE query (none without a source id)."""
+    `source_ids` is already linked to. A read only, ONE query. Without a source id no query is
+    made, unless `read_without_source_ids` is set (the link job needs the window for coverage)."""
     for moment in (start, end):
         if moment.tzinfo is None or moment.utcoffset() is None:
             raise ValueError("the window must be timezone-aware")
-    if not source_ids:
+    if not source_ids and not read_without_source_ids:
         return ()
     params = _base(source) | {
         "league_id": league_id,

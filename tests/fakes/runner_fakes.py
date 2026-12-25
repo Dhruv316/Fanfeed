@@ -18,6 +18,7 @@ from datetime import UTC, datetime, timedelta
 
 from fanfeed.config.events_poll import EventsPollSettings
 from fanfeed.config.lineups_poll import LineupsPollSettings
+from fanfeed.config.links import LinksSettings
 from fanfeed.config.runner import RunnerSettings, load_runner_settings
 from fanfeed.config.scheduler import SchedulerSettings, load_scheduler_settings
 from fanfeed.db.planning_matches import PlanningMatch
@@ -209,6 +210,7 @@ def make_runner(
     secrets: Sequence[str] = (),
     events_settings: EventsPollSettings | None = None,
     lineups_settings: LineupsPollSettings | None = None,
+    links_settings: LinksSettings | None = None,
 ) -> Setup:
     shared = events if events is not None else []
     the_clock = clock if clock is not None else FakeClock()
@@ -226,5 +228,6 @@ def make_runner(
         secrets=secrets,
         events_settings=events_settings,
         lineups_settings=lineups_settings,
+        links_settings=links_settings,
     )
     return Setup(runner, the_clock, the_reader, database, shared)

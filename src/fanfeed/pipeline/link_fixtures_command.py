@@ -81,6 +81,9 @@ PROG = "python -m fanfeed.pipeline.link_fixtures"
 SOURCE_CHOICES: Final = (LINK_SOURCE.value,)
 LEAGUE_KEYS: Final = tuple(league.league_key for league in SCORES365_REQUEST_CONFIG.leagues)
 DAY_LIST_PATH: Final = "/web/games/allscores/"
+# 365Scores is sent its own zone name. Some Linux time zone data (Ubuntu and Debian without the
+# tzdata-legacy package) no longer has that old name, so the day is computed with the new one.
+ZONE_ALIASES: Final = {"Asia/Calcutta": "Asia/Kolkata"}
 # Most lines printed per list and league; the rest are counted.
 MAX_LINES: Final = 40
 MAX_WINDOW_LINES: Final = 5
@@ -247,13 +250,12 @@ def build_live_access(settings: Settings) -> FixturesAccess:
 def today_at_source(now: datetime) -> date:
     """The day it is now in the configured 365Scores time zone."""
     name = SCORES365_REQUEST_CONFIG.timezone_name
-    try:
-        zone = ZoneInfo(name)
-    except ZoneInfoNotFoundError:
-        raise CommandError(
-            f"the time zone {name!r} is not known on this computer (the time zone data is missing)"
-        ) from None
-    return now.astimezone(zone).date()
+    for key in (name, ZONE_ALIASES.get(name, name)):
+        with suppress(ZoneInfoNotFoundError):
+            return now.astimezone(ZoneInfo(key)).date()
+    raise CommandError(
+        f"the time zone {name!r} is not known on this computer (the time zone data is missing)"
+    )
 
 
 # ---- the report --------------------------------------------------------------------------------

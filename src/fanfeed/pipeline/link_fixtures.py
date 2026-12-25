@@ -159,20 +159,38 @@ def _failure(stage: FailureStage, exc: Exception) -> LeagueFailure:
     return LeagueFailure(stage, type(exc).__name__, redact(str(exc))[:MAX_FAILURE_TEXT])
 
 
-async def _link_games(
+@dataclass(frozen=True, slots=True)
+class LeagueLinking:
+    """What one league's reads, decision and save gave. Shared with the link job (A18b)."""
+
+    candidates: tuple[LinkCandidate, ...]
+    links: StoredLinks
+    result: LinkResult
+    written: LinkWriteResult | None  # None: dry run, or no `link` decision (no transaction)
+
+
+def new_links_of(result: LinkResult) -> list[tuple[str, str]]:
+    """(game id, match id) of every `link` decision."""
+    return [
+        (decision.game_id, decision.match_id)
+        for decision in result.decisions
+        if decision.action is LinkAction.LINK and decision.match_id is not None
+    ]
+
+
+async def link_games(
     league_key: str,
     games: Sequence[FixtureRecord],
     *,
     database: LoadDatabase,
+    matcher: AliasMatcher,
     mode: LoadMode,
     moment: datetime,
     settings: MatchLinkSettings,
     hooks: LinkHooks,
-) -> tuple[LinkResult, LinkWriteResult | None]:
+) -> LeagueLinking:
     """Read, decide and (in write mode) save the games of one league."""
     game_ids = [game.match_id for game in games]
-    async with database.connection() as conn:
-        matcher = await hooks.load_matcher(conn)
     async with database.connection() as conn:
         candidates = await hooks.read_candidates(
             conn,
@@ -194,16 +212,12 @@ async def _link_games(
         links_by_match=links.by_match,
         settings=settings,
     )
-    new_links = [
-        (decision.game_id, decision.match_id)
-        for decision in result.decisions
-        if decision.action is LinkAction.LINK and decision.match_id is not None
-    ]
+    new_links = new_links_of(result)
     if mode is LoadMode.DRY_RUN or not new_links:
-        return result, None
+        return LeagueLinking(candidates, links, result, None)
     async with database.connection() as conn:
         written = await hooks.add_links(conn, LINK_SOURCE, new_links)
-    return result, written
+    return LeagueLinking(candidates, links, result, written)
 
 
 def _notes(
@@ -218,6 +232,29 @@ def _notes(
         )
         for decision in result.decisions
         if decision.action is action and decision.flag is not None
+    )
+
+
+def league_report(
+    league_key: str,
+    games_read: int,
+    games: Mapping[str, FixtureRecord],
+    result: LinkResult | None,
+    written: LinkWriteResult | None,
+    elapsed_seconds: float,
+) -> LeagueLinkReport:
+    """The report of a league that did not fail. Shared with the link job (A18b)."""
+    lost = () if written is None else written.conflicts
+    return LeagueLinkReport(
+        league_key,
+        games_read,
+        result,
+        written,
+        () if result is None else _notes(games, result, LinkAction.SKIP),
+        () if result is None else _notes(games, result, LinkAction.CONFLICT),
+        tuple((i, games[i].home_team_name, games[i].away_team_name) for i in lost),
+        None,
+        elapsed_seconds,
     )
 
 
@@ -242,32 +279,25 @@ async def _link_league(
         result: LinkResult | None = None
         written: LinkWriteResult | None = None
         if games:
-            result, written = await _link_games(
+            async with database.connection() as conn:
+                matcher = await hooks.load_matcher(conn)
+            linking = await link_games(
                 league_key,
                 parsed.records,
                 database=database,
+                matcher=matcher,
                 mode=mode,
                 moment=moment,
                 settings=settings,
                 hooks=hooks,
             )
+            result, written = linking.result, linking.written
     except SourceError as exc:
         failure = _failure(FailureStage.SOURCE, exc)
     except DatabaseError as exc:
         failure = _failure(FailureStage.DATABASE, exc)
     else:
-        lost = () if written is None else written.conflicts
-        return LeagueLinkReport(
-            league_key,
-            read,
-            result,
-            written,
-            () if result is None else _notes(games, result, LinkAction.SKIP),
-            () if result is None else _notes(games, result, LinkAction.CONFLICT),
-            tuple((i, games[i].home_team_name, games[i].away_team_name) for i in lost),
-            None,
-            timer() - started,
-        )
+        return league_report(league_key, read, games, result, written, timer() - started)
     return LeagueLinkReport(league_key, read, None, None, (), (), (), failure, timer() - started)
 
 

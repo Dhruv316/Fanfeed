@@ -10440,10 +10440,302 @@ The 39 errors are the missing `tests/fixtures/tool_tests/HANDMADE_small.har` (kn
 - 39 pytest errors: `HANDMADE_small.har` is not in the zip (known).
 - `.env.example` does not list the three link variables.
 
+## A18a step 4: integration tests and measurements
+
+Build 51. Code and ruff could be run (Linux, Python 3.13.14). A throw-away local PostgreSQL 16 (apt, password authentication) was available. Internet: package mirrors only; no request to any source site and nothing sent to Supabase.
+
+### What changed
+- NEW `tests/integration/test_link_fixtures_integration.py` (14 tests).
+- NEW `tests/unit/test_link_fixtures_timezone.py` (2 tests).
+- BUG FIX in `src/fanfeed/pipeline/link_fixtures_command.py`, the only change under `src/`: see below.
+- Docs: `04` (the final match-linking rules under "Matching across sources"), `07` (row A18b added; A18b in both lists of inserted steps; A19 now needs A18b; the A18a row: no change needed), `08` (D104 to D107; no earlier decision changed), `09` (five rows added; none removed, because A18a fully answered none), `README.md` (section "Link 365Scores matches"), this file (this section, the summary, and the owner steps replaced).
+- No change to the decision rules, settings, matcher, storage, migrations, adapters, samples, dependencies, ruff settings or any earlier test. No change to A02 to A18a step 3 behavior except the fix.
+
+### The bug
+365Scores is sent the zone name `Asia/Calcutta`, and the command used the same name to work out today's date. This Linux container's time zone data (`tzdata` 2026f, no `tzdata-legacy`) does not have that old name, so every live run stopped with exit 2, and 17 existing tests of `test_link_fixtures_command.py` failed BEFORE any change. The fix computes the day with `Asia/Kolkata` when the old name is unknown; the request still sends `Asia/Calcutta`. Windows installs the `tzdata` package (through `psycopg`), which should hold both names (not checked on Windows). The Docker image was not checked.
+
+### Integration tests (PostgreSQL 16, all migrations applied twice; Flashscore pages loaded with the A08b replay: 230 matches)
+| Group | Result |
+|---|---|
+| migrations run again: nothing applied, tracking rows and index unchanged | passed |
+| real link run: 7 read, 7 linked, 0 skipped; each link checked against the alias rows and the match's two team ids; printed summary equals counts from the tables; one write transaction per league | passed |
+| both day lists (dry run): numbers equal step 2 | passed |
+| second identical run: 0 new, 7 `no_change`, every row and `xmin` unchanged | passed |
+| made-up second game id: `match_already_linked`, nothing changed | passed |
+| made-up 3 hour shift of a linked match: `link_disagrees`, nothing changed | passed |
+| second link of a match: refused by `source_mappings_one_link_per_match`; Flashscore links, teams and aliases untouched | passed |
+| `--dry-run`: plan printed, nothing changed | passed |
+| one league blocked (fake adapter): the other saved, exit 1 | passed |
+| queries: real run, and 400 made-up games | passed |
+| database URL (made-up password) in no output: success, dry run, a database error whose text holds the URL, unreachable database | passed |
+
+The URL tests create a temporary login role, so the test database user must be allowed to create roles (`postgres` in Docker is). Sample hashes are compared before and after the module. Mutation check on a copy of the project: not checking the stored link's kickoff failed 1 test, writing in dry run failed 2, printing the URL failed 4.
+
+Whole integration folder: 281 passed, 7 skipped (the smoke tests that need the live sites).
+
+### Overlap compared with step 2
+| | Read | Linked | no_candidate | Other flags |
+|---|---|---|---|---|
+| Step 2 day lists, premier-league | 6 | 6 | 0 | 0 |
+| Step 2 day lists, la-liga | 5 | 1 | 4 | 0 |
+| Command run `--from-samples`, premier-league | 6 | 6 | 0 | 0 |
+| Command run `--from-samples`, la-liga | 1 | 1 | 0 | 0 |
+
+They agree. The command replays ONE day list per league, so for La Liga it reads only the 2026-12-07 list. The other four La Liga games (2026-11-28 and 29) have no match in the loaded page, which starts on 12-02. The dry run over both lists gives step 2's numbers exactly.
+
+### Measurements (all measured by me, this container; database on the same machine; NOT Render, Windows or Supabase)
+| What | Result |
+|---|---|
+| `decide_match_links`, 400 made-up games x 400 candidates | 2.5 to 2.8 ms in 5 runs |
+| Queries per league | aliases 1, candidates 1, links 1, write 1 insert in 1 transaction (BEGIN and COMMIT not counted) |
+| Queries per run | end summary 1; real run 9 in total; 400 games in one league 5 |
+| Replay link run inside a running Python | first 0.045 s, second 0.041 s |
+| Replay link command as a new process (wall time) | dry run 0.55 s, write 0.54 s, repeat 0.53 s |
+| Live request | NOT measured live. The request is the DAY LIST of all competitions (no one-competition list is sampled): the two saved day lists are 215,977 and 165,254 bytes decoded. One download per league, so two per run. The compressed size on the wire is not known |
+
+### A finding for the owner steps
+With the default look-back of 3 days, `--from-samples` on 2026-12-25 links nothing (7 `no_candidate`): the samples are older than that. With `FANFEED_LINK_LOOKBACK_DAYS=60` the same run linked 7. 60 days reaches the 11-29 list until late January 2027.
+
+### Real output of the checks
+Before any change: ruff check ok, 555 files formatted, mypy 537 files ok, pytest **17 failed**, 7585 passed, 281 skipped, 39 errors.
+
+After:
+```
+uv sync --locked            Resolved 39 packages, Checked 37 packages
+ruff check .                All checks passed!
+ruff format --check .       557 files already formatted
+mypy .                      Success: no issues found in 539 source files
+pytest                      7604 passed, 295 skipped, 39 errors
+samples check (run apart)   No rule violations.
+pytest tests/integration    281 passed, 7 skipped   (TEST_DATABASE_URL set)
+```
+The 39 errors are the known missing `HANDMADE_small.har`. They stop the `&&` chain, so `samples check` was run by itself. Sample checksums: 287 files in `tests/fixtures/`, none differs. The service started without a database and `GET /health` answered 200. With the database password `test`, two older tests of `test_load_fixtures_command_integration.py` fail (279 passed), as A14c step 4 found, so the owner steps use another password.
+
+### NOT verified
+Supabase (migration and link), any live 365Scores request, Windows, Docker, Render, the PostgreSQL major version of Supabase (this file has no A04 section that records it), the read-only check against Supabase (tried on the local database only).
+
+### Decisions and assumptions
+- The owner-step password is `localpw7391`, not `test`, for the reason above. `postgres:16` as in earlier owner steps.
+- No earlier read-only SQL check from cmd is recorded, so the owner steps give a `python -c` line with a read-only connection.
+- The test clock is fixed at 2026-11-30 12:00 UTC.
+- The unique index question of step 3 is still unanswered: applying the migration is ON HOLD in the owner steps.
+
+### Open problems
+- The unique index decision (step 3).
+- `.env.example` does not list the three link variables.
+- `README.md` "Integration tests" is written for PowerShell and names PostgreSQL 17 (not changed: outside this step).
+
+## A18a summary
+
+**Built.** Step 1: settings and the pure decision `decide_match_links`. Step 2: overlap report on real samples and derived cases. Step 3: batch reads and one batch insert, migration 7, the command. Step 4: integration tests, measurements, docs, the zone-name fix.
+
+**Settings (all proposals).** `FANFEED_LINK_KICKOFF_WINDOW_MINUTES` 90 (1 to 1440), `FANFEED_LINK_LOOKBACK_DAYS` 3 (0 to 365), `FANFEED_LINK_LOOKAHEAD_DAYS` 60 (1 to 365, not below the look-back).
+
+**Flags.**
+| Code | Action |
+|---|---|
+| `unknown_team`, `ambiguous_candidates`, `kickoff_outside_window`, `sides_swapped`, `no_candidate` | skip |
+| `link_disagrees`, `match_already_linked` | conflict, a person must look |
+
+**Real overlap.** Day lists: 7 of 11 games. All sample games: 37 of 130. All differ by 0 minutes.
+
+**Storage.** `source_mappings`, kind `match`, source `scores365`. Per league: 3 reads (with aliases) and at most 1 write transaction; 1 summary read per run. Nothing is updated or deleted.
+
+**Unique index.** `source_mappings_one_link_per_match` on (source, kind, match_id), needed because nothing gave that guarantee. It covers all sources: see the open decision.
+
+**Command.** `uv run python -m fanfeed.pipeline.link_fixtures [--source scores365] [--league KEY]... [--dry-run] [--from-samples]`. One day per run. Exit 0 ok (also with skips or conflicts), 1 a league failed, 2 usage or settings, 130 interrupted.
+
+**Measurements.** 400-game decision under 3 ms; replay run about 0.05 s in process, 0.55 s as a process; see step 4.
+
+**Still UNVERIFIED.** Live 365Scores; Supabase; Windows; Docker and Render; whether 90 minutes, 3 days and 60 days suit real data; moved, postponed and finished matches in a real database.
+
+**Open questions for A18b.** (1) The unique index: option 1, 2 or 3 (step 3). (2) How many days ahead should the job link, and how often? (3) Should both leagues share one day list download?
+
 ## Owner steps for next build
 
-One step, in cmd. Extract `build_51.zip` over the project folder, then in that folder run the line below and push to GitHub.
+Two parts, in cmd. Do Part A now. Do Part B only when the setup chat says go.
+
+### PART A (safe, do first)
+Extract `build_51.zip` over the project folder. In that folder:
 ```
 uv sync --locked && uv run ruff check . && uv run ruff format --check . && uv run mypy . && uv run pytest && uv run python -m fanfeed.tools.samples check
 ```
-The new migration is NOT applied to Supabase yet (do not run `fanfeed.db.migrate`) and the link command has NOT been run against the live database. Both happen in step 4, after the real-database tests have run and the index question above is answered. Nothing in the running service uses links yet.
+If pytest reports errors that mention `HANDMADE_small.har`, run `uv run python -m fanfeed.tools.samples check` on its own. Then push to GitHub. Nothing visible changes in the running service.
+
+Optional but recommended, with Docker Desktop running (keep this password: with `test` two older tests fail):
+```
+docker run -d --name fanfeed-pg -e POSTGRES_PASSWORD=localpw7391 -e POSTGRES_DB=fanfeed_test -p 54329:5432 postgres:16
+set TEST_DATABASE_URL=postgresql://postgres:localpw7391@localhost:54329/fanfeed_test
+uv run pytest tests\integration
+set TEST_DATABASE_URL=
+docker stop fanfeed-pg & docker rm fanfeed-pg
+```
+If the tests cannot connect right after `docker run`, wait a few seconds and repeat the pytest line. Paste back the pytest summary (expected: 281 passed, 7 skipped).
+
+### PART B (the live database)
+**ON HOLD until you answer the unique index question** (A18a step 3, "DECIDE BEFORE STEP 4"). Answer 1 or 2: wait for the next build, do not run Part B. Answer 3 (keep it as it is): continue.
+
+The secret is typed only in your own window and NEVER pasted into any chat. A `&`, `%` or `^` in the password must be written `%26`, `%25`, `%5E`.
+
+1. Set the connection:
+```
+set DATABASE_URL=<the Supabase connection string>
+```
+2. Read-only check that no match already has two links for one source and kind. The SQL:
+`select source, kind, match_id, count(*) from public.source_mappings where match_id is not null group by source, kind, match_id having count(*) > 1;`
+The command:
+```
+uv run python -c "import os,sys,psycopg; sys.excepthook=lambda t,v,b: print('CHECK FAILED:', t.__name__); c=psycopg.connect(os.environ['DATABASE_URL']); c.read_only=True; r=c.execute('select source, kind, match_id, count(*) from public.source_mappings where match_id is not null group by source, kind, match_id having count(*) > 1').fetchall(); print('rows:', len(r), r); c.close()"
+```
+`rows: 0 []` means safe. Anything else: stop and paste it.
+
+3. Apply the migrations:
+```
+uv run python -m fanfeed.db.migrate
+```
+Good: it applies `20261225120000_add_source_mappings_match_unique_index` (and any earlier one still pending, each named), or says `Nothing to apply`. `migrate: FAILED`: stop and paste it.
+
+4. Plan, read it, then run, then run again:
+```
+uv run python -m fanfeed.pipeline.link_fixtures --dry-run
+```
+```
+uv run python -m fanfeed.pipeline.link_fixtures
+```
+```
+uv run python -m fanfeed.pipeline.link_fixtures
+```
+5. Clear the secret:
+```
+set DATABASE_URL=
+```
+Paste back ONLY the printed outputs.
+
+**Success:** each league shows `games read`, `linked new`, `already linked` and `skipped` by code; the last line is `RESULT: OK`; the second run shows `linked new: 0`, with the earlier links under `already linked`. A live run reads TODAY's games only, so `games read: 0` is normal on a day without games of that league. Run it on a match day.
+
+**Problem:** `CONFLICTS`, `link_disagrees`, `match_already_linked`, `unknown_team`, `FAILED` for a league (a blocked or empty fetch), `0 matches` in the database summary (the fixtures were never loaded), or many `no_candidate` on a match day.
+
+**If the live fetch fails or is blocked:** do NOT retry quickly. Use the saved samples (set `DATABASE_URL` again first). The samples are old, so the look-back line is needed:
+```
+set FANFEED_LINK_LOOKBACK_DAYS=60
+uv run python -m fanfeed.pipeline.link_fixtures --from-samples --dry-run
+uv run python -m fanfeed.pipeline.link_fixtures --from-samples
+uv run python -m fanfeed.pipeline.link_fixtures --from-samples
+set FANFEED_LINK_LOOKBACK_DAYS=
+set DATABASE_URL=
+```
+`no_candidate` is expected for any sample match your database does not hold.
+
+Links change nothing in the running service until the fallback switch (A19), so this is safe to run at any time after Part A, once the question above is answered.
+
+## How the link job works (written before coding, A18b step 1, build 52)
+
+**The job.** `links_refresh` reuses the A18a decision and storage. No new linking rule. One run handles each configured league once.
+
+**Requests per run.** At most ONE per league (two today), never more. Each is the 365Scores day list of all competitions (A17d; no one-competition list is sampled), so each league downloads it again.
+
+**Bytes per request (observed).** 215,977 and 165,254 bytes decoded (the two saved day lists, A17 and A18a). Wire size not observed.
+
+**Parse time (measured here).** 3.56 ms (215,977 bytes) and 2.2 ms (165,254 bytes), best of 5 on this Linux container; not Render.
+
+**Queries per run (A18a).** Per league: aliases 1, candidates 1, links 1, at most 1 insert in 1 transaction. Per run: 1 summary read. 9 in total for a two-league run.
+
+**Request rate.** The A06a minimum between 365Scores request starts is 2 s (`FANFEED_SCORES365_MIN_INTERVAL_SECONDS`, at most 600). Normal: 4 runs x 2 = 8 requests a day, about 1.7 MB a day at 215,977 bytes. Every run failing: 48 runs x 2 = 96 requests a day, about 21 MB a day (arithmetic).
+
+**Cadence.** First run 60 s after the scheduler starts (the first fixtures refresh can load matches first), then every 6 hours plus up to 10 percent; after a league source error, 30 minutes. Why it is enough: games and kickoffs change slowly and the fallback source is only a standby. Limit: one run reads TODAY's list only (A18a), so a match gets its link on its match day, not days ahead (see open problems).
+
+**Design decisions.** (a) `links_refresh` is a source-level job for scores365 (key: kind plus source, no match id), like `fixtures_refresh`. (b) Once shortly after start, then on a slow interval. (c) At most one request per league per run.
+
+**Error rules the handler will follow (steps 2 and 3).** A typed source error for one league fails only that league and writes nothing for it. A blocked or cool-down error is not retried in the same run. A database error fails the run with a safe message and nothing is half written.
+
+## A18b step 1: write-up, settings, planner change, retry hint (build 52)
+
+Code and ruff could be run (Linux, Python 3.13.14). No PostgreSQL was used. Internet: package mirrors only; no source site.
+
+**What changed.**
+- New `config/links.py` (`LinksSettings`, `load_links_settings`).
+- `scheduler/due_jobs.py`: `JobKind.LINKS_REFRESH` (source scores365) and an optional `links` argument of `plan_due_jobs`.
+- `scheduler/jobs.py`: optional `JobResult.retry_after_seconds` (at least 600, the largest configurable source spacing).
+- `scheduler/runner.py`: optional `links_settings`; applies the retry hint.
+- `tests/fakes/runner_fakes.py`: `make_runner` takes `links_settings`.
+- New `tests/unit/test_links_settings.py`, `test_links_planner.py`.
+
+**Settings (all PROPOSALS), prefix `FANFEED_`.** `LINKS_ENABLED` true; `LINKS_START_DELAY_SECONDS` 60 (1 up to the interval); `LINKS_INTERVAL_SECONDS` 21600 (600 to 604800); `LINKS_JITTER_FRACTION` 0.1 (0 to 0.5, added only, as the lineups poll); `LINKS_RETRY_INTERVAL_SECONDS` 1800 (600 up to the interval); `LINKS_COVERAGE_HORIZON_DAYS` 7 (1 to 60).
+
+**Planner.** The kind exists only when `links` is given and enabled; windows do not matter. First due after the start delay (no random draw), then interval x (1 + u x jitter). Without `links`, every earlier plan is unchanged.
+
+**Retry mechanism.** The runner had none. A result with a hint moves the key's next due time to finish + hint only if that is earlier than the planned time. In memory only, so a restart drops it. A run that raised or timed out has no result, so it follows the normal interval (A09a). The mechanism is generic: a kind gets it only by returning the hint.
+
+**Not done here.** No handler, registration, wiring or health change. The service and `run` command do not pass `links_settings` yet, so `FANFEED_LINKS_...` is not read by them and no link job is planned. Step 3 must pass it. At start the runner now also logs `job_kind_ignored` for `links_refresh`, and its `snapshot()` lists the kind; `/health` is unchanged.
+
+**Earlier tests changed.** In `test_runner_jobs.py`, `test_a_kind_without_a_handler_is_ignored_with_one_log_line` and `test_snapshot_is_plain_data_that_json_can_write` list every kind; `links_refresh` was added to both lists. Nothing weakened.
+
+**Checks.**
+```
+uv sync --locked          ok
+ruff check .              All checks passed!
+ruff format --check .     560 files already formatted
+mypy .                    Success: no issues found in 542 source files
+pytest                    7634 passed, 295 skipped, 39 errors (before: 7604, 295, 39)
+samples check (run apart) No rule violations.
+```
+The 39 errors are the known missing `HANDMADE_small.har`. Sample checksums: 287 files, none differs. The service started and `/health` answered 200.
+
+**NOT verified.** Windows, Docker, Render, Supabase, PostgreSQL integration tests, any live request, a link job running in the service (there is none yet).
+
+**Open problems / questions.** (1) Unique index decision (A18a step 3) is still unanswered. (2) One run reads today's list only, so a 7 day coverage number will mostly show unlinked matches.
+
+## A18b step 2: the link handler core (build 52)
+
+Code and ruff could be run (Linux, Python 3.13). A local PostgreSQL 16 was available. Internet: package mirrors only; no source site.
+
+**What changed.**
+- New `pipeline/links_job.py`: `LinksRefresh`, `build_links_refresh_handler`, `coverage_of`, `links_job_result`. NOT registered anywhere: no link job runs.
+- `pipeline/link_fixtures.py` (refactor, same behaviour): the read, decide and save of one league is now `link_games` (the matcher is an argument), the report is built by `league_report`, plus `LeagueLinking` and `new_links_of`.
+- `db/match_links.py`: `get_link_candidates` has `read_without_source_ids` (default False). Without it a day without a game reads nothing, and coverage could not be computed.
+- New `tests/unit/test_links_handler.py` (19 tests). No earlier test changed.
+
+**Run steps.** For each league in turn: (a) one request for today's day list (the day in the 365Scores time zone); (b) once per run, after the first answer, one alias read that gives the matcher and the teams it knows; (c) one candidate read and one link read; (d) `decide_match_links`; (e) the `link` decisions in one transaction, or none; (f) the command's counts; (g) coverage.
+
+**Shared with A18a.** `link_games`, `league_report`, `LeagueLinkReport`, `LinkHooks`, `decide_match_links`, the three batch functions and `today_at_source`.
+
+**Queries per run.** 1 alias read; per league 1 candidate read, 1 link read, at most 1 write transaction. Unit tests count the same statements for 5 and for 400 games per league: 1 alias, 2 candidate, 2 link reads, 2 writes.
+
+**Coverage.** From the candidate read: our matches of the league with `now <= kickoff <= now + horizon`. `coverage_matches` counts all; `coverage_unknown_team` those with a team without a 365Scores alias, excluded from the percentage whether linked or not; `coverage_linked` the linked ones among the rest, including links saved by this run. Percentage = linked / (matches - unknown_team); it is not stored.
+
+**Result.** Keys are `<league>.<count>`, integers only. Flag codes and rare counts appear only when not zero. A two-league run uses 16 to about 34 of the 40 summary items.
+
+**TEMPORARY, step 3 replaces it.** No error isolation: an adapter or database error leaves the run. Nothing is written for that league or the later ones; an earlier league's save stays. A raised run has no result, so **the retry hint cannot be reached by a run in this step**. `links_job_result` sets it for a report with a source failure; only a unit test on a made-up report covers that.
+
+**Checks.**
+```
+uv sync --locked                    ok
+ruff check .                        All checks passed!
+ruff format --check .               562 files already formatted
+mypy .                              Success: no issues found in 544 source files
+pytest                              7653 passed, 295 skipped, 39 errors (before: 7634, 295, 39)
+pytest tests/integration (local PG) 281 passed, 7 skipped
+samples check (run apart)           No rule violations.
+```
+The 39 errors are the known missing `HANDMADE_small.har`. Sample checksums: 287 files, none differs. The service started and `/health` answered 200.
+
+**Also tried once (throwaway script, not in the project).** The handler on the local PostgreSQL with the replayed day lists, `now` 2026-11-29 09:00 UTC: first run 6 + 1 new links, second run 0, a run with no game still returned coverage; 7 scores365 links stored.
+
+**NOT verified.** Windows, Docker, Render, Supabase, any live request, a link job inside the service (there is none).
+
+**Decisions and assumptions.**
+- The handler is in `pipeline/` as the step asked, although the other handlers are in `scheduler/`.
+- Coverage counts every status. It only sees matches within the A18a look-ahead (60 days), so a larger horizon than the look-ahead is cut short.
+- A link refused by the insert is not counted as linked.
+
+**Open problems.**
+- The A18a unique index question is still unanswered (the migration is in the project).
+- One run reads today's list only, so most matches in the 7 day coverage will show as unlinked.
+- `scores365_max_attempts` defaults to 3, so one adapter call can be up to 3 requests. The command sets it to 1; step 3 must decide for the job.
+
+## Owner steps for next build
+
+In cmd: extract `build_52.zip` over the project folder, run the line below in that folder, then push to GitHub. **Nothing visible changes and no link job runs:** the handler is built but NOT registered. (If pytest stops the chain on `HANDMADE_small.har`, run the last command on its own.)
+```
+uv sync --locked && uv run ruff check . && uv run ruff format --check . && uv run mypy . && uv run pytest && uv run python -m fanfeed.tools.samples check
+```

@@ -96,6 +96,11 @@ Public read-only tables for the app: `matches`, `match_events`, `player_ratings`
 The same match and the same player have different ids and spellings on each site.
 - Teams: an explicit alias table. An unknown team is flagged, never silently guessed.
 - Matches: link by league + team pair + kickoff time within a window. Save the link once in `source_mappings`.
+  - Final rules (A18a): same league and the same ORDERED pair (home, away) through the team aliases.
+  - Kickoffs differ by at most the window (`FANFEED_LINK_KICKOFF_WINDOW_MINUTES`, 90 by default, a proposal).
+  - One link per source and match, and one match per source game id.
+  - A stored link is never overwritten. A conflict or a disagreeing link is flagged for a person.
+  - A kickoff outside the window is flagged, not linked.
 - Players: names differ between Flashscore and Rubiscore. Join by team + normalized name, and by shirt number if samples show both have it. Decide in A16 using real samples. Unmatched players are flagged, not guessed.
 
 ## Match status and corrections
