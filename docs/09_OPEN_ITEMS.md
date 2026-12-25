@@ -50,3 +50,5 @@ Ask the owner before writing any prompt that depends on one of these. P0 = the o
 | UNVERIFIED: nothing of the events poll has run against the real site or from Render. The owner pastes the `/health` JSON (`scheduler.jobs.events_poll`) during the first live match after the scheduler is switched on | A20 |
 | UNVERIFIED: the Flashscore lineups adapter has never run against the real site. The owner's smoke test (`-k flashscore_lineups`) is the first real answer: availability, starters per team, and whether the query hash still works | A14a, A14b |
 | The lineup sanity bounds (11 starters, bench above 20, 60 players hard limit, one starting goalkeeper) and the rule that a predicted marker next to an official one means predicted are builder decisions from 8 team blocks, not from a rule of the site | A14a |
+| The Rubiscore team names are not studied, so Rubiscore has no team aliases. Needs A15c and then a later alias step | A15c, A16 |
+| New 365Scores or Flashscore teams (promotion, relegation, a new season) need new alias rows by the same process: study, reviewed seed data, new migration, drift test. The A18 UNRESOLVED list is empty | A18a, each new season |

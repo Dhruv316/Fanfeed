@@ -102,3 +102,7 @@ Decisions already made. Reopen one only with concrete evidence, for example a re
 | D97 | After kickoff only matches with NO stored official lineup are polled, for 15 more minutes and only while the status is still not_started (A14b) | After kickoff the stored lineup is history | Lineups are often missing at kickoff |
 | D98 | `FANFEED_LINEUPS_ENABLED=false` switches the lineups poll off: no job, no handler (A14b) | A quick way to stop these requests | Never |
 | D99 | A predicted lineup is never stored, also not when an adapter gives records with it: the answer is treated as absent and flagged `lineup_outcome_conflict` (A14b, extends D92) | A forecast stored as the real lineup is wrong data | Never |
+| D100 | Another source's team names are added as explicit aliases, one row per source and text, and matched exactly on the normalized name key. No fuzzy matching (A18) | A wrong guess would attach data to the wrong team | Never |
+| D101 | Each alias row carries its evidence: its class in the seed data file and the study in docs/BUILD_LOG.md (A18) | Every row can be checked later | Never |
+| D102 | An unresolved or unverified name is left out or flagged, never guessed (A18) | An unknown team is visible; a wrong team is not | Never |
+| D103 | The alias migration is generated from the reviewed seed data file and checked against it byte for byte by a drift test (A18) | The SQL cannot differ from what was reviewed | A later data change, which needs a new migration |
