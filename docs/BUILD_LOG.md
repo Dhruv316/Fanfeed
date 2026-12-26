@@ -11246,10 +11246,90 @@ Windows, Docker, Render, Supabase, PostgreSQL tests (skipped), live sources, the
 - From steps 1 and 2, still open: lineups are polled every 600 s, longer than the 120 s stale limit; database errors count against the primary; a partial success can leave `changed_format` twice.
 - `docs/04` gives fixtures a 365Scores fallback; the A19 policy gives none.
 
+## A19 step 4: property test, speed, consistency, docs
+
+Code and ruff could be run (Linux). Internet: package mirrors only; no request to any source site and nothing sent to Supabase.
+
+### What changed
+- NEW tests: `tests/unit/source_mode_random.py` (seeded generator), `test_source_mode_property.py`, `test_source_mode_consistency.py`.
+- No file under `src/` changed: the tests found no bug. No dependency, setting, migration, job or planner change.
+- `docs/04`: fallback policy and mode rules added under "Source roles". No other change.
+- `docs/07`: A19 row rewritten; rows A19a, A19b, A19c added; both Part A lists extended; A20 now needs A19c.
+- `docs/08`: D113 to D119 added; no earlier decision changed.
+- `docs/09`: removed "How the primary and fallback roles are expressed" (answered by the `CAPABILITY_PLANS` table of step 1). Rewrote the D74 merge item (now A19b). Added seven items (approval, thresholds, live minute, pending builds, lineups stale limit, false failures, fixtures contradiction).
+
+### Property test
+- Seed 19004; 2000 timelines of 40 steps (80,000 decisions) for live_state, events and lineups; 300 timelines of 40 steps with seed 19005 for ratings and fixtures.
+- Reached: 781 restarts, 306 freezes, every kind of switch, every reason code.
+- Invariants after every step: valid mode, never `primary_only` with a fallback; a switch has a switch reason; least times; return only after enough probes (counted by the test itself); freeze length and hold; flap bound; `both_down` entry and exit; `probe_primary`; coverage flag; restart; state fields; no mutation; same inputs give the same decision.
+- Documented exceptions, all chosen in step 3: (1) the only switch without open work is the return to primary after probes; (2) during a freeze the only switches are exits from `both_down`; (3) `both_down` is entered from `fallback` OR directly from `primary` (one switch); (4) a past `frozen_until` stays in the state.
+- "Never on a single failure" is checked per trigger: an open breaker or staleness can switch with no failed run counted here; the failure count needs 3, changed format needs 2.
+- Flap bound in a 30 minute window, exits from `both_down` during a freeze not counted: limit 4, plus `int(window / freeze) + 1` = 3, so 7.
+
+### Consistency
+- Dead reason codes: none (all 10 produced by these timelines alone).
+- Unused settings: only `fallback_probe_interval_seconds` (A19a plans probes with it; the settings validator already reads it).
+- Flag texts: no body text, name or URL in any kept decision (a marker with a URL and a team name was planted in every run).
+- Names: `Mode` has the four documented values. Capability names equal the registry's except ONE: ours `events`, the registry's `match_detail`. A19a must map that one. Job kinds and their sources match `JOB_SOURCE`.
+
+### Speed
+One tick (3 capabilities: 6 adapter calls and 3 decisions): best 0.093 ms, median 0.107 ms on this container. At 0.15 CPU: 0.107 / 0.15 = 0.71 ms of wall time; 0.71 ms / 15,000 ms = 0.005 percent of a 15 s tick. Acceptable. This is an estimate, not a measurement on Render. The test asserts under 50 ms.
+
+### Checks
+```
+uv sync --locked        Resolved 39 packages, Checked 37 packages
+ruff check .            All checks passed!
+ruff format --check .   579 files already formatted
+mypy .                  Success: no issues found in 561 source files
+pytest                  7932 passed, 314 skipped, 39 errors (before: 7925, 314, 39)
+samples check (apart)   No rule violations.
+```
+The 39 errors are the known missing `tests/fixtures/tool_tests/HANDMADE_small.har`; they stop the `&&` chain, so the samples check ran separately. Fixtures: 287 files, no checksum differs. With the scheduler off, `GET /health` answered 200.
+
+### NOT verified
+No real outage has ever been observed, so every threshold is a proposal. Also: Windows, Docker, Render, Supabase, PostgreSQL tests (skipped), live sources, CPU on the real host, the running scheduler (nothing calls the function).
+
+### Decisions and assumptions
+- D113 is PROPOSED; D114 to D119 record what steps 1 to 3 built.
+- 40 steps per timeline keeps the two new test files under about 10 seconds.
+
+### Open problems
+See step 3 and `docs/09`.
+
+## A19 summary
+
+**Built.** Step 1: settings, `CapabilityHealth` and its pure adapter. Step 2: mode types and the core switch rules. Step 3: both down, coverage, flap guard. Step 4: property, consistency and speed tests, docs. Nothing calls any of it yet.
+
+**Settings and defaults** (`FANFEED_` prefix, all proposals): failed runs to switch 3; seconds since success 45; no success 120 s; changed format runs 2; probe successes 3; least fallback time 120 s; probe interval 60 s; least primary time 60 s; flap limit 4 in 1800 s; freeze 900 s; fallback failing after 3 runs; low coverage 50 percent.
+
+**Health inputs.** Job result or runner snapshot (`live_poll`, `events_poll`, `lineups_poll`, `fixtures_refresh`) for counters and error codes; `HealthSnapshot` for breaker and cool-down; the caller gives `work_open`; link coverage is a fraction.
+
+**Mode rules, order.** No fallback, then no work, freeze, primary triggers, both down, probes, flap guard, flags.
+
+**Final flag table.** Switch reasons: `primary_breaker_open`, `primary_consecutive_failures`, `primary_stale`, `primary_changed_format` (error); `primary_recovered`, `fallback_failing`, `fallback_recovered` (warning). Standing: `mode_flapping` (warning), `fallback_unhealthy`, `fallback_coverage_low` (info).
+
+**Flap guard.** The exceeding switch happens, then 900 s frozen; only `both_down` exits during a freeze.
+
+**Fallback policy awaiting approval.** D113 (four questions below).
+
+**Measurements.** Adapter for six values 0.060 ms (step 1); full tick median 0.107 ms (step 4).
+
+**Still UNVERIFIED.** Every threshold, all live behaviour of both sources, Render CPU, and everything in "NOT verified" above.
+
+**Open questions for A19a.** The lineups stale limit; database errors and partial successes counting against the primary; the live minute; the fixtures row in `docs/04`; `events` to `match_detail`; the fallback job must keep running in `both_down`; old fallback failure counts stay while in primary mode. Older items that matter before A19a: late kickoffs in the link job, the unique index, the 365Scores season and stage numbers.
+
 ## Owner steps for next build
 
 One step, in cmd. Extract `build_53.zip` over the project folder, then in that folder run:
 ```
-uv sync --locked && uv run ruff check . && uv run ruff format --check . && uv run mypy . && uv run pytest && uv run python -m fanfeed.tools.samples check && git add -A && git commit -m "A19 step 3: both-down, coverage, flap guard" && git push
+uv sync --locked && uv run ruff check . && uv run ruff format --check . && uv run mypy . && uv run pytest && uv run python -m fanfeed.tools.samples check && git add -A && git commit -m "A19 step 4: property test, consistency, speed, docs" && git push
 ```
-Nothing visible changes: this step is pure logic, with no job and no scheduler change.
+Nothing visible changes: A19 is pure logic and settings, with no job and no scheduler change.
+
+### Decision for the owner
+Needed BEFORE A19b. Answer yes or no; you can paste the answers into the setup chat.
+1. Live state: may the fallback write into the same match row?
+2. Events: add fallback events only when the primary has no matching valid event, and mark them superseded later?
+3. Lineups: use the fallback only when there is no official primary lineup?
+4. Ratings: no fallback?
+

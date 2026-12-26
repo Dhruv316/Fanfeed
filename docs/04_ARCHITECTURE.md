@@ -73,6 +73,15 @@ What exists and is real after A06b-2b part 3 (the end of A06b). No real adapter 
 
 When the primary is down, the fallback fills what it can. Missing fields (assists) are left empty, never guessed. Every stored value remembers which source it came from and when. [OWNER]
 
+Fallback policy (A19, PROPOSED, awaiting the owner's approval):
+- Live state: the fallback writes into the SAME match row through the same live rules.
+- Events: fallback events are separate `scores365` rows, only when no valid primary event has the same relaxed key (kind, team, minute, added time). When the primary has a complete list again they are marked `superseded`, never deleted.
+- Lineups: the fallback is used only for a match with no official primary lineup stored.
+- Ratings and fixtures: no fallback; the mode is always `primary_only`.
+
+Mode rules (A19, thresholds are settings): switch on an open breaker, repeated failures, staleness or changed format twice, only while work is open and after the least time in primary mode.
+Switch back only after consecutive successful probes of the primary and the least time. Both sources failing is `both_down` (no data changes). A flap guard freezes the mode after too many switches. The mode is in memory; a restart starts in primary.
+
 ## Data model (starting point, not final)
 - `leagues`, `teams`, `team_aliases` (source name -> internal team)
 - `matches` (internal id, league, kickoff UTC, home/away team, status, minute, scores, source of last update, updated_at; `updated_at` means "last content change", not "last seen")

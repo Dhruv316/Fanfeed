@@ -5,7 +5,7 @@ The project has two parts, built one after the other:
 - **Part A: data source and pipeline.** Setup, first deployment, database, scrapers, matching, validation, scheduling, fallback.
 - **Part B: API infrastructure.** REST API, access rules, Realtime, load testing, app contract, hand-off.
 
-Part A is A01 to A20 plus the inserted steps A02a, A05a, A06a, A06b, A07a to A07c, A08a, A08b, A09a, A10a, A10b, A12a, A13a, A13b, A13c, A13d, A13e, A14a, A14b, A14c, A14d, A15a, A15b, A15c, A17a, A17b, A17c, A17d, A18, A18a and A18b. Part B is B01 to B20 plus B06a. The count is a plan, not a cap. Inserted steps use letter suffixes and existing IDs never change.
+Part A is A01 to A20 plus the inserted steps A02a, A05a, A06a, A06b, A07a to A07c, A08a, A08b, A09a, A10a, A10b, A12a, A13a, A13b, A13c, A13d, A13e, A14a, A14b, A14c, A14d, A15a, A15b, A15c, A17a, A17b, A17c, A17d, A18, A18a, A18b, A19a, A19b and A19c. Part B is B01 to B20 plus B06a. The count is a plan, not a cap. Inserted steps use letter suffixes and existing IDs never change.
 
 Why two parts and not "all parts growing together": the builder does one kind of work at a time, which keeps quality high. The owner decided this and it replaced the earlier vertical-slice idea.
 
@@ -18,7 +18,7 @@ Rules for the planned prompts:
 
 P0 is the owner saving real samples (06_SAMPLE_COLLECTION_GUIDE.md). It runs in parallel with A01 to A06. The helper tool built in A05 makes P0 small for the owner.
 
-## Part A: Data source and pipeline (A01 to A20 plus A02a, A05a, A06a, A06b, A07a, A07b, A07c, A08a, A08b, A09a, A10a, A10b, A12a, A13a, A13b, A13c, A13d, A13e, A14a, A14b, A14c, A14d, A15a, A15b, A15c, A17a, A17b, A17c, A17d, A18, A18a, A18b)
+## Part A: Data source and pipeline (A01 to A20 plus A02a, A05a, A06a, A06b, A07a, A07b, A07c, A08a, A08b, A09a, A10a, A10b, A12a, A13a, A13b, A13c, A13d, A13e, A14a, A14b, A14c, A14d, A15a, A15b, A15c, A17a, A17b, A17c, A17d, A18, A18a, A18b, A19a, A19b, A19c)
 | ID | Step | Needs | Done when |
 |---|---|---|---|
 | A01 | Project skeleton and tooling: pyproject, lockfile, ruff, mypy, pytest, folder structure, settings loader, logging | none | Install, lint, typecheck and tests pass, with real output |
@@ -70,8 +70,11 @@ P0 is the owner saving real samples (06_SAMPLE_COLLECTION_GUIDE.md). It runs in 
 | A18 | Cross-source linking part 1: 365Scores team aliases (curated seed, migration, matcher) | A08b, A17d | The real 365Scores teams of both leagues match through the alias table, a kickoff cross-check agrees with Flashscore and unknown teams are flagged |
 | A18a | Cross-source linking part 2: match linking (league + team pair + kickoff window), `source_mappings` for 365Scores, link command | A18, A17d | Real 365Scores games link to our matches, the same match is linked once, unknowns are flagged and a repeat run writes nothing |
 | A18b | Cross-source linking part 3: link job in the scheduler, health | A18a, A12a | Tests pass for the job, its cadence, error isolation and a repeat run writing nothing |
-| A19 | Source health and fallback: switching to 365Scores (assists empty) and back (lineups and substitutions only if the 365Scores samples show them) | A14d, A18a, A18b | A simulated main-source failure switches and recovers |
-| A20 | Pipeline hardening: stale-data and zero-result detection, `scrape_runs`, structured logs, restart recovery, full pipeline run on a real match, lineups included in the real-match comparison | A14b, A16, A19 | Real match compared with reality. Restart recovery and stale-data alert proven |
+| A19 | Source health and fallback part 1: health inputs and mode decision rules (pure logic) | A14d, A18a, A18b | Timeline tests and the property test pass |
+| A19a | Source health and fallback part 2: fallback live state job, planner changes, health | A19, A18b | A simulated Flashscore outage makes the 365Scores live job update the same match rows through the live rules and `/health` shows the mode |
+| A19b | Source health and fallback part 3: fallback events and lineups, `superseded` status | A19a | Integration tests pass on a real PostgreSQL for the relaxed key rule, the superseding and the lineups rule |
+| A19c | Source health and fallback part 4: switching back, end-to-end simulated outage, documentation | A19b | A simulated outage and recovery run end to end on a real PostgreSQL and a second run writes nothing |
+| A20 | Pipeline hardening: stale-data and zero-result detection, `scrape_runs`, structured logs, restart recovery, full pipeline run on a real match, lineups included in the real-match comparison | A14b, A16, A19c | Real match compared with reality. Restart recovery and stale-data alert proven |
 
 ## Part B: API infrastructure (B01 to B20 plus B06a)
 Starts when A20 is done.
