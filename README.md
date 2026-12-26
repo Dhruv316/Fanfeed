@@ -153,6 +153,26 @@ set DATABASE_URL=
 `set NAME=` with nothing after it removes the variable. Type the real connection string only in
 your own window.
 
+### The link job inside the scheduler
+
+While the scheduler runs, the job `links_refresh` does the same linking by itself and reports its
+counts and coverage in `/health`. It does nothing while the scheduler is off.
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `FANFEED_LINKS_ENABLED` | `true` | `false` switches the link job off; the other jobs go on |
+| `FANFEED_LINKS_START_DELAY_SECONDS` | `60` | First run this long after the scheduler starts |
+| `FANFEED_LINKS_INTERVAL_SECONDS` | `21600` | Time between runs (600 to 604800) |
+| `FANFEED_LINKS_JITTER_FRACTION` | `0.1` | Added to the interval, up to this fraction |
+| `FANFEED_LINKS_RETRY_INTERVAL_SECONDS` | `1800` | Next run after a source error |
+| `FANFEED_LINKS_COVERAGE_HORIZON_DAYS` | `7` | How far ahead the coverage counts look (1 to 60) |
+
+The job also uses `FANFEED_LINK_KICKOFF_WINDOW_MINUTES` (90), `FANFEED_LINK_LOOKBACK_DAYS` (3) and
+`FANFEED_LINK_LOOKAHEAD_DAYS` (60).
+
+To switch it off on Render, set `FANFEED_LINKS_ENABLED` to `false` in the service's Environment tab
+and redeploy. On your own machine (cmd): `set FANFEED_LINKS_ENABLED=false`.
+
 ## Run the scheduler inside the service, locally (Windows Command Prompt, cmd)
 
 Rehearsal with no network: the scheduler runs inside `python -m fanfeed` on the saved real samples

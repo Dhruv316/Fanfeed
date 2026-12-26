@@ -122,6 +122,7 @@ The same match and the same player have different ids and spellings on each site
 - Live score/events: every 15 to 20 s per live match, with random jitter. Ratings: about every 5 minutes [OWNER] (changed from the proposed 60 s).
 - Events are polled by ONE source-level job per source (not one per match): the live matches, and the finished matches inside the grace time, are polled in turn, one request at a time, within a time budget per run, and a finished match is polled on a slower interval than a live one. A goals-versus-score mismatch is reported only when it lasts the configured number of polls, and it never blocks or changes a decision.
 - The window end after full time is measured from the last content change of the finished match (`matches.updated_at`).
+- Links to the fallback source are created by ONE slow source-level job (a first run shortly after the scheduler starts, then every few hours); one run makes at most one request per league, and the coverage of links is reported in `/health`.
 - Fallback source is polled only while the primary is unhealthy.
 - Never two overlapping polls for the same match and source.
 - Per-source rate limit and small concurrency. On 403, 429 or a CAPTCHA page: back off, log, alert, switch to the fallback.

@@ -10799,10 +10799,305 @@ The 39 errors are the known missing `HANDMADE_small.har`; they stop the `&&` cha
 - One run reads today's list only, so most matches in the 7 day horizon will show as unlinked, and the coverage warning appears whenever that number changes.
 - `run --help` and some older module texts still say only the fixtures refresh exists.
 
+## A18b step 4: integration tests and measurements (build 52)
+
+Code and ruff could be run (Linux, Python 3.13.18). A local PostgreSQL 16 was available (password authentication). Internet: package mirrors only; no request to any source site and nothing sent to Supabase.
+
+### What changed
+- NEW `tests/integration/test_links_handler_integration.py` (17 tests), `test_links_wired_service_integration.py` (2 tests), `tests/flows/links_kit.py`.
+- OLDER TEST CHANGED: `test_events_wired_service_integration.py`, helper `pool_is_closed`. It failed 5 times in 30 runs on the untouched step 3 build: it counted `pg_stat_activity` before PostgreSQL had dropped the closed connections. It now waits up to 5 s; it still requires that only its own connection is left. After the change: 0 failures in 30 runs of both wired files.
+- Docs: `04` (one line in the polling design), `08` (D108 to D112, no earlier decision changed), `09` (below), `README.md` (subsection "The link job inside the scheduler"), this file. `07`: no change needed (the A18b row matches, and A19 already needs A18b).
+- `09` removed: "The link job and its cadence are A18b" (answered: today's day list only, every 6 hours, each league downloads it). Added: the today-only gap, the unverified live volume, unknown teams, rescheduled matches. Updated: live coverage unknown, the time zone name, the unique index question.
+- No change under `src/` or `supabase/`: the tests found no bug. No new dependency, no sample, `render.yaml`, Dockerfile or ruff setting changed.
+
+### Integration tests
+All migrations applied twice (the second run applies nothing), real Flashscore pages loaded with the A08b replay (230 matches). The handler is built by its factory and called with a `JobContext`; the clock is made up (2026-11-29 09:00 UTC).
+
+| Group | Result |
+|---|---|
+| one run on the real 365Scores samples: 7 links, the same (game, match) pairs as the A18a command on the same database; each pair checked against the alias rows | passed |
+| coverage (7 and 10 days) equals an independent SQL count; a team without an alias (made-up state) is counted as excluded | passed |
+| second identical run: 0 new, 7 already linked, rows and `xmin` unchanged, 5 statements, no write statement | passed |
+| made-up second game id (conflict); made-up 3 hour shift (`link_disagrees`): reported, nothing changed | passed |
+| timeout, changed format, empty result in the first league: the second is linked, retry hint 1800, a later normal run links the first; with links stored, a failure changes no row | passed (3 cases) |
+| blocked, cool-down: the second league is not asked for and counted `skipped_error`, nothing written; a later run links 7 | passed (2 cases) |
+| 7 statements for the real run and for 400 made-up games PER LEAGUE (800 in all), one write transaction per league | passed |
+| a second link of one match is refused by the database; Flashscore links, teams and aliases untouched | passed |
+| database URL (made-up password) in no result, log or output: success, a database error whose text holds the URL (the first league's save stays, the second writes nothing), unreachable database | passed |
+| wired service: fixtures job loads, link job not started before the start delay, 7 links after it, second cycle writes nothing, `/health` counts and coverage equal the database, no name, id, URL or secret in the payload, clean shutdown, pool closed | passed |
+| wired service with links off: the job never runs, no `links_refresh` in `/health` | passed |
+| real sample hashes before and after each module | unchanged |
+
+Mutation check on a copy: not stopping after a block failed 2 tests, counting every match as linked failed 4, dropping the retry hint failed 5, ignoring the switch in the wiring failed 1.
+
+### Link numbers compared with A18a
+A18a step 4 command: 7 read, 7 linked (Premier League 6, La Liga 1). The handler: the same 7. No difference. The replay reads one day list per league, so the La Liga games of 11-28 and 11-29 are not read; over both lists, step 2 found 7 of 11. The real overlap of the samples stays small.
+
+Coverage in the test at 7 days: Premier League 23 matches, 6 linked (26 percent); La Liga 7 matches, 0 linked (0 percent).
+
+### Measurements (all measured by me, this 2-core Linux container; NOT Render, Windows or Supabase)
+| What | Result |
+|---|---|
+| CPU, one handler run with fakes, real samples (parsing both day lists included), first / second run | median 10.5 / 10.4 ms, max 11.0 / 10.9 ms (20 runs) |
+| CPU with fakes, 400 made-up games (200 per league), no parsing, first / second | median 7.1 / 7.0 ms (10 runs) |
+| CPU with fakes, 800 made-up games (400 per league), first / second | median 18.5 / 18.9 ms, max 23.3 ms (10 runs) |
+| handler on the local database, pool open and close included | first 81 ms wall, 60 ms CPU; second 67 ms wall, 53 ms CPU |
+| queries per run | 1 alias read, 2 candidate reads, 2 link reads, 0 to 2 write transactions |
+| the 19 new integration tests | about 18 s |
+| the whole integration folder (300 tests) | 103 to 113 s |
+| live request size | NOT measured live. No one-competition list is sampled: the request is the day list of ALL competitions, 215,977 and 165,254 bytes decoded in the two samples. One per league, so about 0.3 to 0.4 MB per run |
+| memory of a run | NOT measured |
+
+CPU arithmetic: 10.5 ms every 21,600 s is 0.00005 percent of one CPU, 0.0003 percent of 0.15 CPU. Even the 60 ms of the database run is 0.002 percent of 0.15 CPU. With earlier figures: live and events 0.37 percent of one CPU (A14d step 4, partly derived), lineups 26 ms per 120 s = 0.02 percent (A14b), idle scheduler about 0.17 percent (A12a). Together about 0.56 percent of one CPU, under 4 percent of 0.15 CPU. The job fits. Render speed is NOT measured.
+
+### Finding: a late kickoff can miss its link
+The job reads the day list of TODAY in the time zone sent to 365Scores (India, UTC+05:30). In both saved lists a game at 20:00 UTC is listed under the next day (01:30 there). That day is first asked for at 18:30 UTC, 90 minutes before kickoff, and the job runs every 6 to 6.6 hours: about 1 time in 4 a run falls in those 90 minutes (arithmetic). Otherwise the link comes after kickoff (the 3 day look-back still finds the match). The fallback would then have no link during the match. This is how the job was specified, not a defect of the code, so nothing was changed. It is in `09` for A19.
+
+For the same reason the 7 day coverage is far below 100 percent on a healthy system: only today's games can be linked.
+
+### Real output of the checks
+```
+uv sync --locked          Resolved 39 packages, Checked 37 packages
+ruff check .              All checks passed!
+ruff format --check .     567 files already formatted
+mypy .                    Success: no issues found in 549 source files
+pytest                    7694 passed, 314 skipped, 39 errors (before: 7694, 295, 39)
+samples check (run apart) No rule violations.
+pytest tests/integration  300 passed, 7 skipped   (TEST_DATABASE_URL set)
+```
+The 39 errors are the known missing `HANDMADE_small.har`; they stop the `&&` chain, so the samples check was run by itself. Sample checksums: 287 files in `tests/fixtures/`, none differs. The service started with the scheduler off and `GET /health` answered 200.
+
+### NOT verified
+Anything against the real 365Scores site, above all from Render; the real link coverage in production; Supabase (which migrations are applied); Windows; Docker; Render; the PostgreSQL major version of Supabase (not recorded in this file); CPU and memory on the real host.
+
+### Decisions and assumptions
+- "400 made-up games" is measured both ways (400 in all, and 400 per league); the query test uses 400 per league.
+- The wired test's clock moves only when the test moves it, so the fixtures load always ends before the link job.
+- `postgres:16` and password `localpw7391` in the owner steps, as in earlier steps (with `test` two older tests fail).
+
+### Open problems
+- The late-kickoff gap (above).
+- The A18a unique index question is still unanswered.
+- `.env.example` does not list the `FANFEED_LINK` variables. `README.md` "Integration tests" is written for PowerShell and names PostgreSQL 17 (not changed: outside this step).
+
+## A18b summary
+
+**Built.** Step 1: the write-up, settings, the planner kind, the retry hint. Step 2: the handler core. Step 3: error isolation, summary, log line, `/health`, dev switch, registration. Step 4: integration tests, measurements, docs.
+
+**Settings (all proposals), prefix `FANFEED_`.** `LINKS_ENABLED` true; `LINKS_START_DELAY_SECONDS` 60; `LINKS_INTERVAL_SECONDS` 21600; `LINKS_JITTER_FRACTION` 0.1; `LINKS_RETRY_INTERVAL_SECONDS` 1800; `LINKS_COVERAGE_HORIZON_DAYS` 7. Also used: `LINK_KICKOFF_WINDOW_MINUTES` 90, `LINK_LOOKBACK_DAYS` 3, `LINK_LOOKAHEAD_DAYS` 60.
+
+**Planner and retry.** `links_refresh`, one per source (365Scores), independent of windows; first due after the start delay, then interval plus jitter. The runner CHANGED: a result with `retry_after_seconds` brings the next run forward, never back; in memory only.
+
+**Run.** Per league: one request for today's day list; one alias read per run; candidate and link reads; `decide_match_links`; one write transaction or none; counts; coverage.
+
+**Errors.** A source error fails that league only and sets the retry hint; blocked or cool-down stops the run; another exception counts as `other`, no hint; a database error fails the run, each save is one transaction; cancellation propagates.
+
+**Coverage.** Per league: matches from now to the horizon, linked, excluded for an unknown team, percent (of the others).
+
+**Health.** `scheduler.jobs.links_refresh`, listed only while registered: counts only.
+
+**Dev switch and registration.** `FANFEED_SOURCES_FROM_SAMPLES` and `run --from-samples` replay the saved day lists. Registered in the service wiring and the `run` command when links are enabled; 365Scores gets one attempt per request.
+
+**Measurements.** About 10 ms CPU per run with fakes; 7 statements in a run that writes both leagues; see step 4.
+
+**Earlier code changes.** `link_fixtures.py` refactored for sharing; `get_link_candidates(read_without_source_ids=...)`; `JobResult.retry_after_seconds`; `MAX_SUMMARY_ITEMS` 40 to 64; `LazySampleDayLists`; one 365Scores attempt in the wiring; settings loading in `config/service.py`; a line in `plan`.
+
+**Earlier test changes.** Step 1: `links_refresh` added to two lists in `test_runner_jobs.py`, and `make_runner` takes `links_settings`. Step 3: two temporary step 2 tests became one; the handler set in `test_service_wiring.py` (one test renamed) and `test_events_wiring.py` gained `links_refresh`. Step 4: the wait in `pool_is_closed`.
+
+**Still UNVERIFIED.** Live 365Scores (also from Render); production coverage; Supabase; Windows; Docker; Render; CPU and memory on the host; whether the defaults suit real data.
+
+**Open questions for A19.** (1) Late kickoffs: read the next day too, run more often, or accept the gap? (2) The unique index: option 1, 2 or 3 (A18a step 3)? (3) The 365Scores season and stage numbers: build the check before A19? (4) How are primary and fallback roles expressed (`09`)?
+
 ## Owner steps for next build
 
-In cmd: extract `build_52.zip` over the project folder, run the line below in that folder, then push to GitHub.
+Two parts, in cmd. Do Part A now. Do Part B only when the setup chat says go.
+
+### PART A (safe, do first)
+Extract `build_52.zip` over the project folder. In that folder:
 ```
 uv sync --locked && uv run ruff check . && uv run ruff format --check . && uv run mypy . && uv run pytest && uv run python -m fanfeed.tools.samples check
 ```
-The link job is now registered. `FANFEED_SCHEDULER_ENABLED` is false by default and `render.yaml` holds false, so a push starts nothing unless you have already switched the scheduler on (A12a Part B). If the scheduler is ON in production, the link job starts by itself about a minute after the scheduler starts and then every six hours: about 15 minutes after the deploy, open `/health` and paste the JSON into the chat.
+If pytest reports errors that mention `HANDMADE_small.har`, run `uv run python -m fanfeed.tools.samples check` on its own. Then push to GitHub.
+
+Optional but recommended, with Docker Desktop running:
+```
+docker run -d --name fanfeed-pg -e POSTGRES_PASSWORD=localpw7391 -e POSTGRES_DB=fanfeed_test -p 54329:5432 postgres:16
+set TEST_DATABASE_URL=postgresql://postgres:localpw7391@localhost:54329/fanfeed_test
+uv run pytest tests\integration
+set TEST_DATABASE_URL=
+docker stop fanfeed-pg & docker rm fanfeed-pg
+```
+If the tests cannot connect right after `docker run`, wait a few seconds and repeat the pytest line. Paste back the pytest summary (expected: 300 passed, 7 skipped).
+
+### PART B (production)
+
+**1. Migrations, BEFORE the scheduler runs the link job in production.** Needed: `20261224120000_seed_scores365_team_aliases` (without it every game is `unknown_team`) and `20261225120000_add_source_mappings_match_unique_index`. The second one is ON HOLD until you have answered the unique index question (A18a step 3). The command below applies everything pending, so answer it first. If the answer is 1 or 2, wait for the next build.
+
+The secret is typed only in your own window and NEVER pasted into any chat. A `&`, `%` or `^` in the password must be written `%26`, `%25`, `%5E`.
+```
+set DATABASE_URL=<the Supabase connection string>
+```
+Read-only check, before the migration. `rows: 0 []` is safe; anything else: stop and paste it.
+```
+uv run python -c "import os,sys,psycopg; sys.excepthook=lambda t,v,b: print('CHECK FAILED:', t.__name__); c=psycopg.connect(os.environ['DATABASE_URL']); c.read_only=True; r=c.execute('select source, kind, match_id, count(*) from public.source_mappings where match_id is not null group by source, kind, match_id having count(*) > 1').fetchall(); print('rows:', len(r), r); c.close()"
+```
+```
+uv run python -m fanfeed.db.migrate
+```
+```
+set DATABASE_URL=
+```
+Good: the two names above are applied now, or it says `Nothing to apply`. Paste back ONLY the printed output.
+
+**2. After the deploy, if the scheduler is ON in production.** The link job starts by itself about a minute after the scheduler and then every six hours. About 15 minutes after the deploy, open your `/health` address in the browser and paste the JSON.
+
+Read `scheduler.jobs.links_refresh`:
+
+| Field | Good |
+|---|---|
+| `started`, `ok` | 1 or more |
+| `last_outcome` | `ok` |
+| `summary` `total.games_read` | the number of today's games of the two leagues; 0 on a day without games is normal |
+| `total.linked_new` + `total.already_linked` | equal to `total.games_read` |
+| `total.conflicts` | 0 |
+| `<league>.coverage_matches`, `coverage_linked`, `coverage_unknown_team`, `coverage_percent` | `coverage_unknown_team` 0. The percent is usually LOW, because only today's games are linked: that alone is not a problem |
+
+Problems: no `links_refresh` entry (the scheduler or the job is off); `started` 0 after 15 minutes; `last_outcome` `failed`; `<league>.errors_blocked`, `<league>.errors_changed_format`, any other `errors_` key or `skipped_error`; `scheduler.sources.scores365.last_error` not null; `total.conflicts` above 0; `total.skipped_...` keys (for example `unknown_team` or `no_candidate`); `coverage_unknown_team` above 0; `coverage_linked` 0 for a league that has games today. A block: do not retry by redeploying; paste the JSON.
+
+**3. Switching the link job off.** In the Render service's Environment settings add `FANFEED_LINKS_ENABLED` with the value `false` and redeploy. `FANFEED_SCHEDULER_ENABLED` stays as it is, so the scheduler and the other jobs keep running. Remove the variable to switch it on again.
+
+Links change nothing for the app until the fallback switch (A19).
+
+## A19 step 1: settings and health inputs (build 53)
+
+Code and ruff could be run (Linux, Python 3.13.18). Internet: package mirrors only; no request to any source site and nothing sent to Supabase.
+
+### What changed
+- NEW `src/fanfeed/config/fallback.py`: `FallbackSettings`, `load_fallback_settings`.
+- NEW `src/fanfeed/scheduler/capability_health.py`: `CapabilityName`, `SourceName` (the existing `Source`, same object), `CapabilityHealth`, `HealthUpdate`, `JobRun`, `HealthErrorCode`, the two tables and `build_capability_health`.
+- NEW tests: `tests/unit/test_fallback_settings.py`, `test_capability_health.py`, `test_capability_health_handlers.py`.
+- No existing source file or test changed. No dependency, migration, job, scheduler or planner change. Nothing reads the settings or calls the adapter yet.
+
+### Settings (ALL PROPOSALS, the upper bounds too), prefix `FANFEED_`
+| variable | default | meaning | allowed |
+|---|---|---|---|
+| `FALLBACK_FAILED_RUNS_TO_SWITCH` | 3 | failed primary runs in a row that switch | 1 to 100 |
+| `FALLBACK_MIN_SECONDS_SINCE_SUCCESS` | 45 | least time since the last primary success before a failure count can switch | above 0 |
+| `FALLBACK_NO_SUCCESS_SECONDS` | 120 | no primary success this long while work is open switches | above 0 |
+| `FALLBACK_FORMAT_ERROR_RUNS` | 2 | `changed_format` in this many runs in a row switches at once | 1 or 2 |
+| `FALLBACK_BACK_PROBE_SUCCESSES` | 3 | successful probes in a row to switch back | 1 to 100 |
+| `FALLBACK_MIN_FALLBACK_SECONDS` | 120 | least time in fallback mode before switching back | above 0 |
+| `FALLBACK_PROBE_INTERVAL_SECONDS` | 60 | primary probe interval in fallback mode (A19a) | above 0, not above the line before |
+| `FALLBACK_MIN_PRIMARY_SECONDS` | 60 | least time in primary mode before another switch | above 0 |
+| `FALLBACK_FLAP_MAX_SWITCHES` | 4 | MORE than this many switches in the window freezes | 1 to 100 |
+| `FALLBACK_FLAP_WINDOW_SECONDS` | 1800 | that window | above 0 |
+| `FALLBACK_FLAP_FREEZE_SECONDS` | 900 | how long the mode is frozen and flagged | at least 60 |
+| `FALLBACK_FAILING_RUNS` | 3 | a fallback is `failing` after this many failed runs (or an open breaker) | 1 to 100 |
+| `FALLBACK_LOW_COVERAGE_PERCENT` | 50 | fallback coverage below this raises an information flag | 0 to 100 |
+
+All times are in seconds, at most 86400. `.env.example` was not edited (only this file among the docs and settings texts).
+
+### `CapabilityHealth` (one per capability and source)
+| field | from |
+|---|---|
+| `capability`, `source` | the caller |
+| `work_open` | the caller |
+| `consecutive_failures`, `consecutive_successes` | previous value plus the job run |
+| `last_success_at`, `last_run_at` | `now` of the call that counted the run |
+| `last_error`, `previous_error` | the job run; `previous_error` is the old `last_error` |
+| `breaker_open` | `HealthSnapshot.breaker_state == "open"` |
+| `cooldown_ends_at` | `HealthSnapshot.cooldown_ends_at`, unchanged |
+
+Input shapes used (field names from the code):
+- `HealthSnapshot` (A06a): `source`, `breaker_state`, `cooldown_ends_at`. Its counters and `last_success_at` are NOT used: they count fetches of the whole source, not runs of one capability.
+- `JobResult` (A09a): `outcome`, `summary`, `errors`. Or `Runner.snapshot()["jobs"][kind]`: `last_outcome`, `last_summary`, `last_errors`.
+- `live_poll` summary: `requests`, `extra_failed`; it has no `errors_*` counts, the type is only in the error line `live poll failed: blocked (SourceBlockedError)`.
+- `events_poll` and `lineups_poll` summaries: `requests`, `polled`, `errors_blocked`, `errors_timeout`, `errors_changed_format`, `errors_empty`, `errors_cooldown`, `errors_other`.
+- `fixtures_refresh` summary: `leagues_failed`; it has no request count.
+
+### Table 1: capability to sources and jobs
+| capability | primary | fallback source | primary job | fallback job |
+|---|---|---|---|---|
+| live_state | flashscore | scores365 | `live_poll` | empty (A19a) |
+| events | flashscore | scores365 | `events_poll` | empty (A19b) |
+| lineups | flashscore | scores365 | `lineups_poll` | empty (A19b) |
+| ratings | rubiscore | none | `ratings_poll` (no handler yet) | empty |
+| fixtures | flashscore | none | `fixtures_refresh` | empty |
+
+`events` is the registry's `match_detail` capability.
+
+### Table 2: error name to code
+| name | code |
+|---|---|
+| `SourceBlockedError`, `errors_blocked` | blocked |
+| `SourceCoolDownError`, `errors_cooldown` | cooldown |
+| `SourceTimeoutError`, `SourceDeadlineError`, `errors_timeout` | timeout |
+| `SourceFormatError`, `errors_changed_format` | changed_format |
+| `SourceEmptyResultError`, `errors_empty` | empty |
+| `SourceUnavailableError`, `SourceHttpStatusError`, `errors_other`, any unknown name | other |
+
+### Adapter rules in short
+| the run | counters | `last_error` |
+|---|---|---|
+| `ok`, a request succeeded | successes +1, failures 0 | `none` |
+| `ok`, partial | the same | the other requests' code (`live_poll` `extra_failed`: `other`) |
+| `ok`, every request failed | failures +1, successes 0 | the most frequent type |
+| `failed` | failures +1, successes 0 | error line, else counts, else `other` |
+| `timed_out` (runner time limit) | failures +1, successes 0 | timeout |
+| none, `skipped`, `cancelled`, or no request needed | unchanged | unchanged; only `work_open` and the breaker fields move |
+| unknown outcome or a needed field missing | unchanged | `other`, with a warning |
+
+The adapter returns `HealthUpdate(health, warnings)`. It raises `ValueError` only for a wrong call: a naive `now`, or a previous value or snapshot of another source or capability.
+
+### Fallback policy: the owner's PROPOSALS, awaiting approval
+- A fallback exists for `live_state`, `events` and `lineups` (Flashscore primary, 365Scores fallback). `ratings` and `fixtures` are always `primary_only`.
+- Live state: the fallback writes the SAME match row through the A11 rules.
+- Events: fallback events are separate `scores365` rows, only if no VALID primary event has the same relaxed key (kind, team, minute, added time). When the primary is back with a complete list, the match's fallback rows become `superseded` (status added in A19b), never deleted.
+- Lineups: the fallback is used only for matches with NO official primary lineup stored.
+
+### Measurement (this Linux container, not Render)
+Health of three capabilities for both sources (six values, run included): 0.060 ms, best of 50. The test asserts under 50 ms.
+
+### Real output of the checks
+```
+uv sync --locked          Resolved 39 packages, Checked 37 packages
+ruff check .              All checks passed!
+ruff format --check .     572 files already formatted
+mypy .                    Success: no issues found in 554 source files
+pytest                    7850 passed, 314 skipped, 39 errors (build 52: 7694, 314, 39)
+samples check (run apart) No rule violations.
+```
+All 39 errors are `FileNotFoundError` for `tests/fixtures/tool_tests/HANDMADE_small.har` (known: the zip holds no `*.har`). They stop the `&&` chain, so the samples check was run by itself. Sample checksums: 287 files in `tests/fixtures/`, none differs. The service started with the scheduler off and `GET /health` answered 200.
+
+### NOT verified
+Windows, Docker, Render, Supabase, PostgreSQL integration tests (skipped here), any live source, CPU on the real host, and every default on real data. The handler tests run on made-up fakes. The fixtures and runner-exception shapes are tested on made-up results only.
+
+### Decisions and assumptions
+- Every default and bound above is a proposal.
+- `FALLBACK_FORMAT_ERROR_RUNS` stops at 2 because a value holds only the last and previous code.
+- A database failure of a job is a failed run with the code `other` (the prompt's rule; see the open problems).
+- The runner's job time limit is coded `timeout`, although the cause can be something other than the source.
+- "Every request failed" covers any error code, not only blocked, timeout and changed format.
+- `last_run_at` does not move for a run that needed no request.
+- A half-open breaker is not "open"; its `cooldown_ends_at` (a past time) is still reported.
+- A missing snapshot gives closed and None, with the warning `no_health_snapshot`.
+- The caller must pass each finished run once.
+- `ratings` and `fixtures` are listed with their primary job kinds, for completeness.
+
+### Open problems
+- A database outage counts against the primary source, so step 2's rules would switch although the source is healthy.
+- A partial success can leave `changed_format` in both `last_error` and `previous_error` with 0 failures.
+- `docs/04` gives fixtures a 365Scores fallback; the A19 policy gives fixtures none. `docs/04` was not edited.
+- Earlier questions (late kickoffs, the unique index, the 365Scores season and stage numbers) are still open. They do not block this pure step; they matter before A19a.
+
+## Owner steps for next build
+
+One step, in cmd. Extract `build_53.zip` over the project folder. In that folder run:
+```
+uv sync --locked && uv run ruff check . && uv run ruff format --check . && uv run mypy . && uv run pytest && uv run python -m fanfeed.tools.samples check
+```
+If it all passes, push to GitHub:
+```
+git add -A && git commit -m "A19 step 1: settings and health inputs" && git push
+```
+Nothing visible changes: this step is pure logic, with no job and no scheduler change.

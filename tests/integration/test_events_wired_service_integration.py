@@ -11,6 +11,7 @@ plan of the match. No network is possible: the sources replay the real samples.
 
 import asyncio
 import json
+import time
 from collections.abc import Callable
 from datetime import datetime, timedelta
 from typing import Any
@@ -100,10 +101,18 @@ def wired(
 
 
 def pool_is_closed(conn: Conn) -> bool:
-    row = conn.execute(
-        "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database()"
-    ).fetchone()
-    return row is not None and row[0] == 1  # only this connection is left
+    """Only this connection is left. A closed connection's server process takes a moment to
+    leave `pg_stat_activity` (A18b step 4: the check failed now and then), so wait a little."""
+    deadline = time.monotonic() + 5
+    while True:
+        row = conn.execute(
+            "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database()"
+        ).fetchone()
+        if row is not None and row[0] == 1:
+            return True
+        if time.monotonic() > deadline:
+            return False
+        time.sleep(0.05)
 
 
 def test_the_service_polls_the_events_of_the_finished_match_and_reports_them(
