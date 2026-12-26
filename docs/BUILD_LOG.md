@@ -11090,14 +11090,77 @@ Windows, Docker, Render, Supabase, PostgreSQL integration tests (skipped here), 
 - `docs/04` gives fixtures a 365Scores fallback; the A19 policy gives fixtures none. `docs/04` was not edited.
 - Earlier questions (late kickoffs, the unique index, the 365Scores season and stage numbers) are still open. They do not block this pure step; they matter before A19a.
 
+## A19 step 2: mode types and the core decision rules
+
+Code and ruff could be run (Linux, Python 3.13.14). Internet: package mirrors only; no source site and no Supabase.
+
+### What changed
+- NEW `src/fanfeed/scheduler/source_mode_types.py`: `Mode`, `ModeReasonCode`, `MODE_REASON_RULES`, `ModeReason`, `ModeState`, `ModeDecision`.
+- NEW `src/fanfeed/scheduler/source_mode.py`: `decide_source_mode(*, capability, state, primary, fallback, link_coverage, now, settings)`.
+- NEW `tests/unit/test_source_mode.py` (30 cases). No existing source file or test changed. Nothing calls the function yet.
+
+### Types
+`ModeState`: `mode`, `since`, `probe_successes`, `switch_times`, `frozen_until`, plus two added fields, `probe_seen_at` and `work_open_since`. `ModeDecision`: `capability`, `mode`, `changed`, `reasons`, `state`, `probe_primary`.
+
+### Flag table (codes, severities and messages are PROPOSALS)
+| code | severity | step | meaning |
+|---|---|---|---|
+| `primary_breaker_open` | error | 2 | the primary breaker is open |
+| `primary_consecutive_failures` | error | 2 | several failed runs in a row |
+| `primary_stale` | error | 2 | no success for too long while work is open |
+| `primary_changed_format` | error | 2 | changed format reported |
+| `primary_recovered` | warning | 2 | enough probes passed |
+| `fallback_failing` | error | 3 (reserved) | the fallback is failing |
+| `fallback_unhealthy` | error | 3 (reserved) | the fallback is unhealthy |
+| `fallback_coverage_low` | warning | 3 (reserved) | too few matches covered |
+| `mode_flapping` | warning | 3 (reserved) | switched too often |
+
+### Rules in short
+- No fallback: `primary_only`, no reasons, no probe.
+- No work, primary mode: the mode, the probe counter and the switch times do not change.
+- To fallback (work open, at least 60 s in primary mode): breaker open; 3 failures and 45 s since the last success; no success for 120 s; `changed_format` twice in a row. All that hold are listed in the order above.
+- New probe: `last_success_at` is later than `probe_seen_at`. The counter grows by one, capped at `consecutive_successes`; `consecutive_failures` above 0 resets it. At a switch `probe_seen_at` is set to the current last success, so older successes do not count.
+- Back to primary: 3 probes and 120 s in fallback mode. Open work is not needed.
+- After a switch: new `since`, counter 0, switch time added, times older than one hour dropped, `frozen_until` kept.
+- Never succeeded: the 45 s and 120 s are measured from `work_open_since`.
+- Restart: `primary`, no history; `since` starts at the first evaluation, so a new switch takes at least 60 s.
+- Step 3 goes into `_later_rules` in `source_mode.py`.
+
+### Checks
+```
+uv sync --locked        Resolved 39 packages, Checked 37 packages
+ruff check .            All checks passed!
+ruff format --check .   575 files already formatted
+mypy .                  Success: no issues found in 557 source files
+pytest                  7880 passed, 314 skipped, 39 errors
+samples check (apart)   No rule violations.
+```
+The 39 errors are the known missing `tests/fixtures/tool_tests/HANDMADE_small.har`; they stop the `&&` chain, so the samples check ran separately. Fixtures: 287 files, no checksum differs. With the scheduler off, `GET /health` answered 200.
+
+### NOT verified
+Windows, Docker, Render, Supabase, PostgreSQL tests (skipped), live sources, the thresholds on real data, the running scheduler.
+
+### Decisions and assumptions (all proposals)
+- All thresholds are the step 1 defaults.
+- Stale is measured from the LATER of the last success and `work_open_since`, so an old success does not switch the moment work opens.
+- The two "no work" texts of the prompt conflict in fallback mode. Chosen: real probe results still count and can switch back without open work.
+- `work_open_since` is cleared when work closes.
+- `both_down` as an input state is treated like fallback until step 3.
+- Two successes between two evaluations count as one probe: evaluate after every run.
+- Switch history is one hour, as the prompt says.
+
+### Open problems and questions for step 3
+- Lineups are polled every 600 s once found, longer than the 120 s stale limit: a healthy primary could be switched. Per-capability limit, or `work_open` only when a poll is due?
+- The flap window setting may be above the one hour of history kept. Limit the setting to 3600 s?
+- Both down: what exactly is a failing fallback, and which primary state is needed?
+- Coverage is a fraction and the setting a percent. Is None "unknown, no flag"?
+- Flap guard: which mode is held during the freeze?
+- From step 1, still open: database errors count against the primary; a partial success can leave `changed_format` twice and then switches. Failure counts also stay over from an earlier work window.
+
 ## Owner steps for next build
 
-One step, in cmd. Extract `build_53.zip` over the project folder. In that folder run:
+One step, in cmd. Extract `build_53.zip` over the project folder, then in that folder run:
 ```
-uv sync --locked && uv run ruff check . && uv run ruff format --check . && uv run mypy . && uv run pytest && uv run python -m fanfeed.tools.samples check
-```
-If it all passes, push to GitHub:
-```
-git add -A && git commit -m "A19 step 1: settings and health inputs" && git push
+uv sync --locked && uv run ruff check . && uv run ruff format --check . && uv run mypy . && uv run pytest && uv run python -m fanfeed.tools.samples check && git add -A && git commit -m "A19 step 2: mode rules" && git push
 ```
 Nothing visible changes: this step is pure logic, with no job and no scheduler change.
