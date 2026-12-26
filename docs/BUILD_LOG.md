@@ -11157,10 +11157,99 @@ Windows, Docker, Render, Supabase, PostgreSQL tests (skipped), live sources, the
 - Flap guard: which mode is held during the freeze?
 - From step 1, still open: database errors count against the primary; a partial success can leave `changed_format` twice and then switches. Failure counts also stay over from an earlier work window.
 
+## A19 step 3: both-down, coverage, flap guard
+
+Code and ruff could be run (Linux, Python 3.13.18). Internet: package mirrors only; no request to any source site and nothing sent to Supabase.
+
+### What changed
+- `src/fanfeed/scheduler/source_mode.py`: the three rules. The step 2 extension point `_later_rules` is replaced by steps inside `decide_source_mode`, because the freeze must be checked BEFORE the triggers. The signature is unchanged.
+- `src/fanfeed/scheduler/source_mode_types.py`: `ModeSeverity`, the code `fallback_recovered`, the step 3 rules filled in, `ModeReason.coverage`.
+- NEW `tests/unit/test_source_mode_rules.py`. `tests/unit/test_source_mode.py`: two tests changed (below).
+- No dependency, setting, job, scheduler, planner or database change. Nothing calls the function yet.
+
+### Flag table (codes, severities and messages are PROPOSALS), in reason order
+| code | severity | step | listed | meaning |
+|---|---|---|---|---|
+| `primary_breaker_open` | error | 2 | on the switch | the primary breaker is open |
+| `primary_consecutive_failures` | error | 2 | on the switch | several failed runs in a row |
+| `primary_stale` | error | 2 | on the switch | no success for too long while work is open |
+| `primary_changed_format` | error | 2 | on the switch | changed format reported |
+| `primary_recovered` | warning | 2 | on the switch | enough probes passed |
+| `fallback_failing` | warning | 3 | on the switch to `both_down` | the fallback is failing while it is needed |
+| `fallback_recovered` | warning | 3 | on the switch to `fallback` | the fallback is no longer failing |
+| `mode_flapping` | warning | 3 | every decision while frozen | switched too often; frozen |
+| `fallback_unhealthy` | info | 3 | every decision in `primary` mode | the fallback is failing but not in use |
+| `fallback_coverage_low` | info | 3 | every decision of a capability with fallback | too few matches covered; the text has the percent |
+
+### Order of rules
+| # | rule | what it does |
+|---|---|---|
+| 1 | no fallback | `primary_only`, no flags, no probe |
+| 2 | no work | no primary trigger, no `both_down` entry or exit; probes still count |
+| 3 | freeze | while frozen no switch, except out of `both_down` |
+| 4 | primary triggers | `primary` to `fallback`, or straight to `both_down` |
+| 5 | `both_down` | entry from `fallback` (yields to a ready primary); exit to `fallback` |
+| 6 | probes | count; back to `primary` from `fallback` or `both_down` |
+| 7 | flap guard | after a switch, freeze when over the limit |
+| 8 | flags | `mode_flapping`, `fallback_unhealthy`, `fallback_coverage_low` |
+
+### Both down
+- Failing fallback: breaker open, or failed runs in a row at least `FALLBACK_FAILING_RUNS` (3). Nothing else.
+- Entry: `fallback` mode, failing, work open. If a primary trigger fires while the fallback is failing, the result is `both_down` at once, as ONE switch.
+- Exit to `primary`: the probe rule (same settings). Needs no open work.
+- Exit to `fallback`: fallback not failing and work open. When both exits hold, `primary` wins.
+- `probe_primary` is true.
+- `since` is when the NOT-PRIMARY state began. It and the probe counter are kept between `fallback` and `both_down`, so a failing fallback cannot postpone the return to the primary. Switches between them are still added to `switch_times`.
+
+### Flap guard
+- Choice: the switch that exceeds the limit HAPPENS, then the mode is frozen. Refusing it could leave the system on a failing primary (from a clean start the fifth switch goes TO the fallback).
+- Boundary (limit 4): the fourth switch in the window gives no freeze; the fifth freezes for 900 s. A switch exactly 1800 s old counts; 31 minutes old does not.
+- Held until `frozen_until - 1 s`; over at `frozen_until`, silently. `frozen_until` then stays in the state as a past time with no effect (a step 2 test keeps it).
+- A switch out of `both_down` during a freeze does not extend it.
+- After the release, older switches can still be in the window, so the next switch can freeze again.
+
+### Coverage
+Low when the fraction is below `FALLBACK_LOW_COVERAGE_PERCENT / 100` (below 0.5; exactly 0.5 is not low). None is "unknown", no flag. It never causes a switch.
+
+### Step 2 tests changed (no other test changed)
+- `test_fallback_health_and_coverage_change_nothing_yet` is now `test_a_sick_fallback_and_low_coverage_are_reported`: it asserted the old behaviour; it now expects `both_down`, `fallback_failing` and the coverage flag.
+- `test_the_table_has_every_code_and_marks_the_step_3_ones`: `fallback_recovered` added to the expected step 3 set, because the table has one more code.
+
+### Checks
+```
+uv sync --locked        Resolved 39 packages, Checked 37 packages
+ruff check .            All checks passed!
+ruff format --check .   576 files already formatted
+mypy .                  Success: no issues found in 558 source files
+pytest                  7925 passed, 314 skipped, 39 errors
+samples check (apart)   No rule violations.
+```
+Before the change: 7880 passed, 314 skipped, 39 errors. The 39 errors are the known missing `tests/fixtures/tool_tests/HANDMADE_small.har`; they stop the `&&` chain, so the samples check ran separately. Fixtures: 287 files, no checksum differs. With the scheduler off, `GET /health` answered 200. A throwaway random run (900,000 decisions, not in the project) found no switch during a freeze except out of `both_down`, and no moved freeze time.
+
+### NOT verified
+Windows, Docker, Render, Supabase, PostgreSQL tests (skipped), live sources, the thresholds on real data, the running scheduler (nothing calls the function yet).
+
+### Decisions and assumptions (all proposals)
+- All thresholds are the step 1 defaults: failing after 3 runs, coverage 50 percent, 4 switches in 30 minutes, freeze 15 minutes.
+- The mode table has its own severity type with `info`; step 2 severities are unchanged.
+- The two standing information flags moved after `mode_flapping` in the reason order.
+- `fallback_unhealthy` is listed only in `primary` mode.
+- A missing fallback health value is neither failing nor recovered.
+- "Work open" is the primary health value's `work_open`.
+- A ready primary wins over the entry into `both_down`, also from `fallback`.
+
+### Open problems
+- A19a MUST keep running the fallback job in `both_down`; failure counts only reset on a success.
+- In `primary` mode the fallback is not run, so failure counts of an old outage stay: `fallback_unhealthy` stays listed and the next switch goes straight to `both_down` until a fallback run succeeds.
+- A freeze also holds `fallback` when the fallback starts failing, even if the primary has recovered; and it can hold `primary` while the primary is failing. Up to 15 minutes without data for that capability.
+- A flap window above 3600 s still counts only one hour of history.
+- From steps 1 and 2, still open: lineups are polled every 600 s, longer than the 120 s stale limit; database errors count against the primary; a partial success can leave `changed_format` twice.
+- `docs/04` gives fixtures a 365Scores fallback; the A19 policy gives none.
+
 ## Owner steps for next build
 
 One step, in cmd. Extract `build_53.zip` over the project folder, then in that folder run:
 ```
-uv sync --locked && uv run ruff check . && uv run ruff format --check . && uv run mypy . && uv run pytest && uv run python -m fanfeed.tools.samples check && git add -A && git commit -m "A19 step 2: mode rules" && git push
+uv sync --locked && uv run ruff check . && uv run ruff format --check . && uv run mypy . && uv run pytest && uv run python -m fanfeed.tools.samples check && git add -A && git commit -m "A19 step 3: both-down, coverage, flap guard" && git push
 ```
 Nothing visible changes: this step is pure logic, with no job and no scheduler change.

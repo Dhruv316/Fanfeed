@@ -133,6 +133,7 @@ def test_the_table_has_every_code_and_marks_the_step_3_ones() -> None:
         CODE.FALLBACK_FAILING,
         CODE.FALLBACK_UNHEALTHY,
         CODE.FALLBACK_COVERAGE_LOW,
+        CODE.FALLBACK_RECOVERED,
         CODE.MODE_FLAPPING,
     }
 
@@ -338,7 +339,7 @@ def test_a_restart_starts_in_primary_mode_and_switches_again() -> None:
 
 
 @pytest.mark.parametrize("start", [Mode.PRIMARY, Mode.FALLBACK])
-def test_fallback_health_and_coverage_change_nothing_yet(start: Mode) -> None:
+def test_a_sick_fallback_and_low_coverage_are_reported(start: Mode) -> None:
     primary = CapabilityHealth(LIVE, Source.FLASHSCORE, work_open=True, breaker_open=True)
     sick = CapabilityHealth(LIVE, Source.SCORES365, consecutive_failures=9, breaker_open=True)
 
@@ -353,8 +354,13 @@ def test_fallback_health_and_coverage_change_nothing_yet(start: Mode) -> None:
             settings=SETTINGS,
         )
 
-    assert decide(sick, 0.1) == decide(None, None)
-    assert decide(sick, 0.1).mode is Mode.FALLBACK
+    assert decide(None, None).mode is Mode.FALLBACK
+    decision = decide(sick, 0.1)
+    assert decision.mode is Mode.BOTH_DOWN
+    expected = [CODE.FALLBACK_FAILING, CODE.FALLBACK_COVERAGE_LOW]
+    if start is Mode.PRIMARY:
+        expected = [CODE.PRIMARY_BREAKER_OPEN, *expected]
+    assert codes(decision) == expected
 
 
 def test_messages_are_fixed_words_only() -> None:
